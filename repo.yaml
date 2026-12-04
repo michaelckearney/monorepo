@@ -19,6 +19,42 @@ bots:
       HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -e2e
   coordinator:
     agents: [claude-code]
+  # Discovery opens items for improvements no one asked for, at a lower
+  # priority than yours. It runs on Claude Code, which can see screenshots.
+  discovery:
+    agents: [claude-code]
+    schedule: 24h
+    cap: 1
+    tasks:
+      design:
+        prompt: |
+          Propose one UI improvement at a time: small, plainly visible, and
+          calmer than what's there. framework/DESIGN.md describes the
+          direction the apps are going; use its principles to notice
+          problems and judge fixes, not as rules to enforce. A fix that adds
+          parts needs to be clearly worth it.
+
+          1. Read framework/DESIGN.md. Then make each project's gallery,
+             one screenshot per e2e test, from the project's folder:
+             HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -e2e
+             The screenshots are in projects/<name>/.desktop/gallery/<mode>/.
+             Look at every picture, in every project, before choosing.
+          2. Pick the one problem that matters most to someone using the
+             app: something you can see, not a general wish. Look across
+             every app and screen, not only at what past items touched.
+          3. Search the past items, open and closed, so you don't propose
+             one again. They are not precedents: where one was turned down
+             or changed, don't propose it again.
+          4. Open one item for it with harness open, with --project for the
+             app (none for the shared framework/ui). In Why, say the problem
+             as someone using the app would see it, and link the "before"
+             screenshots, which the harness attaches. Say what should change
+             on screen, not which lines or classes: the implementer reads
+             the code and decides how. Done when is what the screen shows
+             once it is fixed.
+
+          Opening nothing is a fine outcome when nothing is clearly worth
+          it. Don't stretch a screenshot into a proposal just to have one.
 limits:
   claude-code: { max_running: 1, min_left: 20 }
   opencode: { max_running: 1 }
