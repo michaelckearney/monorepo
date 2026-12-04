@@ -36,6 +36,18 @@ Harbor is one Go module and one npm package, with `go.mod` and
 there. It is a project of the desktop framework, built from the framework
 in this monorepo (`replace ../../framework` in `go.mod`).
 
+## Running the tests
+
+```bash
+HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+```
+
+That is `harness test`, run from `projects/harbor`: lint, then unit tests,
+then e2e tests, stopping after the first phase that fails. It takes minutes.
+To run only part of the suite while you work, pass `-lint`, `-unit` or
+`-e2e` for one phase, `-run <regexp>` for the tests whose names match, or
+paths, such as a `.test.ts` file or a folder of Go tests.
+
 ## Layout
 
 - `backend/`: the app's Go package. `documents.go` saves services and dashboards;
