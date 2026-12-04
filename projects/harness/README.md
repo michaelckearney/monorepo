@@ -1,13 +1,16 @@
 # harness
 
 ```
-cli/                 harness start on the host; the bots' client in containers
+launcher/            the harness command on a host: runs the newest runtime
+cli/                 the runtime: harness start, the bots' client in
+                     containers, and harness ci
 internal/server/     control plane, command API, provider proxy, REST API,
                      webhooks, merge gate, state.db
 internal/platform/   Discord, Slack and GitHub adapters
 internal/agent/      agent runtimes: Claude Code, opencode, and the mock
                      (in dev builds only)
 internal/workspace/  session containers (docker or podman)
+internal/ci/         harness ci: CI's tests and releases, in the image
 backend/, frontend/  the desktop app
 fixture/             dev only: the fake world, its story, the mock agent,
                      and a sample repo
@@ -44,7 +47,24 @@ what the harness made of it.
 
 `harness start` runs the harness for one monorepo, from a folder with a
 `harness.yaml`. The Spark runs it for michaelckearney/monorepo; the
-dgx-spark repo's `harness` role sets it up. Its `harness.yaml`:
+dgx-spark repo's `harness` role installs the launcher and sets it up.
+
+```
+merge to main that changes projects/harness or framework
+   └─► CI: tests ─► release harness/v1.N.0: launcher and runtime, per platform
+
+harness start (the launcher, on the host)
+   ├─ reads version: 1 from repo.yaml on main
+   ├─ downloads the newest harness/v1.* runtime, checks its SHA-256, runs it
+   ├─ every 5 minutes: a newer release? switch once no session is running
+   └─ a runtime that exits within 3 minutes is marked bad: back to the last good one
+```
+
+The runtimes are in `<storage>/runtimes`, with `good` (the last that
+stayed up) and `bad`. A bad release is fixed by reverting it on main; CI
+releases the revert as the next version. A breaking change bumps
+`version:` in repo.yaml in the same PR, and releases v2.0.0. Its
+`harness.yaml`:
 
 ```yaml
 repo: michaelckearney/monorepo

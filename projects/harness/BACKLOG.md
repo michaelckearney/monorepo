@@ -35,9 +35,6 @@ michaelckearney/monorepo. Newest last within each section.
 
 ## Running it
 
-- **Releases.** Nothing builds or tags releases, for the harness or for
-  Harbor (`harbor/v*` tags). The Spark runs a binary the dgx-spark harness
-  role builds from the commit `harness_ref` names.
 - **The desktop app against the Spark.** The app only runs in dev mode, on
   the fixture. A prod mode would read the Spark's harness over the tailnet,
   which needs the REST API to listen there and say who may read it.

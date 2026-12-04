@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +19,15 @@ import (
 )
 
 const usage = `usage: harness ci test --image <image> --cache <folder> <project>
+       harness ci release --image <image> --cache <folder> --repo <owner/name>
 
 Run from the repo's root, on a host with Docker.
-  test   runs the project's test command, from project.yaml, in the
-         environment image. Each of the image's VOLUMEs is a folder in the
-         cache folder, which CI keeps between runs.
+  test      runs the project's test command, from project.yaml, in the
+            environment image. Each of the image's VOLUMEs is a folder in
+            the cache folder, which CI keeps between runs.
+  release   releases each project that changed since its last release, as
+            its next minor version, with what its build command makes. It
+            needs the repo's tags, and GITHUB_TOKEN.
 `
 
 // Run runs harness ci with its arguments, and returns the exit code.
@@ -30,12 +35,26 @@ func Run(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("harness ci", flag.ContinueOnError)
 	image := fs.String("image", "", "the environment image")
 	cache := fs.String("cache", "", "the folder the image's caches are kept in")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	if len(args) == 0 || args[0] != "test" || fs.Parse(args[1:]) != nil || fs.NArg() != 1 || *image == "" || *cache == "" {
+	repo := fs.String("repo", "", "the repo, owner/name")
+	fs.SetOutput(io.Discard)
+	verb := ""
+	if len(args) > 0 {
+		verb = args[0]
+	}
+	if fs.Parse(args[min(1, len(args)):]) != nil || *image == "" || *cache == "" {
+		verb = ""
+	}
+	var err error
+	switch {
+	case verb == "test" && fs.NArg() == 1:
+		err = test(ctx, *image, *cache, fs.Arg(0))
+	case verb == "release" && fs.NArg() == 0 && *repo != "" && os.Getenv("GITHUB_TOKEN") != "":
+		err = release(ctx, *image, *cache, *repo, os.Getenv("GITHUB_TOKEN"))
+	default:
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
-	if err := test(ctx, *image, *cache, fs.Arg(0)); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "harness ci:", err)
 		return 1
 	}
@@ -45,10 +64,7 @@ func Run(ctx context.Context, args []string) int {
 // sock is the Docker daemon's socket.
 const sock = "/var/run/docker.sock"
 
-// test runs the project's test command in the project's folder, in the
-// image. The container shares the host's network, /tmp and Docker, and
-// sees the checkout at the same path, so a project's tests can start
-// containers of their own, as the harness's story does.
+// test runs the project's test command in the image.
 func test(ctx context.Context, image, cache, name string) error {
 	p, err := project(name)
 	if err != nil {
@@ -58,6 +74,14 @@ func test(ctx context.Context, image, cache, name string) error {
 		fmt.Printf("%s has no test command\n", name)
 		return nil
 	}
+	return inImage(ctx, image, cache, name, p.Test.Command, nil)
+}
+
+// inImage runs a project.yaml command in the project's folder, in the
+// image. The container shares the host's network, /tmp and Docker, and
+// sees the checkout at the same path, so a project's tests can start
+// containers of their own, as the harness's story does.
+func inImage(ctx context.Context, image, cache, name, command string, env []string) error {
 	root, err := os.Getwd()
 	if err != nil {
 		return err
@@ -87,11 +111,14 @@ func test(ctx context.Context, image, cache, name string) error {
 		}
 		args = append(args, "-v", host+":"+v)
 	}
-	args = append(args, image, "sh", "-c", p.Test.Command)
+	for _, e := range env {
+		args = append(args, "-e", e)
+	}
+	args = append(args, image, "sh", "-c", command)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s's tests: %w", name, err)
+		return fmt.Errorf("%s: %s: %w", name, command, err)
 	}
 	return nil
 }

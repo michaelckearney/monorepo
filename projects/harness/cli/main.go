@@ -1,4 +1,5 @@
-// Command harness is the harness. On the host, harness start runs the
+// Command harness is the harness's runtime, which the launcher (launcher/)
+// runs on a host and keeps up to date. On the host, harness start runs the
 // server. Inside a session's container it is the client bots call, with
 // only their own bot's commands. In CI, harness ci runs the pipeline's
 // steps.
@@ -16,6 +17,9 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
 
+// version is the release, set when CI builds it.
+var version = "dev"
+
 func main() {
 	if tok := os.Getenv("HARNESS_TOKEN"); tok != "" {
 		os.Exit(client.Run(os.Getenv("HARNESS_URL"), tok, os.Args[1:]))
@@ -30,6 +34,7 @@ func main() {
 		os.Exit(2)
 	}
 	dir, _ := os.Getwd()
+	fmt.Fprintln(os.Stderr, "harness: runtime", version)
 	if err := server.Start(ctx, dir); err != nil {
 		fmt.Fprintln(os.Stderr, "harness:", err)
 		os.Exit(1)
