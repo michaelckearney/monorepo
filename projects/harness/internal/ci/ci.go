@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
@@ -41,6 +42,9 @@ func Run(ctx context.Context, args []string) int {
 	return 0
 }
 
+// sock is the Docker daemon's socket.
+const sock = "/var/run/docker.sock"
+
 // test runs the project's test command in the project's folder, in the
 // image. The container shares the host's network, /tmp and Docker, and
 // sees the checkout at the same path, so a project's tests can start
@@ -69,9 +73,13 @@ func test(ctx context.Context, image, cache, name string) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"run", "--rm", "--network", "host",
-		"-v", root + ":" + root, "-v", "/tmp:/tmp", "-v", "/var/run/docker.sock:/var/run/docker.sock",
+	// It runs as this user, who owns the checkout, and may use Docker.
+	args := []string{"run", "--rm", "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"-v", root + ":" + root, "-v", "/tmp:/tmp", "-v", sock + ":" + sock,
 		"-w", filepath.Join(root, "projects", name)}
+	if st, err := os.Stat(sock); err == nil {
+		args = append(args, "--group-add", fmt.Sprint(st.Sys().(*syscall.Stat_t).Gid))
+	}
 	for _, v := range img.Volumes {
 		host := filepath.Join(cache, strings.Trim(strings.ReplaceAll(v, "/", "-"), "-"))
 		if err := os.MkdirAll(host, 0o755); err != nil {
