@@ -367,6 +367,15 @@ func (s *Server) gate(it *Item) {
 // merged records a merge, closes the issue, tells the thread, and checks
 // what the new main means for every other open item.
 func (s *Server) merged(it *Item, sha, text string) {
+	// The merge gate and reconcile can both see the same merge; the first
+	// to get here records it.
+	s.mu.Lock()
+	if it.State != "open" {
+		s.mu.Unlock()
+		return
+	}
+	it.State = "merged"
+	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := s.issues.CloseIssue(ctx, it.Issue); err != nil {
@@ -379,7 +388,6 @@ func (s *Server) merged(it *Item, sha, text string) {
 	// pollMain compares main with this, so the merge is not taken for a push.
 	s.db.set("main", sha)
 	s.mu.Lock()
-	it.State = "merged"
 	s.db.saveItem(it)
 	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: text, Link: it.PRURL})
 	s.log(entry{Actor: "cp", Platform: "issues", Item: it.Issue, Text: fmt.Sprintf("closed #%d", it.Issue), Link: it.IssueURL})

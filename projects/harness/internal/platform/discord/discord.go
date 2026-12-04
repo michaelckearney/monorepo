@@ -211,14 +211,23 @@ func (c *Client) startThread(ctx context.Context, chID, msgID string) error {
 	if err := c.do(ctx, "GET", "/channels/"+chID+"/messages/"+msgID, nil, &root); err != nil {
 		return err
 	}
-	name, _, _ := strings.Cut(strings.TrimSpace(root.Content), "\n")
-	if name = strings.TrimSpace(name); name == "" {
+	return c.do(ctx, "POST", "/channels/"+chID+"/messages/"+msgID+"/threads", map[string]any{"name": threadName(root.Content), "auto_archive_duration": 10080}, nil)
+}
+
+var mentionRe = regexp.MustCompile(`<(@[!&]?|#)\d+>`)
+
+// threadName is a message's first line without its mentions, which a
+// thread's name shows as raw ids.
+func threadName(text string) string {
+	name, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	name = strings.Join(strings.Fields(mentionRe.ReplaceAllString(name, "")), " ")
+	if name == "" {
 		name = "Thread"
 	}
 	if r := []rune(name); len(r) > 90 {
 		name = string(r[:90]) + "…"
 	}
-	return c.do(ctx, "POST", "/channels/"+chID+"/messages/"+msgID+"/threads", map[string]any{"name": name, "auto_archive_duration": 10080}, nil)
+	return name
 }
 
 // split breaks text into messages Discord takes, between paragraphs or

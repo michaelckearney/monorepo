@@ -189,3 +189,15 @@ func TestDiscord(t *testing.T) {
 		t.Fatalf("search: %v %+v", err, found)
 	}
 }
+
+func TestThreadName(t *testing.T) {
+	for in, want := range map[string]string{
+		"<@1571312496151764992> add a README section\nmore": "add a README section",
+		"hi <@!12> and <@&34> in <#56>":                     "hi and in",
+		"<@1>":                                              "Thread",
+	} {
+		if got := threadName(in); got != want {
+			t.Errorf("threadName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
