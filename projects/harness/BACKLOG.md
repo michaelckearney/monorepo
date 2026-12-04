@@ -26,6 +26,10 @@ michaelckearney/monorepo. Newest last within each section.
 - **Codex.** Its ChatGPT sign-in has an access token that expires and is
   refreshed with a refresh token. The provider proxy would have to refresh it
   and send the account id, so Codex isn't wired up yet.
+- **The discovery bot.** repo.yaml doesn't set up `discovery`, the bot
+  that designs a change and shows it in the e2e gallery before anyone builds
+  it. It needs the gallery's screenshots from a session, so it waits for
+  browsers in the session image (below).
 - **Usage for Claude Code with no session running.** Anthropic has no cheap
   request that reports the subscription's usage, so the harness only learns
   it from a session's replies.
@@ -33,8 +37,8 @@ michaelckearney/monorepo. Newest last within each section.
 ## Running it
 
 - **Releases.** Nothing builds or tags releases, for the harness or for
-  Harbor (`harbor/v*` tags). The Spark runs a binary copied there by the
-  dgx-spark harness role.
+  Harbor (`harbor/v*` tags). The Spark runs a binary the dgx-spark harness
+  role builds from the commit `harness_ref` names.
 - **The desktop app against the Spark.** The app only runs in dev mode, on
   the fixture. A prod mode would read the Spark's harness over the tailnet,
   which needs the REST API to listen there and say who may read it.
