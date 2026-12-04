@@ -32,7 +32,7 @@ All of it can be downloaded again, so deleting it is always safe.
 ## A desktop project
 
 ```
-desktop.yaml      name, modes, window, data folder, dependencies
+project.yaml      name, modes, window, data folder, dependencies
 desktop.lock      written by desktop when there are dependencies; commit it
 go.mod, go.sum    the project's one Go module
 package.json      the project's one npm package, and its package-lock.json
@@ -70,7 +70,7 @@ you install, desktop warns you and builds with the checkout's library; run
 `go install ./cmd/desktop` there to match. A project that has its own
 `replace` for desktop in `go.mod` keeps it.
 
-### `desktop.yaml`
+### `project.yaml` (under `framework:`)
 
 ```yaml
 name: My App              # required
@@ -109,7 +109,7 @@ Unknown fields are an error.
 
 ### The icon
 
-`icon` is the path, relative to `desktop.yaml`, of a square PNG at least
+`icon` is the path, relative to `project.yaml` (under `framework:`), of a square PNG at least
 1024x1024. Desktop makes every form of it a platform needs: an `.icns` in
 the macOS bundle, and the icon of the Windows `.exe`. The running app shows
 it in the macOS Dock, also under `harness run`, and in the Windows taskbar.
@@ -238,7 +238,7 @@ the app never touches a user's real data:
 |---|---|
 | `harness run` | `.desktop/data/<mode>/`, kept between restarts; delete it to start over |
 | `harness test`, `harness record` | a new, empty folder for each run |
-| the built app | `data/<mode>` in `data` from `desktop.yaml` |
+| the built app | `data/<mode>` in `data` from `project.yaml` (under `framework:`) |
 
 `desktop.DB` is SQLite, through a pure Go driver, so server builds and tests
 need no cgo. It is opened with foreign keys on, write-ahead logging, a
@@ -346,7 +346,7 @@ second, and reruns every query.
 ## The menu
 
 The app always has the standard menus: the app menu, File, Edit, View, and
-Window. `menu` in `desktop.yaml` adds your own:
+Window. `menu` in `project.yaml` (under `framework:`) adds your own:
 
 ```yaml
 menu:
@@ -408,7 +408,7 @@ openLinksInBrowser();
 ## The browser
 
 An app that uses websites for its user, signed in as them, sets
-`browser: true` in `desktop.yaml`. Desktop then adds the Chromium it pins to
+`browser: true` in `project.yaml` (under `framework:`). Desktop then adds the Chromium it pins to
 the app's dependencies, as `chromium`, and the frontend's `@desktop` gets
 `useTab` and `LiveView`. The design, and why, is in `docs/browser.md`.
 
@@ -457,7 +457,7 @@ Headless Chromium paints one tab at a time, so show one `LiveView` at a time.
 ## Dependencies
 
 Files the app needs at runtime, such as a compiler, are listed
-under `deps` in `desktop.yaml`: a name, then one download URL per platform.
+under `deps` in `project.yaml` (under `framework:`): a name, then one download URL per platform.
 The platforms are `darwin/arm64`, `darwin/amd64`, `linux/arm64`,
 `linux/amd64`, `windows/arm64`, and `windows/amd64`. A platform with no URL
 is an error only when desktop runs or builds the app for that platform.
@@ -512,7 +512,7 @@ While it runs:
   and `go.sum` among them, regenerates the bindings, rebuilds, and restarts
   the app; if the build fails, the running app stays open. `tests/` and
   `cli/` are not watched: the app does not import them
-- editing `database/`, or `desktop.yaml`, does the same as a backend edit
+- editing `database/`, or `project.yaml` (under `framework:`), does the same as a backend edit
 
 Closing the app's window or pressing Ctrl-C stops everything. Every line of
 output is labelled `desktop:`, `[vite]`, `[app]`, `[go]`, or `[npm]`,
@@ -608,7 +608,7 @@ release tag and the pull requests merged since that changed its folder
 a macOS `.app` zipped, such as `harbor-darwin-arm64.zip`, each other build
 copied, and `SHA256SUMS`, which `harness release` publishes.
 
-The built app keeps its data in `data/<mode>` in `data` from `desktop.yaml`,
+The built app keeps its data in `data/<mode>` in `data` from `project.yaml` (under `framework:`),
 and its binary carries that platform's dependencies (see Dependencies).
 
 ## `harness record`
@@ -723,7 +723,7 @@ func TestGreeting(t *testing.T) {
 - `e2e.Expect` has the common assertions, which wait up to five seconds:
   `ToBeVisible`, `ToHaveText`, `ToContainText`, `ToHaveCount`, and more, and
   `Not()` before any of them.
-- The viewport is the window size from `desktop.yaml`; colour scheme,
+- The viewport is the window size from `project.yaml` (under `framework:`); colour scheme,
   locale, and time zone are pinned.
 - A failed test keeps a trace and a screenshot in
   `.desktop/test-results/<test>/`.
@@ -781,7 +781,7 @@ framework.yaml       how the harness runs the framework
 cmd/desktop/         the framework's command: the verbs, by the harness's contract
 desktop.go, data.go  the package backends import
 generated/           called by the generated main package only
-internal/project/    reads desktop.yaml, go.mod, and package.json
+internal/project/    reads project.yaml, go.mod, and package.json
 internal/generate/   writes .desktop/ from templates/
 ui/                  the frontend every app shares, which the frontend imports as @ui
 internal/deps/       downloads dependencies and keeps desktop.lock

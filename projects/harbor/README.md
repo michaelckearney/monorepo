@@ -13,11 +13,15 @@ The agent needs a provider: open Settings in the sidebar, and under Providers ad
 OpenAI API key.
 
 ```bash
-harness run
-harness run -mode=dev
-harness test
-harness build
+HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run
+HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode=dev
+HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build
 ```
+
+These are the desktop framework's verbs, run from `projects/harbor`, as
+`project.yaml` runs them. Elsewhere in these docs, `harness <verb>` means
+the same verb: `harness run`, `harness test`, `harness build`, `harness cli`.
 
 Harbor has two modes. `prod`, the default, is what users get. `dev` adds
 the developer bar across the top of the window, with Tools for trying the

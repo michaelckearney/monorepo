@@ -256,7 +256,7 @@ func TestWriteMigrationsPerMode(t *testing.T) {
 		t.Errorf("env.d.ts is missing %s", want)
 	}
 
-	// A mode taken out of desktop.yaml leaves nothing behind.
+	// A mode taken out of project.yaml leaves nothing behind.
 	delete(p.Config.Modes, "dev")
 	os.RemoveAll(filepath.Join(root, "database", "dev"))
 	os.Rename(filepath.Join(root, "database", "003_more.sql"), filepath.Join(root, "database", "002_more.sql"))

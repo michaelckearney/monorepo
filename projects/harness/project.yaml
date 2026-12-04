@@ -1,0 +1,23 @@
+# The harness: its CLI and server (cli/), and its desktop app (backend/,
+# frontend/). dev is the only mode for now: the app starts the fixture
+# (fixture/), which runs the real harness against fake platforms.
+# The framework's command runs in its own module, at this commit, on this
+# project (HARNESS_PROJECT).
+run:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode="$HARNESS_MODE"
+  modes: [dev]
+test:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+build:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build
+framework:
+  name: Harness
+  id: com.michaelckearney.harness
+  modes:
+    dev:
+      name: Harness Dev
+      id: com.michaelckearney.harness.dev
+  window:
+    title: Harness
+    width: 1440
+    height: 880

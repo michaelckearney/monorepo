@@ -1,0 +1,12 @@
+run:
+  command: go run .
+  modes: [dev]
+test:
+  command: go test ./...
+build:
+  command: go build -o /tmp/out/hello .
+  artifacts:
+    - source: /tmp/out/hello
+      target: hello
+framework:
+  kind: go

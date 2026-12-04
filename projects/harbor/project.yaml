@@ -1,0 +1,28 @@
+# Harbor: services, dashboards and its own agent, on the desktop framework.
+# The framework's command runs in its own module, at this commit, on this
+# project (HARNESS_PROJECT).
+run:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode="$HARNESS_MODE"
+  modes: [prod, dev]
+test:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+build:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build
+framework:
+  name: Harbor
+  id: com.michaelckearney.harbor
+  # prod is what users get. dev adds the developer bar (Tools and
+  # Benchmarks), starts from the services in database/dev/, and serves the
+  # fixture sites they use (backend/fixture).
+  default_mode: prod
+  modes:
+    prod:
+    dev:
+      name: Harbor Dev
+      id: com.michaelckearney.harbor.dev
+  window:
+    width: 1280
+    height: 820
+  # The desktop framework's headless Chromium, which runs services' tools (its
+  # package browser).
+  browser: true

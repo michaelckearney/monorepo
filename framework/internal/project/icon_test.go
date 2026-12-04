@@ -70,7 +70,7 @@ func TestBadIcon(t *testing.T) {
 		t.Run(want, func(t *testing.T) {
 			root := writeProject(t, "")
 			config := "name: Demo\nicon: " + setup(root) + "\n"
-			os.WriteFile(filepath.Join(root, ConfigFile), []byte(config), 0o644)
+			os.WriteFile(filepath.Join(root, ConfigFile), []byte(wrap(config)), 0o644)
 			_, err := Load(root)
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("error %v, want one containing %q", err, want)

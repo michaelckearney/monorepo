@@ -1,4 +1,4 @@
-// Package project reads a desktop client repository: desktop.yaml, and the
+// Package project reads a desktop client repository: project.yaml, and the
 // Go module and npm package at its root.
 package project
 
@@ -20,9 +20,11 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/pin"
 )
 
-const ConfigFile = "desktop.yaml"
+// ConfigFile is the project's file. The harness owns its top-level fields
+// (run, test, build); the framework's own settings are under framework:.
+const ConfigFile = "project.yaml"
 
-// Config is desktop.yaml. Unknown fields are an error rather than ignored: a
+// Config is project.yaml. Unknown fields are an error rather than ignored: a
 // misspelt field that silently does nothing is the mistake a model makes and
 // never notices.
 type Config struct {
@@ -168,7 +170,7 @@ func fail(format string, args ...any) error {
 	return &Error{Msg: fmt.Sprintf(format, args...)}
 }
 
-// Find walks up from dir to the directory that contains desktop.yaml. With
+// Find walks up from dir to the directory that contains project.yaml. With
 // none above, it takes the one folder directly inside dir that has one: a
 // repository whose app is in a subfolder, such as desktop's own app/, works
 // from its top, where a bot's session starts.
@@ -303,7 +305,7 @@ func (c Config) Mode(name string) Mode {
 // shows, so it is never drawn larger than it is.
 const IconSize = 1024
 
-// checkIcon checks the icon at path, as desktop.yaml gives it under field,
+// checkIcon checks the icon at path, as project.yaml gives it under field,
 // and returns its absolute path. "" is no icon.
 func checkIcon(root, field, path string) (string, error) {
 	if path == "" {
@@ -393,6 +395,18 @@ func Load(root string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	var top struct {
+		Framework yaml.Node `yaml:"framework"`
+	}
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		return nil, fail("%s: %v", ConfigFile, err)
+	}
+	if top.Framework.Kind == 0 {
+		return nil, fail("%s: framework is missing; the desktop framework's settings go under framework:", ConfigFile)
+	}
+	if raw, err = yaml.Marshal(&top.Framework); err != nil {
+		return nil, err
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err := dec.Decode(&p.Config); err != nil && !errors.Is(err, io.EOF) {
@@ -466,7 +480,7 @@ func Load(root string) (*Project, error) {
 
 	raw, err = os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
-		return nil, fail("go.mod not found; the project must be a Go module, with go.mod beside desktop.yaml")
+		return nil, fail("go.mod not found; the project must be a Go module, with go.mod beside project.yaml")
 	}
 	mf, err := modfile.Parse("go.mod", raw, nil)
 	if err != nil {
@@ -488,7 +502,7 @@ func Load(root string) (*Project, error) {
 		return nil, fail("backend/ not found; the backend is the Go package in backend/")
 	}
 	if _, err := os.Stat(filepath.Join(root, "package.json")); err != nil {
-		return nil, fail("package.json not found; the project must be an npm package, with package.json beside desktop.yaml")
+		return nil, fail("package.json not found; the project must be an npm package, with package.json beside project.yaml")
 	}
 	if _, err := os.Stat(filepath.Join(p.FrontendDir, "index.html")); err != nil {
 		return nil, fail("frontend/index.html not found; Vite starts the app from it")

@@ -49,7 +49,7 @@ var fileName = regexp.MustCompile(`^(\d+)_[A-Za-z0-9_-]+\.sql$`)
 // Collect reads database/, checks it, and returns mode's migrations,
 // rendered, in order: the shared ones and the mode's own. modes are all the
 // app's modes, since the numbering runs across them all; nil takes every
-// folder but assets/ for one, for a caller that has not read desktop.yaml.
+// folder but assets/ for one, for a caller that has not read project.yaml.
 // An empty mode is the shared migrations alone.
 func Collect(fsys fs.FS, modes []string, mode string) ([]Migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
@@ -69,7 +69,7 @@ func Collect(fsys fs.FS, modes []string, mode string) ([]Migration, error) {
 	}
 	for _, e := range entries {
 		if e.IsDir() && e.Name() != AssetsDir && !slices.Contains(modes, e.Name()) {
-			return nil, fmt.Errorf("%s/%s/ is not a mode; the folders in %s/ are %s/ and one for each mode in desktop.yaml: %s",
+			return nil, fmt.Errorf("%s/%s/ is not a mode; the folders in %s/ are %s/ and one for each mode in project.yaml: %s",
 				Dir, e.Name(), Dir, AssetsDir, strings.Join(modes, ", "))
 		}
 	}

@@ -1,0 +1,636 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+)
+
+// Item is a work item: one issue and one PR, opened and closed together.
+// Whether it is queued, running or waiting is derived, never stored.
+type Item struct {
+	Issue, PR       int
+	IssueURL, PRURL string
+	Title, Body     string
+	Branch          string
+	Projects        []string
+	Origin          string // you or disc
+	Thread          *Thread
+	State           string // open, merged, closed
+	Done            bool   // marked done, so review is requested
+	PRTitle         string
+	Summary         string
+	CI              string // the head's CI: pending, success, failure
+	// Failed is why the last session failed, once its retries ran out. The
+	// item waits on you until something wakes it.
+	Failed string
+	Seq    int
+}
+
+// Thread is the messaging thread an ask came from.
+type Thread struct {
+	Channel, TS, User, Text, Link string
+}
+
+// Task is one bot session waiting or running.
+type Task struct {
+	ID      string
+	Bot     string
+	Item    *Item `json:"-"`
+	ItemN   int   // the item's issue, as state.db keeps it
+	Thread  *Thread
+	Reason  string // why it woke
+	Band    string // queued, running
+	Agent   string
+	Why     string // why a queued task waits
+	Seq     int
+	Now     string
+	Start   string
+	Attempt int // sessions that failed, for retries
+	// Discovery: the task this scan looks for.
+	Scan string
+	// Coordinator: the merge it judges, and the open items that merge
+	// cleanly with the new main.
+	Merged    int
+	MergedSHA string
+	Clean     []int
+
+	cancel context.CancelFunc
+}
+
+const maxAttempts = 3
+
+var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slug(s string) string {
+	s = strings.Trim(slugRe.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(s) > 40 {
+		s = strings.TrimRight(s[:40], "-")
+	}
+	return s
+}
+
+func (s *Server) itemByNumber(n int) *Item {
+	for _, it := range s.items {
+		if it.PR == n || it.Issue == n {
+			return it
+		}
+	}
+	return nil
+}
+
+func (s *Server) poke() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// queue adds a task. A task already queued for the same item, or for the
+// same thread, absorbs it, so notes that arrive while waiting are read in
+// one turn. Called with the lock held.
+func (s *Server) queue(t *Task) {
+	for _, o := range s.tasks {
+		if o.Band != "queued" || o.Bot != t.Bot {
+			continue
+		}
+		sameItem := o.Item != nil && o.Item == t.Item
+		sameThread := o.Item == nil && t.Item == nil && o.Thread != nil && t.Thread != nil && o.Thread.TS == t.Thread.TS
+		if sameItem || sameThread {
+			o.Reason += "\n" + t.Reason
+			s.db.saveTask(o)
+			return
+		}
+	}
+	if t.Item != nil {
+		t.ItemN = t.Item.Issue
+		if t.Item.Failed != "" {
+			t.Item.Failed = ""
+			s.db.saveItem(t.Item)
+		}
+	}
+	t.Seq = s.next()
+	t.Band, t.ID = "queued", fmt.Sprintf("%s-%d", t.Bot, t.Seq)
+	s.tasks = append(s.tasks, t)
+	s.db.saveTask(t)
+	s.poke()
+}
+
+func (s *Server) dropTask(t *Task) {
+	s.tasks = slices.DeleteFunc(s.tasks, func(o *Task) bool { return o == t })
+	s.db.deleteTask(t.ID)
+}
+
+var ciWords = map[string]string{"success": "passed", "failure": "failed", "error": "failed"}
+
+// handle routes one normalized event to a task, or to the merge gate.
+// Events the harness caused itself are skipped: it already acted on them.
+// On the Git platform only the repo's owner gives the bots work: anyone can
+// comment on or review a public repo's PRs.
+func (s *Server) handle(e platform.Event) {
+	if e.Self {
+		return
+	}
+	if (e.Kind == platform.PRReviewSubmitted || e.Kind == platform.IssueCommented) && e.User != s.owner() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch e.Kind {
+	case platform.MessageCreated:
+		if !slices.Contains(s.host.Messaging.Channels, e.Channel) {
+			return
+		}
+		s.log(entry{Actor: "you", Platform: "messaging", Text: e.Text, Link: e.Link})
+		th := &Thread{Channel: e.Channel, TS: e.Thread, User: e.User, Text: e.Text, Link: s.msg.Permalink(e.Channel, e.Thread)}
+		s.queue(&Task{Bot: "chat", Thread: th, Reason: "a message in #" + e.Channel + ": " + e.Text, Now: "replying in #" + e.Channel})
+	case platform.PRReviewSubmitted:
+		it := s.itemByNumber(e.Number)
+		if it == nil || it.State != "open" {
+			return
+		}
+		words := map[string]string{"approved": "approved", "changes_requested": "requested changes on", "commented": "commented on"}[e.State]
+		s.log(entry{Actor: "you", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("%s PR #%d", words, it.PR), Link: e.Link})
+		if e.State == "changes_requested" {
+			it.Done = false
+			s.db.saveItem(it)
+			s.queue(&Task{Bot: "implementer", Item: it, Reason: "you requested changes on the PR", Now: "addressing your requested changes"})
+		}
+		go s.gate(it)
+	case platform.CICompleted:
+		for _, it := range s.items {
+			if it.State != "open" || s.rev(context.Background(), "refs/heads/"+it.Branch) != e.SHA {
+				continue
+			}
+			it.CI = map[string]string{"success": "success"}[e.State]
+			if it.CI == "" {
+				it.CI = "failure"
+			}
+			s.db.saveItem(it)
+			s.log(entry{Actor: "ci", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("CI %s on #%d", ciWords[e.State], it.PR)})
+			if it.CI == "failure" {
+				s.queue(&Task{Bot: "implementer", Item: it, Reason: "CI failed on your last commit:\n" + e.Text, Now: "fixing the failing CI"})
+			}
+			go s.gate(it)
+		}
+	case platform.PRClosed, platform.IssueClosed:
+		it := s.itemByNumber(e.Number)
+		if it == nil || it.State != "open" {
+			return
+		}
+		if e.Merged {
+			// Merged on the platform by a person, not by the gate.
+			go s.merged(it, "", "you merged it on the platform")
+			return
+		}
+		what := map[string]string{platform.PRClosed: "the PR", platform.IssueClosed: "the issue"}[e.Kind]
+		go s.closeItem(context.Background(), it, "", "you closed "+what, "you")
+	case platform.IssueCommented:
+		it := s.itemByNumber(e.Number)
+		if it == nil || it.State != "open" {
+			return
+		}
+		s.log(entry{Actor: "you", Platform: "issues", Item: it.Issue, Text: "commented: " + e.Text, Link: e.Link})
+		s.queue(&Task{Bot: "implementer", Item: it, Reason: "your comment: " + e.Text, Now: "reading your comment"})
+	case platform.MainPushed:
+		s.log(entry{Actor: "you", Platform: "git", Text: fmt.Sprintf("%s pushed to main", e.User)})
+		go s.mainChanged(context.Background(), nil, e.SHA)
+	}
+}
+
+// openItem creates the issue and the draft PR together, and queues the
+// item's implementer. Called without the lock.
+func (s *Server) openItem(ctx context.Context, title, body, origin string, th *Thread, projects []string) (*Item, error) {
+	if strings.TrimSpace(title) == "" {
+		return nil, fmt.Errorf("an item needs a title")
+	}
+	s.mu.Lock()
+	known := map[string]bool{}
+	for _, p := range s.projects {
+		known[p.Name] = true
+	}
+	s.mu.Unlock()
+	var labels []string
+	for _, p := range projects {
+		if !known[p] {
+			return nil, fmt.Errorf("%s is not a project; the projects are the folders in projects/ with a project.yaml", p)
+		}
+		labels = append(labels, "project:"+p)
+	}
+	if th != nil {
+		body = fmt.Sprintf("%s\n\n> %s\n\nFrom [the thread](%s).", strings.TrimSpace(body), th.Text, th.Link)
+	}
+	branch := "item/" + slug(title)
+	if s.rev(ctx, "refs/heads/"+branch) != "" {
+		branch = fmt.Sprintf("%s-%d", branch, time.Now().Unix()%10000)
+	}
+	if err := s.createBranch(ctx, branch, title); err != nil {
+		return nil, err
+	}
+	issue, err := s.issues.CreateIssue(ctx, title, body, labels)
+	if err != nil {
+		return nil, err
+	}
+	pr, err := s.git.OpenPR(ctx, title, fmt.Sprintf("Closes #%d\n\n_Work in progress._", issue.Number), branch, "main", true)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it := &Item{Issue: issue.Number, PR: pr.Number, IssueURL: issue.URL, PRURL: pr.URL, Title: title, Body: body,
+		Branch: branch, Projects: projects, Origin: origin, Thread: th, State: "open", Seq: s.next()}
+	s.items = append(s.items, it)
+	s.db.saveItem(it)
+	who := map[string]string{"you": "chat", "disc": "disc"}[origin]
+	from := map[string]string{"you": "your ask", "disc": "discovery"}[origin]
+	s.log(entry{Actor: who, Platform: "issues", Item: it.Issue, Text: fmt.Sprintf("opened #%d %s, from %s", issue.Number, title, from), Link: issue.URL})
+	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("draft PR #%d for #%d", pr.Number, issue.Number), Link: pr.URL})
+	s.queue(&Task{Bot: "implementer", Item: it, Reason: "the item opened", Now: "starting on it"})
+	return it, nil
+}
+
+// closeItem closes the item's issue and PR together, with the reason on
+// the issue, and stops any turn it has running. by is who closed it, for
+// the history; a bot's reason is posted as a comment.
+func (s *Server) closeItem(ctx context.Context, it *Item, reason, text, by string) error {
+	s.mu.Lock()
+	if it.State != "open" {
+		s.mu.Unlock()
+		return fmt.Errorf("#%d is already %s", it.Issue, it.State)
+	}
+	it.State = "closed"
+	s.db.saveItem(it)
+	var stop []string
+	for _, t := range slices.Clone(s.tasks) {
+		if t.Item != it {
+			continue
+		}
+		if t.Band == "running" && t.cancel != nil {
+			t.cancel()
+			for _, sess := range s.sessions {
+				if sess.Task == t {
+					stop = append(stop, "harness-"+sess.ID)
+				}
+			}
+		}
+		s.dropTask(t)
+	}
+	s.log(entry{Actor: by, Platform: "issues", Item: it.Issue, Text: text, Link: it.IssueURL})
+	disc := it.Origin == "disc"
+	s.mu.Unlock()
+	for _, n := range stop {
+		s.rt.Stop(n)
+	}
+	if reason != "" {
+		s.issues.Comment(ctx, it.Issue, reason)
+	}
+	s.git.ClosePR(ctx, it.PR)
+	s.issues.CloseIssue(ctx, it.Issue)
+	if th := it.Thread; th != nil {
+		s.msg.Post(ctx, th.Channel, th.TS, fmt.Sprintf("Closed #%d: %s", it.Issue, it.Title))
+	}
+	if disc {
+		s.mu.Lock()
+		s.queueScan("a discovery item closed, which frees a slot")
+		s.mu.Unlock()
+	}
+	s.poke()
+	return nil
+}
+
+// gate is the merge gate: it merges an item once it is approved, up to date
+// with main and green in CI. It is deterministic; no bot merges.
+func (s *Server) gate(it *Item) {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s.mu.Lock()
+	ok := it.State == "open" && it.Done
+	busy := slices.ContainsFunc(s.tasks, func(t *Task) bool { return t.Item == it })
+	s.mu.Unlock()
+	if !ok || busy {
+		return
+	}
+	if err := s.fetch(ctx); err != nil {
+		log.Printf("merge gate: %v", err)
+		return
+	}
+	reviews, err := s.git.Reviews(ctx, it.PR)
+	if err != nil {
+		log.Printf("merge gate: %v", err)
+		return
+	}
+	latest := map[string]string{}
+	for _, r := range reviews {
+		if r.State != "COMMENTED" && r.User == s.owner() {
+			latest[r.User] = r.State
+		}
+	}
+	approved := false
+	for _, st := range latest {
+		if st == "CHANGES_REQUESTED" {
+			return
+		}
+		approved = approved || st == "APPROVED"
+	}
+	if !approved {
+		return
+	}
+	head := s.rev(ctx, "refs/heads/"+it.Branch)
+	if ci, err := s.git.Status(ctx, head); err != nil || ci.State != "success" {
+		return
+	}
+	if !s.upToDate(ctx, it.Branch) {
+		// The coordinator or the implementer brings it up to date; the gate
+		// runs again when CI passes on the new head.
+		return
+	}
+	s.mu.Lock()
+	title := it.PRTitle
+	s.mu.Unlock()
+	sha, err := s.git.Merge(ctx, it.PR, fmt.Sprintf("%s (#%d)", title, it.PR), head)
+	if err != nil {
+		log.Printf("merge gate: %v", err)
+		return
+	}
+	s.merged(it, sha, "merge gate: merged to main")
+}
+
+// merged records a merge, closes the issue, tells the thread, and checks
+// what the new main means for every other open item.
+func (s *Server) merged(it *Item, sha, text string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := s.issues.CloseIssue(ctx, it.Issue); err != nil {
+		log.Printf("closing #%d: %v", it.Issue, err)
+	}
+	s.fetch(ctx)
+	if sha == "" {
+		sha = s.rev(ctx, "refs/heads/main")
+	}
+	// pollMain compares main with this, so the merge is not taken for a push.
+	s.db.set("main", sha)
+	s.mu.Lock()
+	it.State = "merged"
+	s.db.saveItem(it)
+	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: text, Link: it.PRURL})
+	s.log(entry{Actor: "cp", Platform: "issues", Item: it.Issue, Text: fmt.Sprintf("closed #%d", it.Issue), Link: it.IssueURL})
+	th, title, disc := it.Thread, it.PRTitle, it.Origin == "disc"
+	s.mu.Unlock()
+	if th != nil {
+		if _, err := s.msg.Post(ctx, th.Channel, th.TS, fmt.Sprintf("Merged #%d: %s", it.PR, title)); err == nil {
+			s.mu.Lock()
+			s.log(entry{Actor: "cp", Platform: "messaging", Item: it.Issue, Text: fmt.Sprintf("merged #%d", it.PR)})
+			s.mu.Unlock()
+		}
+	}
+	if disc {
+		s.mu.Lock()
+		s.queueScan("a discovery item merged, which frees a slot")
+		s.mu.Unlock()
+	}
+	s.mainChanged(ctx, it, sha)
+}
+
+// mainChanged runs after any change to main. It reloads repo.yaml, then
+// checks every open item's branch against the new main with git
+// merge-tree, on the host and without a checkout. Items that conflict wake
+// their implementers with the files; the rest go to one coordinator task.
+func (s *Server) mainChanged(ctx context.Context, from *Item, sha string) {
+	s.fetch(ctx)
+	if err := s.loadRepo(ctx); err != nil {
+		s.mu.Lock()
+		s.log(entry{Actor: "cp", Text: "repo.yaml on main does not load, so the harness keeps the last one: " + err.Error()})
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	open := slices.DeleteFunc(slices.Clone(s.items), func(it *Item) bool { return it.State != "open" || it == from })
+	s.mu.Unlock()
+	which := "main changed"
+	if from != nil {
+		which = fmt.Sprintf("#%d merged to main", from.PR)
+	}
+	var clean []int
+	for _, it := range open {
+		files, conflict := s.conflicts(ctx, it.Branch)
+		s.mu.Lock()
+		switch {
+		case conflict:
+			s.log(entry{Actor: "cp", Item: it.Issue, Text: "conflicts with the new main in " + strings.Join(files, ", ")})
+			it.Done = false
+			s.db.saveItem(it)
+			s.queue(&Task{Bot: "implementer", Item: it, Now: "resolving a conflict with main",
+				Reason: fmt.Sprintf("%s, and this branch now conflicts with main in %s. Run harness sync, resolve the conflict markers it leaves, and commit.", which, strings.Join(files, ", "))})
+		case !s.upToDate(ctx, it.Branch):
+			clean = append(clean, it.Issue)
+		}
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(clean) == 0 || s.repo.Bots["coordinator"].Agents == nil {
+		return
+	}
+	t := &Task{Bot: "coordinator", MergedSHA: sha, Clean: clean, Reason: which, Now: "judging what " + which + " means for open items"}
+	if from != nil {
+		t.Merged = from.PR
+	}
+	s.queue(t)
+}
+
+// coordinated runs when a coordinator session ends: main is merged into the
+// branches it found unaffected, the ones it neither commented on nor
+// closed, so CI reruns on them and an approval carries over.
+func (s *Server) coordinated(ctx context.Context, t *Task, touched map[int]bool) {
+	for _, n := range t.Clean {
+		s.mu.Lock()
+		it := s.itemByNumber(n)
+		skip := it == nil || it.State != "open" || touched[it.Issue]
+		s.mu.Unlock()
+		if skip {
+			continue
+		}
+		if err := s.mergeMain(ctx, it); err != nil {
+			s.mu.Lock()
+			s.log(entry{Actor: "cp", Item: it.Issue, Text: "merging main in failed: " + err.Error()})
+			s.mu.Unlock()
+			continue
+		}
+		s.mu.Lock()
+		it.CI = "pending"
+		s.db.saveItem(it)
+		s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: "merged main in: the coordinator found it unaffected, so CI runs again", Link: it.PRURL})
+		s.mu.Unlock()
+	}
+}
+
+// discoveryOpen counts discovery's open items, which its cap limits.
+func (s *Server) discoveryOpen() int {
+	n := 0
+	for _, it := range s.items {
+		if it.Origin == "disc" && it.State == "open" {
+			n++
+		}
+	}
+	return n
+}
+
+// queueScan queues a discovery scan when a slot is free and none is
+// queued or running. Called with the lock held.
+func (s *Server) queueScan(reason string) {
+	d, ok := s.repo.Bots["discovery"]
+	if !ok || len(d.Agents) == 0 || s.discoveryOpen() >= d.Cap {
+		return
+	}
+	if slices.ContainsFunc(s.tasks, func(t *Task) bool { return t.Bot == "discovery" }) {
+		return
+	}
+	names := make([]string, 0, len(d.Tasks))
+	for n := range d.Tasks {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var i int
+	fmt.Sscan(s.db.get("discovery.next"), &i)
+	scan := names[i%len(names)]
+	s.db.set("discovery.next", fmt.Sprint(i+1))
+	s.db.set("discovery.last", time.Now().Format(time.RFC3339))
+	s.queue(&Task{Bot: "discovery", Scan: scan, Reason: reason, Now: "scanning for " + scan})
+}
+
+// discoveryDue queues a scan when the schedule says one is due. A repo that
+// has never scanned is due at once, so turning discovery on starts one.
+func (s *Server) discoveryDue() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.repo.Bots["discovery"]
+	if !ok {
+		return
+	}
+	every, _ := time.ParseDuration(d.Schedule)
+	last, err := time.Parse(time.RFC3339, s.db.get("discovery.last"))
+	if err == nil && time.Since(last) < every {
+		return
+	}
+	s.queueScan("discovery's schedule: a scan is due")
+}
+
+// rank is the order queued tasks start in: chat, then the coordinator, then
+// your items, discovery's items, and discovery scans.
+func rank(t *Task) int {
+	switch {
+	case t.Bot == "chat":
+		return 0
+	case t.Bot == "coordinator":
+		return 1
+	case t.Item != nil && t.Item.Origin == "you":
+		return 2
+	case t.Item != nil:
+		return 3
+	}
+	return 4
+}
+
+// schedule starts queued tasks on the first agent in their bot's list with
+// a free slot and enough usage left, whenever something changes, and
+// records why the others wait.
+func (s *Server) schedule(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.wake:
+		}
+		s.mu.Lock()
+		queued := slices.DeleteFunc(slices.Clone(s.tasks), func(t *Task) bool { return t.Band != "queued" })
+		slices.SortStableFunc(queued, func(a, b *Task) int {
+			if d := rank(a) - rank(b); d != 0 {
+				return d
+			}
+			return a.Seq - b.Seq
+		})
+		for _, t := range queued {
+			// One session per item at a time: a wake waits for the turn.
+			if t.Item != nil && slices.ContainsFunc(s.tasks, func(o *Task) bool { return o.Item == t.Item && o.Band == "running" }) {
+				t.Why = "its last turn is still running"
+				continue
+			}
+			var why []string
+			for _, a := range s.repo.Bots[t.Bot].Agents {
+				if s.running(a) >= s.max(a) {
+					why = append(why, a+" full")
+					continue
+				}
+				if min := s.repo.Limits[a].MinLeft; min > 0 {
+					if left, ok := s.usage[a]; ok && left < min {
+						why = append(why, fmt.Sprintf("%s under %d%%", a, min))
+						continue
+					}
+				}
+				t.Band, t.Agent, t.Start, t.Why = "running", a, now(), ""
+				s.db.saveTask(t)
+				s.runs.Add(1)
+				go func() { defer s.runs.Done(); s.run(ctx, t) }()
+				break
+			}
+			if t.Band == "queued" {
+				if len(why) == 0 {
+					why = []string{"no agent: repo.yaml lists none for the " + t.Bot}
+				}
+				t.Why = strings.Join(why, " · ")
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *Server) running(agent string) int {
+	n := 0
+	for _, t := range s.tasks {
+		if t.Band == "running" && t.Agent == agent {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Server) max(agent string) int {
+	if l, ok := s.repo.Limits[agent]; ok && l.MaxRunning > 0 {
+		return l.MaxRunning
+	}
+	return 1
+}
+
+// reconcile compares the platforms with the harness's own records and
+// repairs drift: an item merged or closed while the harness was down, or
+// one that is ready to merge but missed its event.
+func (s *Server) reconcile(ctx context.Context) {
+	s.mu.Lock()
+	open := slices.DeleteFunc(slices.Clone(s.items), func(it *Item) bool { return it.State != "open" })
+	s.mu.Unlock()
+	for _, it := range open {
+		pr, err := s.git.GetPR(ctx, it.PR)
+		if err != nil {
+			continue
+		}
+		switch {
+		case pr.Merged:
+			s.mu.Lock()
+			s.log(entry{Actor: "cp", Item: it.Issue, Text: "reconcile: merged on the platform while the harness was away"})
+			s.mu.Unlock()
+			s.merged(it, "", "merged")
+		case pr.State == "closed":
+			s.closeItem(ctx, it, "", "reconcile: closed on the platform while the harness was away", "cp")
+		default:
+			s.gate(it)
+		}
+	}
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Takes a screenshot of hello in a terminal, into out/, which git ignores,
+# and prints its path. Link it in markdown to attach it.
+#
+# In the fixture this is a stand-in for a real screenshot tool: it copies
+# a stored picture of what hello prints.
+cd "$(dirname "$0")/../.." || exit 1
+mkdir -p out
+cp harness/shots/terminal.png out/hello.png
+echo "projects/hello/out/hello.png"

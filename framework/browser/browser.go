@@ -1,6 +1,6 @@
 // Package browser runs one headless Chromium for the app, and its tabs, over
 // the DevTools protocol: for an app that uses websites for its user, signed
-// in as them. Set browser: true in desktop.yaml, and Desktop downloads the
+// in as them. Set browser: true in project.yaml, and Desktop downloads the
 // Chromium it pins.
 //
 // Headless Chromium shows nothing of its own: no window, no password box, no

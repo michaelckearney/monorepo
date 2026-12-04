@@ -28,7 +28,7 @@ type Download struct {
 }
 
 // Chromium is the Chromium that package browser drives, for each platform,
-// as an app with browser: true in desktop.yaml gets it. The extension and
+// as an app with browser: true in project.yaml gets it. The extension and
 // the DevTools calls in package browser are written against this version, so
 // it moves only after they have been checked against the new one.
 //

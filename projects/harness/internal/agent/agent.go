@@ -1,0 +1,62 @@
+// Package agent is the AgentRuntime interface: how a session's container
+// starts each coding agent, and how the provider proxy speaks for it.
+// Provider differences stay in the adapter.
+package agent
+
+import (
+	"net/http"
+	"sort"
+)
+
+// Session is what an adapter needs to start an agent in a container. The
+// prompt and starting context are files in /session.
+type Session struct {
+	Bot     string
+	Prompt  string // path in the container
+	Context string // path in the container
+	// Proxy is the provider proxy's address for this agent, and Token the
+	// session's token, which is all the container gets.
+	Proxy, Token string
+	// Model is the model harness.yaml names for the agent, if any.
+	Model string
+}
+
+type Runtime interface {
+	Name() string
+	// Command is what the container runs, and Env the agent's own
+	// settings. The agent's files are mounted read-only at /agents/<name>.
+	Command(s Session) []string
+	Env(s Session) []string
+	// Provider is where the proxy forwards the agent's requests, unless
+	// harness.yaml names another address.
+	Provider() string
+	// Credential sets the real credential on a request the proxy
+	// forwards, from the host's secrets.
+	Credential(r *http.Request, secret func(name string) (string, error)) error
+	// Usage reads what is left of the agent's usage windows from a
+	// provider's reply, in percent: ok is false when the reply says nothing.
+	Usage(h http.Header) (left int, ok bool)
+	// UsagePath is a cheap GET on the provider whose reply carries the
+	// usage, so the harness can read it while no session runs; "" if none.
+	UsagePath() string
+}
+
+var runtimes = map[string]Runtime{}
+
+func register(r Runtime) { runtimes[r.Name()] = r }
+
+// Get finds an agent by its name in repo.yaml.
+func Get(name string) (Runtime, bool) {
+	r, ok := runtimes[name]
+	return r, ok
+}
+
+// Names are the agents this build knows.
+func Names() []string {
+	var out []string
+	for n := range runtimes {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}

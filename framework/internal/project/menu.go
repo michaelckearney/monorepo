@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Menu is the menu field of desktop.yaml: the app's own menus, in the order
+// Menu is the menu field of project.yaml: the app's own menus, in the order
 // written, and the event the Settings item sends.
 //
 //	menu:

@@ -1,0 +1,95 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+)
+
+// Poll is what people did on the repository since a time: comments, closed
+// issues and PRs, and reviews. It costs two requests, and two more for
+// each PR or closed issue that changed. CI and pushes to main the control
+// plane reads for itself. Polls overlap, so each event has an ID the
+// control plane uses to skip one it has seen.
+func (c *Client) Poll(ctx context.Context, since time.Time) ([]platform.Event, error) {
+	self := c.self(ctx)
+	q := url.QueryEscape(since.UTC().Format(time.RFC3339))
+	var events []platform.Event
+
+	var comments []struct {
+		ID        int64     `json:"id"`
+		Body      string    `json:"body"`
+		User      ghUser    `json:"user"`
+		CreatedAt time.Time `json:"created_at"`
+		IssueURL  string    `json:"issue_url"`
+		HTMLURL   string    `json:"html_url"`
+	}
+	if err := c.do(ctx, "GET", c.repo()+"/issues/comments?sort=created&direction=asc&per_page=100&since="+q, nil, &comments); err != nil {
+		return nil, err
+	}
+	for _, cm := range comments {
+		// since is when a comment was last updated: an edit is not news.
+		if cm.CreatedAt.Before(since) {
+			continue
+		}
+		n, _ := strconv.Atoi(cm.IssueURL[strings.LastIndex(cm.IssueURL, "/")+1:])
+		events = append(events, platform.Event{ID: fmt.Sprint("comment-", cm.ID), Kind: platform.IssueCommented, Number: n, User: cm.User.Login,
+			Text: cm.Body, Self: cm.User.Login == self, Link: cm.HTMLURL})
+	}
+
+	var changed []struct {
+		ghIssue
+		ClosedAt *time.Time `json:"closed_at"`
+	}
+	if err := c.do(ctx, "GET", c.repo()+"/issues?state=all&sort=updated&direction=asc&per_page=100&since="+q, nil, &changed); err != nil {
+		return nil, err
+	}
+	for _, i := range changed {
+		if i.ClosedAt != nil && !i.ClosedAt.Before(since) {
+			var full struct {
+				ClosedBy ghUser `json:"closed_by"`
+			}
+			if err := c.do(ctx, "GET", fmt.Sprintf("%s/issues/%d", c.repo(), i.Number), nil, &full); err != nil {
+				return nil, err
+			}
+			e := platform.Event{ID: fmt.Sprint("closed-", i.Number, "-", i.ClosedAt.Unix()), Kind: platform.IssueClosed, Number: i.Number, Self: full.ClosedBy.Login == self, Link: i.HTMLURL}
+			if i.PullRequest != nil {
+				var pr struct {
+					Merged   bool   `json:"merged"`
+					MergedBy ghUser `json:"merged_by"`
+				}
+				if err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d", c.repo(), i.Number), nil, &pr); err != nil {
+					return nil, err
+				}
+				e.Kind, e.Merged = platform.PRClosed, pr.Merged
+				e.Self = e.Self || (pr.Merged && pr.MergedBy.Login == self)
+			}
+			events = append(events, e)
+		}
+		if i.PullRequest == nil {
+			continue
+		}
+		var reviews []struct {
+			ID          int64     `json:"id"`
+			User        ghUser    `json:"user"`
+			State       string    `json:"state"`
+			SubmittedAt time.Time `json:"submitted_at"`
+		}
+		if err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/reviews?per_page=100", c.repo(), i.Number), nil, &reviews); err != nil {
+			return nil, err
+		}
+		for _, r := range reviews {
+			if r.SubmittedAt.Before(since) {
+				continue
+			}
+			events = append(events, platform.Event{ID: fmt.Sprint("review-", r.ID), Kind: platform.PRReviewSubmitted, Number: i.Number, State: strings.ToLower(r.State),
+				User: r.User.Login, Self: r.User.Login == self, Link: i.HTMLURL})
+		}
+	}
+	return events, nil
+}

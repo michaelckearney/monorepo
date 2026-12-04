@@ -1,0 +1,17 @@
+# The fixture's sample monorepo: what the dev harness works on.
+version: 1
+bots:
+  chat:
+    agents: [mock]
+    prompt: |
+      Keep replies to one or two sentences.
+  implementer:
+    agents: [mock]
+    prompt: |
+      Keep each change small.
+  coordinator:
+    agents: [mock]
+limits:
+  mock: { max_running: 2, min_left: 20 }
+cache:
+  - /tmp/go-cache

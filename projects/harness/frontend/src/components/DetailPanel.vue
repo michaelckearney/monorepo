@@ -1,0 +1,377 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref, watch } from "vue";
+import { Play, Square, X } from "lucide-vue-next";
+import { Harness } from "@backend";
+import type { Run } from "@backend";
+import type { Item, Project, Task } from "@/types";
+import IconButton from "@ui/components/IconButton.vue";
+import IssueTab from "@/components/IssueTab.vue";
+import PrTab from "@/components/PrTab.vue";
+import { Button } from "@ui/components/button";
+import { ACTORS } from "@/actors";
+
+const props = defineProps<{ task: Task; projects: Project[] }>();
+defineEmits<{ close: [] }>();
+
+// The tab you last picked, kept as you move between items. Anything but a
+// work item has only its history.
+const tab = defineModel<"issue" | "pr" | "history">("tab", { required: true });
+const isItem = computed(() => props.task.kind === "item");
+const shown = computed(() => (isItem.value ? tab.value : "history"));
+
+// The item's issue and pull request, as the platforms have them now, read
+// through the harness while the item is open.
+const item = ref<Item | null>(null);
+const itemError = ref("");
+let itemTimer: ReturnType<typeof setInterval> | undefined;
+async function loadItem(n: number) {
+  try {
+    const it = await Harness.Item(n);
+    if (props.task.num === n) {
+      item.value = it;
+      itemError.value = "";
+    }
+  } catch (e) {
+    if (props.task.num === n) itemError.value = String(e instanceof Error ? e.message : e);
+  }
+}
+watch(
+  () => (isItem.value ? props.task.num : 0),
+  (n) => {
+    clearInterval(itemTimer);
+    item.value = null;
+    itemError.value = "";
+    if (!n) return;
+    void loadItem(n);
+    itemTimer = setInterval(() => loadItem(n), 3000);
+  },
+  { immediate: true },
+);
+const pr = computed(() => item.value?.pr ?? null);
+
+// Running the item's branch on your computer: a project of the item's, or
+// any project when it names none, in one of its run modes.
+const runnable = computed(() => {
+  const mine = props.task.projects ?? [];
+  return props.projects.filter((p) => (mine.length === 0 || mine.includes(p.name)) && (p.modes ?? []).length > 0);
+});
+const project = ref("");
+const mode = ref("");
+watch(
+  () => [props.task.id, runnable.value.map((p) => p.name).join()],
+  () => {
+    project.value = runnable.value[0]?.name ?? "";
+    mode.value = runnable.value[0]?.modes?.[0] ?? "";
+  },
+  { immediate: true },
+);
+const modes = computed(() => runnable.value.find((p) => p.name === project.value)?.modes ?? []);
+const run = ref<Run | null>(null);
+const runError = ref("");
+let timer: ReturnType<typeof setInterval> | undefined;
+async function start() {
+  runError.value = "";
+  try {
+    run.value = await Harness.RunBranch(props.task.branch ?? "", project.value, mode.value);
+    clearInterval(timer);
+    timer = setInterval(async () => {
+      if (!run.value) return;
+      run.value = await Harness.RunState(run.value.id);
+      if (run.value.done) clearInterval(timer);
+    }, 700);
+  } catch (e) {
+    runError.value = String(e instanceof Error ? e.message : e);
+  }
+}
+const stop = () => run.value && Harness.StopRun(run.value.id);
+watch(
+  () => props.task.id,
+  () => {
+    clearInterval(timer);
+    run.value = null;
+    runError.value = "";
+  },
+);
+onUnmounted(() => {
+  clearInterval(timer);
+  clearInterval(itemTimer);
+});
+
+// Which history entries are open, by index: a session's record, its prompt
+// and the harness commands it called.
+const open = ref(new Set<number>());
+const toggle = (i: number) => {
+  const s = new Set(open.value);
+  s.has(i) ? s.delete(i) : s.add(i);
+  open.value = s;
+};
+</script>
+
+<template>
+  <div class="dbox">
+    <div class="dh">
+      <h2>{{ isItem ? `#${task.num} ${task.title}` : task.title }}</h2>
+      <IconButton label="Close" @click="$emit('close')"><X :size="15" /></IconButton>
+    </div>
+    <div class="dmeta">
+      <span v-if="isItem" class="chip">{{ task.origin === "you" ? "from your ask" : "from discovery" }}</span>
+      <span class="chip">{{ task.band }}</span>
+      <span v-if="task.agent" class="chip">on {{ task.agent }}</span>
+    </div>
+    <div :class="['dnow', { failed: task.failed }]">Now: {{ task.now }}</div>
+
+    <div class="tabs" role="tablist">
+      <template v-if="isItem">
+        <button role="tab" :aria-selected="shown === 'issue'" :class="{ on: shown === 'issue' }" @click="tab = 'issue'">Issue</button>
+        <button role="tab" :aria-selected="shown === 'pr'" :class="{ on: shown === 'pr' }" @click="tab = 'pr'">PR</button>
+      </template>
+      <button role="tab" :aria-selected="shown === 'history'" :class="['end', { on: shown === 'history' }]" @click="tab = 'history'">History</button>
+    </div>
+
+    <div :key="shown" class="tabbody">
+      <div v-if="shown !== 'history' && itemError" class="rerr">{{ itemError }}</div>
+      <div v-else-if="shown !== 'history' && !item" class="quiet">Loading…</div>
+
+      <IssueTab v-else-if="shown === 'issue' && item" :item="item" />
+
+      <template v-else-if="shown === 'pr' && item">
+        <div v-if="!pr" class="quiet">No pull request yet.</div>
+        <template v-else>
+          <PrTab :pr="pr" />
+          <section v-if="task.band !== 'done' && task.branch && runnable.length" class="run">
+            <h3>Run the branch on your computer</h3>
+            <div class="runbar">
+              <select v-model="project" class="sel">
+                <option v-for="p in runnable" :key="p.name" :value="p.name">{{ p.name }}</option>
+              </select>
+              <select v-model="mode" class="sel">
+                <option v-for="m in modes" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <Button size="sm" :disabled="!!run && !run.done" @click="start"><Play :size="13" /> Run</Button>
+              <Button v-if="run && !run.done" size="sm" variant="outline" @click="stop"><Square :size="13" /> Stop</Button>
+              <span v-if="run" class="rs">{{ run.done ? run.result : "running…" }}</span>
+            </div>
+            <div v-if="runError" class="rerr">{{ runError }}</div>
+            <pre v-if="run" class="rout">{{ run.output }}</pre>
+          </section>
+        </template>
+      </template>
+
+      <ul v-else-if="shown === 'history'" class="hist">
+          <li v-for="(h, i) in task.hist ?? []" :key="i">
+            <div :class="['he', 'a-' + h.actor, { x: h.detail }]" @click="h.detail && toggle(i)">
+              <span class="tm">{{ h.time }}</span><i class="dot" />
+              <span><span class="who">{{ ACTORS[h.actor] ?? h.actor }}</span> {{ h.text }}</span>
+              <span class="tg">{{ h.detail ? (open.has(i) ? "▾" : "▸") : "" }}</span>
+            </div>
+            <div v-if="h.detail && open.has(i)" class="hx">
+              <div class="lab">Session {{ h.detail.session }} on {{ h.detail.agent }}</div>
+              <div :class="['res', { bad: h.detail.result !== 'ok' && h.detail.result !== 'running' }]">
+                {{ h.detail.result }} · {{ h.detail.provider }} request{{ h.detail.provider === 1 ? "" : "s" }} through the provider proxy
+              </div>
+              <template v-if="h.detail.prompt">
+                <div class="lab">Prompt</div>
+                <pre>{{ h.detail.prompt }}</pre>
+              </template>
+              <template v-if="h.detail.calls?.length">
+                <div class="lab">Harness commands</div>
+                <ul class="calls">
+                  <li v-for="(c, j) in h.detail.calls" :key="j"><b>{{ c[0] }}</b> {{ c[1] }}</li>
+                </ul>
+              </template>
+              <template v-if="h.detail.output">
+                <div class="lab">Output</div>
+                <pre>{{ h.detail.output }}</pre>
+              </template>
+            </div>
+          </li>
+      </ul>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.dbox {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+}
+.dh {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--spacing) * 2);
+}
+.dh h2 {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 650;
+  flex: 1;
+}
+.dmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing) * 1.5);
+  margin: calc(var(--spacing) * 2) 0 calc(var(--spacing) * 1);
+}
+.dnow {
+  font-size: var(--text-small);
+  color: var(--muted-foreground);
+  margin: calc(var(--spacing) * 1) 0 calc(var(--spacing) * 3);
+}
+.dnow.failed {
+  color: var(--destructive);
+}
+.runbar {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  margin: calc(var(--spacing) * 1) 0 calc(var(--spacing) * 2);
+}
+.sel {
+  font: inherit;
+  font-size: var(--text-small);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+  background: var(--card);
+  color: var(--foreground);
+}
+.rs {
+  font-size: var(--text-caption);
+  color: var(--muted-foreground);
+}
+.rerr {
+  color: var(--destructive);
+  font-size: var(--text-small);
+  margin-bottom: calc(var(--spacing) * 2);
+}
+.rout {
+  margin: 0 0 calc(var(--spacing) * 3);
+  white-space: pre-wrap;
+  background: var(--secondary);
+  border-radius: 8px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  max-height: 220px;
+  overflow: auto;
+}
+.res {
+  font-size: var(--text-small);
+  color: var(--muted-foreground);
+}
+.res.bad {
+  color: var(--destructive);
+}
+.hist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.hist > li {
+  border-bottom: 1px solid var(--border);
+  padding: calc(var(--spacing) * 2) 0;
+}
+.he {
+  display: grid;
+  grid-template-columns: 40px 10px 1fr 14px;
+  gap: calc(var(--spacing) * 2);
+  align-items: baseline;
+  font-size: var(--text-small);
+}
+.he.x {
+  cursor: pointer;
+}
+.tm {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.who {
+  font-weight: 650;
+}
+.tg {
+  color: var(--muted-foreground);
+}
+.hx {
+  margin: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 0.5) 56px;
+  font-size: var(--text-small);
+}
+.hx pre {
+  margin: 0 0 calc(var(--spacing) * 1.5);
+  white-space: pre-wrap;
+  background: var(--secondary);
+  border-radius: 8px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.lab {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  margin: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 1);
+}
+.calls {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.calls li {
+  font: var(--text-small) / 1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.calls b {
+  color: var(--impl);
+}
+.tabs {
+  display: flex;
+  gap: calc(var(--spacing) * 1);
+  border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.tabs button.on {
+  color: var(--foreground);
+  border-bottom-color: var(--foreground);
+}
+.tabs .end {
+  margin-left: auto;
+}
+.tabbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-top: calc(var(--spacing) * 3);
+}
+.run {
+  margin-top: calc(var(--spacing) * 5);
+}
+.run h3 {
+  margin: 0 0 calc(var(--spacing) * 1);
+  font-size: var(--text-small);
+  font-weight: 650;
+}
+.tabbody > .hist {
+  border-top: 0;
+}
+.quiet {
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  font-style: italic;
+}
+</style>

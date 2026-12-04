@@ -6,7 +6,7 @@ MCP clients, and the agent all go through it.
 ## Chromium
 
 Harbor's browser is Slipway's package `browser` (`browser: true` in
-`desktop.yaml`; see Slipway's `docs/browser.md`). Slipway pins the Chromium
+`project.yaml`; see Slipway's `docs/browser.md`). Slipway pins the Chromium
 (Playwright's builds: Google's Chrome for Testing has no Linux arm64 build),
 downloads it as a dependency, and `harness build` embeds it.
 

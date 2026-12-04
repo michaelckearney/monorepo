@@ -1,0 +1,30 @@
+# The harness's settings for this repo: which agent each bot runs on, in
+# fallback order, and what the bots add to their built-in prompts.
+# Claude Code runs on the Claude subscription; opencode on the Spark's own
+# model, so it costs nothing to keep working.
+version: 1
+bots:
+  chat:
+    agents: [claude-code]
+  implementer:
+    agents: [opencode]
+    prompt: |
+      Each project has a CLAUDE.md with its rules: read it before you
+      change the project, and follow it. Check your change with the
+      project's lint and unit tests, from the project's folder:
+      HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -lint
+      HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -unit
+      The e2e tests need browsers this container doesn't have; CI runs
+      them on every push.
+  coordinator:
+    agents: [claude-code]
+limits:
+  claude-code: { max_running: 1, min_left: 20 }
+  opencode: { max_running: 1 }
+# HOME is /tmp in the containers: Go's and npm's caches, and the desktop
+# framework's (its tools and browsers), are kept between sessions.
+cache:
+  - /tmp/go
+  - /tmp/.cache
+  - /tmp/.npm
+  - /tmp/.harness

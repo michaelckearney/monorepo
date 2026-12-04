@@ -5,6 +5,10 @@
 - do not implement fallbacks in code for conditions that should never exist
 - UI text is for someone using the app, not someone building it: label things and say what's wrong when something fails, but don't explain how Harbor works, what the agent is or isn't allowed to do, or why a design choice was made. That belongs in comments and `docs/`. When in doubt, leave the text out: no intro paragraphs on pages, no explanatory empty states, short placeholders, and icon-only buttons (with a tooltip) where the icon is clear
 
+# COMMANDS
+
+- `harness <verb>` in these docs and in Harbor's messages (`harness run`, `harness test`, `harness build`, `harness cli`) is the desktop framework's verb. Run it from `projects/harbor` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
+
 # BENCHMARKS
 
 - run and read the benchmarks with `harness cli -mode=dev benchmark` (it lists its commands): `start` returns a run's id at once and the run goes on in the background; follow it with `wait <run>`, run in the background, since a run takes minutes; read results with `list`, `show <run>`, and `trial <trial>`
@@ -20,5 +24,5 @@
 
 # RELEASES
 
-- every change reaches `main` through a squash-merged pull request whose title is a conventional commit (`feat:`, `fix:`, `docs:`, `chore:`…, with `!` for a breaking change): the title says what the merge releases. There is no version to edit; `harness release` takes it from the `harbor/v*` tags (the harness's README, Releases)
-- a pull request's checks (the monorepo's `.github/workflows/`) run `harness ci pr`: `harness check`, then `harness test` on what the change affects; `main` runs `harness ci release` and `harness ci test`. Nothing deploys: the servers follow the harness `harness.yaml` pins
+- every change reaches `main` through a squash-merged pull request whose title is a conventional commit (`feat:`, `fix:`, `docs:`, `chore:`…, with `!` for a breaking change)
+- CI (the monorepo's `.github/workflows/ci.yml`) runs `harness test` for each project on every push to a pull request and to main, and the harness's merge gate waits for it. There are no releases yet

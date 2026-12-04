@@ -24,6 +24,44 @@ md.renderer.rules.image = (tokens, i, options, env, self) => {
   }
   return image(tokens, i, options, env, self);
 };
+
+// GitHub's additions, as people write them on GitHub: a list item that
+// starts with [ ] or [x] is a task, shown as a checkbox, and a quote that
+// starts with [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] is an
+// alert, titled by its kind.
+const alerts: Record<string, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" };
+md.core.ruler.push("github", (state) => {
+  const tokens = state.tokens;
+  for (let i = 2; i < tokens.length; i++) {
+    const inline = tokens[i];
+    const first = inline.children?.[0];
+    if (inline.type !== "inline" || tokens[i - 1].type !== "paragraph_open" || first?.type !== "text") {
+      continue;
+    }
+    const task = tokens[i - 2].type === "list_item_open" && /^\[([ xX])\]\s+/.exec(first.content);
+    if (task) {
+      first.content = first.content.slice(task[0].length);
+      const box = new state.Token("html_inline", "", 0);
+      box.content = `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}> `;
+      inline.children!.unshift(box);
+      tokens[i - 2].attrJoin("class", "task");
+      continue;
+    }
+    const alert = tokens[i - 2].type === "blockquote_open" && /^\[!(note|tip|important|warning|caution)\]\s*/i.exec(first.content);
+    if (alert) {
+      const kind = alert[1].toLowerCase();
+      first.content = first.content.slice(alert[0].length);
+      // The line break after the marker goes with it.
+      if (first.content === "" && inline.children![1]?.type === "softbreak") {
+        inline.children!.splice(1, 1);
+      }
+      const title = new state.Token("html_inline", "", 0);
+      title.content = `<strong class="alert-title">${alerts[kind]}</strong>`;
+      inline.children!.unshift(title);
+      tokens[i - 2].attrJoin("class", `alert alert-${kind}`);
+    }
+  }
+});
 const html = computed(() => md.render(props.text));
 </script>
 
@@ -116,6 +154,33 @@ const html = computed(() => md.render(props.text));
 }
 .markdown :deep(th) {
   font-weight: 600;
+}
+.markdown :deep(li.task) {
+  list-style: none;
+  margin-left: calc(var(--spacing) * -5);
+}
+.markdown :deep(li.task input) {
+  margin: 0 calc(var(--spacing) * 1.5) 0 0;
+  vertical-align: -1px;
+}
+.markdown :deep(blockquote.alert) {
+  color: var(--foreground);
+  border-left-width: 3px;
+}
+.markdown :deep(.alert-title) {
+  display: block;
+  font-weight: 600;
+}
+.markdown :deep(.alert-note),
+.markdown :deep(.alert-tip),
+.markdown :deep(.alert-important) {
+  border-left-color: var(--primary);
+}
+.markdown :deep(.alert-warning) {
+  border-left-color: var(--warning);
+}
+.markdown :deep(.alert-caution) {
+  border-left-color: var(--destructive);
 }
 .markdown :deep(img) {
   max-width: 100%;
