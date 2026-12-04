@@ -52,8 +52,14 @@ func (s *Server) mirrorGit(ctx context.Context, args ...string) (string, error) 
 // mirror makes the mirror on first start, and brings it up to date.
 func (s *Server) mirror(ctx context.Context) error {
 	if _, err := os.Stat(s.mirrorDir()); err != nil {
-		_, err := s.gitIn(ctx, s.host.Storage, true, "clone", "--quiet", "--mirror", s.git.CloneURL(), s.mirrorDir())
-		return err
+		// The clone goes to a folder of its own first, so a harness stopped
+		// part way through leaves no half-made mirror to start from.
+		tmp := s.mirrorDir() + ".tmp"
+		os.RemoveAll(tmp)
+		if _, err := s.gitIn(ctx, s.host.Storage, true, "clone", "--quiet", "--mirror", s.git.CloneURL(), tmp); err != nil {
+			return err
+		}
+		return os.Rename(tmp, s.mirrorDir())
 	}
 	return s.fetch(ctx)
 }
