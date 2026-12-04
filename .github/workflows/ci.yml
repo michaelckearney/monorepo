@@ -64,6 +64,7 @@ jobs:
         # The harness is built in the image, from this commit, with the
         # same caches harness ci gives the tests.
         run: |
+          mkdir -p "$RUNNER_TEMP/cache/home-harness-go-pkg-mod" "$RUNNER_TEMP/cache/home-harness-.cache"
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD" -e CGO_ENABLED=0 \
             -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
             "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
