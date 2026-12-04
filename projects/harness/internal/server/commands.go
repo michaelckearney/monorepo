@@ -115,8 +115,15 @@ var commands = map[string]command{
 	},
 }
 
+// sessionFor is the session whose token a request carries: as a bearer
+// token, or as an API key, which is how Claude Code sends
+// ANTHROPIC_API_KEY. Reading only the bearer token, the proxy turned every
+// Claude Code session away with a 401.
 func (s *Server) sessionFor(r *http.Request) *Session {
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		tok = r.Header.Get("X-Api-Key")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sessions[tok]

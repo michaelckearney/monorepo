@@ -27,6 +27,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      # Ubuntu 24.04 keeps unprivileged user namespaces from programs
+      # AppArmor has no profile for, and Chromium's sandbox needs one: without
+      # this Harbor's tests failed with "No usable sandbox!".
+      - name: Let Chromium sandbox itself
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install the browsers' system libraries
         run: npx -y playwright@1.62 install-deps webkit chromium
       - name: Test ${{ matrix.project }}
