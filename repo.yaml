@@ -14,17 +14,11 @@ bots:
       project's lint and unit tests, from the project's folder:
       HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -lint
       HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -unit
-      The e2e tests need browsers this container doesn't have; CI runs
-      them on every push.
+      The e2e tests run here too, but take minutes; run them when you
+      change what a user sees:
+      HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -e2e
   coordinator:
     agents: [claude-code]
 limits:
   claude-code: { max_running: 1, min_left: 20 }
   opencode: { max_running: 1 }
-# HOME is /tmp in the containers: Go's and npm's caches, and the desktop
-# framework's (its tools and browsers), are kept between sessions.
-cache:
-  - /tmp/go
-  - /tmp/.cache
-  - /tmp/.npm
-  - /tmp/.harness

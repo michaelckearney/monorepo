@@ -14,8 +14,16 @@ type opencode struct{}
 
 func (opencode) Name() string { return "opencode" }
 
+func (opencode) Pin() Pin {
+	const rel = "https://github.com/anomalyco/opencode/releases/download/v1.19.6/"
+	return Pin{Version: "1.19.6", Program: "opencode", Builds: map[string]Build{
+		"arm64": {URL: rel + "opencode-linux-arm64.tar.gz", SHA256: "5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac", Archive: true},
+		"amd64": {URL: rel + "opencode-linux-x64.tar.gz", SHA256: "47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057", Archive: true},
+	}}
+}
+
 func (opencode) Command(s Session) []string {
-	return []string{"sh", "-c", fmt.Sprintf(`exec opencode run "$(cat %s)"`, s.Prompt)}
+	return []string{"sh", "-c", fmt.Sprintf(`exec %s run "$(cat %s)"`, s.Program, s.Prompt)}
 }
 
 func (opencode) Env(s Session) []string {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
 // ci is the fake GitHub's CI. It runs for real: on every push to a PR's
@@ -20,7 +21,6 @@ type ci struct {
 	g     *gitHub
 	world *world
 	dir   string // checkouts and the Go cache
-	image string
 
 	mu   sync.Mutex
 	runs []*ciRun
@@ -36,9 +36,29 @@ type ciRun struct {
 	Took        string `json:"took,omitempty"`
 }
 
-// ciImage is what CI runs on: the platform's own runner image, not the
-// repo's session image.
-const ciImage = "golang:1.26-trixie"
+// image is the session image for a commit, as the real CI makes it: built
+// from the commit's Dockerfile and tagged by its contents, unless that
+// image exists already. The harness finds it on the host, as it would
+// after pulling it from the registry.
+func (c *ci) image(rev string) (string, error) {
+	df, err := c.g.git("show", rev+":Dockerfile")
+	if err != nil {
+		return "", err
+	}
+	image := "ghcr.io/" + c.g.owner + "/" + c.g.repo + ":" + workspace.Tag([]byte(df))
+	if exec.Command("docker", "image", "inspect", image).Run() == nil {
+		return image, nil
+	}
+	cmd := exec.Command("docker", "build", "-q", "-t", image, "-")
+	// The classic builder uses a base image already on the host as it is;
+	// BuildKit asks the registry first, so it cannot build offline.
+	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
+	cmd.Stdin = strings.NewReader(df)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("building %s: %v: %s", image, err, out)
+	}
+	return image, nil
+}
 
 // ciLabel marks CI's containers, so a new fixture removes any an old one
 // left behind.
@@ -72,7 +92,8 @@ func (c *ci) run(run *ciRun) {
 	c.world.add("ci", "ci", fmt.Sprintf("%s on %s for PR #%d, in %s", words, short(run.SHA), run.PR, run.Took), log, fmt.Sprintf("gh-%d", run.PR))
 }
 
-// check checks out the commit and runs every project's test and build.
+// check checks out the commit and runs every project's test and build, in
+// the commit's session image.
 func (c *ci) check(sha string) (string, error) {
 	src, err := os.MkdirTemp(c.dir, "src-")
 	if err != nil {
@@ -107,12 +128,16 @@ func (c *ci) check(sha string) (string, error) {
 	if len(dirs) == 0 {
 		script.WriteString("echo 'no projects'\n")
 	}
+	image, err := c.image(sha)
+	if err != nil {
+		return err.Error(), err
+	}
 	cache := filepath.Join(c.dir, "go-cache")
 	os.MkdirAll(cache, 0o755)
 	cmd := exec.Command("docker", "run", "--rm", "--label", ciLabel, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", src+":/src", "-v", cache+":/tmp/go-cache", "-w", "/src",
 		"-e", "HOME=/tmp", "-e", "GOCACHE=/tmp/go-cache", "-e", "GOFLAGS=-mod=mod", "-e", "GOPROXY=off", "-e", "CGO_ENABLED=0",
-		c.image, "sh", "-c", script.String())
+		image, "sh", "-c", script.String())
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err = cmd.Run()

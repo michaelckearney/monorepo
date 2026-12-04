@@ -28,8 +28,7 @@ michaelckearney/monorepo. Newest last within each section.
   and send the account id, so Codex isn't wired up yet.
 - **The discovery bot.** repo.yaml doesn't set up `discovery`, the bot
   that designs a change and shows it in the e2e gallery before anyone builds
-  it. It needs the gallery's screenshots from a session, so it waits for
-  browsers in the session image (below).
+  it. It needs the gallery's screenshots from a session.
 - **Usage for Claude Code with no session running.** Anthropic has no cheap
   request that reports the subscription's usage, so the harness only learns
   it from a session's replies.
@@ -42,9 +41,6 @@ michaelckearney/monorepo. Newest last within each section.
 - **The desktop app against the Spark.** The app only runs in dev mode, on
   the fixture. A prod mode would read the Spark's harness over the tailnet,
   which needs the REST API to listen there and say who may read it.
-- **Harbor's e2e tests in sessions.** The session image has Go and Node but
-  not the browsers Harbor's e2e tests use, so bots run lint and unit tests
-  only; CI runs everything.
 - **Re-filing the old issues.** #63 (two Run buttons) and #56 (the missing
   provider message shown twice) were closed at the switch. Ask for them
   again in Discord.

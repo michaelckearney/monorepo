@@ -174,6 +174,10 @@ func (c *Client) ParseLink(link string) (int, bool) {
 
 func (c *Client) CloneURL() string { return c.Remote + "/" + c.Repo + ".git" }
 
+// Image is the repo's package on GitHub's container registry, which needs
+// a lowercase name.
+func (c *Client) Image() string { return "ghcr.io/" + strings.ToLower(c.Repo) }
+
 func (c *Client) AuthHeader() (string, error) {
 	token, err := c.token(context.Background())
 	if err != nil {

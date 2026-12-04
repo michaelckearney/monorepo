@@ -431,8 +431,6 @@ bots:
           Look for projects without documentation.
 limits:
   mock: { max_running: 2, min_left: 20 }
-cache:
-  - /tmp/go-cache
 `
 
 // Checks on the harness's state.

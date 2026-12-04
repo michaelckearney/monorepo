@@ -117,7 +117,7 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 	}
 	gh := &gitHub{base: base + "/github", gitRoot: filepath.Join(dir, "git"), appKey: appKey, world: w,
 		owner: "alex", repo: "sample", issues: map[int]*ghIssue{}, pulls: map[int]*ghPull{}, comments: map[int][]ghComment{}, statuses: map[string]*ciRun{}, attachments: map[string][]byte{}}
-	gh.ci = &ci{g: gh, world: w, dir: filepath.Join(dir, "ci"), image: ciImage}
+	gh.ci = &ci{g: gh, world: w, dir: filepath.Join(dir, "ci")}
 	files := map[string][]byte{}
 	fs.WalkDir(seed, "testdata/sample", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -126,6 +126,10 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 		return nil
 	})
 	if err := gh.seedRepo(files); err != nil {
+		return nil, err
+	}
+	// CI has run on main before the story starts, so main's image is there.
+	if _, err := gh.ci.image("main"); err != nil {
 		return nil, err
 	}
 	f := &Fixture{URL: base, Server: server, dir: dir, logs: logs, world: w, github: gh,
@@ -418,7 +422,7 @@ func build(dir string) error {
 	}{
 		{filepath.Join(dir, "bin", "harness"), "./cli", false},
 		{filepath.Join(dir, "server", "agents", "harness", "harness"), "./cli", true},
-		{filepath.Join(dir, "server", "agents", "mock", "agent"), "./fixture/mockagent", true},
+		{filepath.Join(dir, "server", "agents", "mock", "dev", "agent"), "./fixture/mockagent", true},
 	} {
 		cmd := exec.Command("go", "build", "-tags", "dev", "-o", b.out, b.pkg)
 		cmd.Dir = root()
