@@ -133,6 +133,9 @@ type Git interface {
 	// container ever gets them.
 	CloneURL() string
 	AuthHeader() (string, error)
+	// Image is the repository in the platform's container registry that
+	// CI pushes the session image to, such as ghcr.io/owner/repo.
+	Image() string
 	OpenPR(ctx context.Context, title, body, head, base string, draft bool) (PR, error)
 	GetPR(ctx context.Context, number int) (PR, error)
 	UpdatePR(ctx context.Context, number int, title, body string) error

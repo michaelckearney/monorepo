@@ -1,4 +1,6 @@
-# Every session's container. Go's caches live in /tmp/go-cache, which
-# repo.yaml shares between sessions; the sample needs no network.
+# The sample's environment image, for sessions and CI. Go's caches live
+# in /tmp/go-cache, a VOLUME, which sessions share; the sample needs no
+# network.
 FROM golang:1.26-trixie
-ENV GOCACHE=/tmp/go-cache GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0
+ENV HOME=/tmp GOCACHE=/tmp/go-cache GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0
+VOLUME /tmp/go-cache

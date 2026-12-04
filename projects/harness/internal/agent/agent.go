@@ -19,12 +19,17 @@ type Session struct {
 	Proxy, Token string
 	// Model is the model harness.yaml names for the agent, if any.
 	Model string
+	// Program is the agent's CLI, its pinned build, in the container.
+	Program string
 }
 
 type Runtime interface {
 	Name() string
+	// Pin is the agent's CLI: the version this harness supports, and where
+	// to download it.
+	Pin() Pin
 	// Command is what the container runs, and Env the agent's own
-	// settings. The agent's files are mounted read-only at /agents/<name>.
+	// settings. The agent's CLI is Session.Program.
 	Command(s Session) []string
 	Env(s Session) []string
 	// Provider is where the proxy forwards the agent's requests, unless

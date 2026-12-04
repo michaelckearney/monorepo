@@ -4,11 +4,15 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -33,27 +37,57 @@ type Runtime struct {
 	Bin string // docker or podman
 }
 
-// EnsureImage builds the image from the build context tar unless the tag
-// already exists, so an unchanged Dockerfile is built once.
-func (r Runtime) EnsureImage(ctx context.Context, tag string, buildContext func() (io.Reader, error)) error {
-	if exec.CommandContext(ctx, r.Bin, "image", "inspect", tag).Run() == nil {
+// Tag is the session image's tag: the first 12 hex digits of the
+// Dockerfile's SHA-256. CI tags the image it pushes the same way, so a
+// Dockerfile that has not changed is never built again.
+func Tag(dockerfile []byte) string {
+	sum := sha256.Sum256(dockerfile)
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// Pull gets the image from its registry, unless the host has it already.
+// Images are tagged by their contents, so a tag never changes.
+func (r Runtime) Pull(ctx context.Context, image string) error {
+	if exec.CommandContext(ctx, r.Bin, "image", "inspect", image).Run() == nil {
 		return nil
 	}
-	tar, err := buildContext()
+	out, err := exec.CommandContext(ctx, r.Bin, "pull", "-q", image).CombinedOutput()
 	if err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, r.Bin, "build", "-q", "-t", tag, "-")
-	// The classic builder uses a base image that is already on the host as
-	// it is; BuildKit asks the registry about it first, even when no pull
-	// is needed, so it cannot build offline.
-	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
-	cmd.Stdin = tar
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("building the session image: %v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("pulling %s: %v: %s", image, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// Image is what a container needs to know about its image: the folders
+// its Dockerfile names as VOLUMEs, which are its caches, and its PATH.
+type Image struct {
+	Volumes []string
+	Path    string
+}
+
+func (r Runtime) Inspect(ctx context.Context, image string) (Image, error) {
+	out, err := exec.CommandContext(ctx, r.Bin, "image", "inspect", "--format", "{{json .Config}}", image).Output()
+	if err != nil {
+		return Image{}, fmt.Errorf("inspecting %s: %v", image, err)
+	}
+	var c struct {
+		Env     []string
+		Volumes map[string]struct{}
+	}
+	if err := json.Unmarshal(out, &c); err != nil {
+		return Image{}, err
+	}
+	img := Image{Path: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+	for v := range c.Volumes {
+		img.Volumes = append(img.Volumes, v)
+	}
+	sort.Strings(img.Volumes)
+	for _, e := range c.Env {
+		if p, ok := strings.CutPrefix(e, "PATH="); ok {
+			img.Path = p
+		}
+	}
+	return img, nil
 }
 
 // Run runs the container to completion and removes it. Every container

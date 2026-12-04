@@ -18,12 +18,23 @@ type claude struct{}
 
 func (claude) Name() string { return "claude-code" }
 
+// claudeDist is where Anthropic publishes Claude Code's native builds.
+const claudeDist = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/"
+
+func (claude) Pin() Pin {
+	const v = "2.1.336"
+	return Pin{Version: v, Program: "claude", Builds: map[string]Build{
+		"arm64": {URL: claudeDist + v + "/linux-arm64/claude", SHA256: "5b207a0c4799f8bc968e43015ea783449df6467bd5b4e44b565d199afaad1267"},
+		"amd64": {URL: claudeDist + v + "/linux-x64/claude", SHA256: "5d3404165dbce2799e52375361a3704151c927cdb1c7d2b42ec7847aa21f26da"},
+	}}
+}
+
 func (claude) Command(s Session) []string {
 	model := ""
 	if s.Model != "" {
 		model = " --model " + s.Model
 	}
-	return []string{"sh", "-c", fmt.Sprintf("exec claude -p --dangerously-skip-permissions%s < %s", model, s.Prompt)}
+	return []string{"sh", "-c", fmt.Sprintf("exec %s -p --dangerously-skip-permissions%s < %s", s.Program, model, s.Prompt)}
 }
 
 func (claude) Env(s Session) []string {

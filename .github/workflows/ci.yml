@@ -1,7 +1,12 @@
 # CI: each project's tests, on every push to a pull request and to main.
-# The harness's merge gate waits for these checks to pass. The runner gets
-# what the desktop framework needs: Go, Node.js, and the system libraries of
-# the browsers the e2e tests and the apps drive.
+# The harness's merge gate waits for these checks to pass.
+#
+# Everything runs in the environment image, built from the Dockerfile at
+# the root: the same image the bots' sessions use. It is tagged by the
+# Dockerfile's contents, so the image job builds and pushes it only when
+# that tag is missing, and a PR that changes the Dockerfile tests on its
+# own image. The steps are harness ci commands, so moving to another CI
+# platform means rewriting little more than this file.
 name: ci
 on:
   pull_request:
@@ -13,27 +18,53 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  image:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and push the environment image, unless it exists
+        id: image
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$(sha256sum Dockerfile | cut -c1-12)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            echo "$image exists"
+            exit 0
+          fi
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # For the Spark, which is arm64, as well as the runners.
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --push -t "$image" - < Dockerfile
   test:
+    needs: image
     strategy:
       fail-fast: false
       matrix:
         project: [harbor, harness]
     runs-on: ubuntu-24.04
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      # The image's VOLUMEs: Go's, npm's and the desktop framework's caches.
+      - uses: actions/cache@v4
         with:
-          go-version-file: framework/go.mod
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      # Ubuntu 24.04 keeps unprivileged user namespaces from programs
-      # AppArmor has no profile for, and Chromium's sandbox needs one: without
-      # this Harbor's tests failed with "No usable sandbox!".
-      - name: Let Chromium sandbox itself
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install the browsers' system libraries
-        run: npx -y playwright@1.62 install-deps webkit chromium
+          path: ${{ runner.temp }}/cache
+          key: env-${{ matrix.project }}-${{ github.sha }}
+          restore-keys: env-${{ matrix.project }}-
       - name: Test ${{ matrix.project }}
-        working-directory: projects/${{ matrix.project }}
-        run: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+        # The harness is built in the image, from this commit, with the
+        # same caches harness ci gives the tests.
+        run: |
+          docker run --rm -v "$PWD:$PWD" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD" -e CGO_ENABLED=0 \
+            -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
+            "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
+          "$RUNNER_TEMP/harness" ci test --image "$IMAGE" --cache "$RUNNER_TEMP/cache" ${{ matrix.project }}

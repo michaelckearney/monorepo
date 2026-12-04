@@ -72,8 +72,6 @@ type Repo struct {
 	Bots    map[string]Bot `yaml:"bots"`
 	// Limits are per agent.
 	Limits map[string]Limit `yaml:"limits"`
-	// Cache lists container paths shared read-write by every container.
-	Cache []string `yaml:"cache"`
 }
 
 // Bot is one bot's settings: the agents it runs on, in fallback order, and

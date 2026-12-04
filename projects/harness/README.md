@@ -74,6 +74,13 @@ storage: /var/lib/harness
 - **Claude Code** runs on a Claude subscription: `claude_code_oauth_token` is
   what `claude setup-token` prints. **opencode** runs on the model server
   `agents.opencode` names.
+- **Sessions** run in the environment image, which CI builds from the
+  repo's `Dockerfile` and pushes to `ghcr.io/michaelckearney/monorepo`,
+  tagged by the Dockerfile's contents; the harness pulls it. Each agent's
+  CLI is pinned in `internal/agent`: the harness downloads the build once
+  into `<storage>/agents`, checks its SHA-256, and mounts it read-only.
+  The image's VOLUMEs are caches, kept in `<storage>/caches` and shared by
+  every session.
 - On Linux the harness also listens on Docker's bridge, where the session
   containers reach it, and puts its own binary in the containers as the
   client the bots call.

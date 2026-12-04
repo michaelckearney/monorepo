@@ -15,8 +15,12 @@ type mock struct{}
 
 func (mock) Name() string { return "mock" }
 
+// Pin has no builds: the fixture builds the mock agent into the agents
+// folder itself.
+func (mock) Pin() Pin { return Pin{Version: "dev", Program: "agent"} }
+
 func (mock) Command(s Session) []string {
-	return []string{"/agents/mock/agent", "--bot", s.Bot, "--prompt", s.Prompt, "--context", s.Context}
+	return []string{s.Program, "--bot", s.Bot, "--prompt", s.Prompt, "--context", s.Context}
 }
 
 func (mock) Env(s Session) []string {

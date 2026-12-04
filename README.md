@@ -10,7 +10,8 @@ PR wake the implementer again. The harness runs on the Spark
 (`projects/harness/README.md`, Running it for real).
 
 ```
-repo.yaml, Dockerfile   the harness's settings for this repo, and its session image
+repo.yaml, Dockerfile   the harness's settings for this repo, and the environment image
+                        that sessions and CI run in
 .github/workflows/      CI: each project's tests, on every push
 framework/              desktop apps: Go backend, Vue frontend, shared UI (@ui)
 projects/harness/       the harness: cli/, internal/, backend/, frontend/, fixture/

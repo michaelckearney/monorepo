@@ -12,7 +12,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -288,7 +287,6 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	}
 	s.mu.Lock()
 	repoPrompt := s.repo.Bots[t.Bot].Prompt
-	cache := s.repo.Cache
 	s.mu.Unlock()
 	start := s.startingContext(ctx, t)
 	prompt := prompts[t.Bot] + "\n\n" + commentStyle
@@ -310,8 +308,15 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if !ok {
 		return fmt.Errorf("no agent %s", t.Agent)
 	}
-	image, err := s.image(ctx)
+	image, err := s.image(ctx, ref)
 	if err != nil {
+		return err
+	}
+	img, err := s.rt.Inspect(ctx, image)
+	if err != nil {
+		return err
+	}
+	if err := agent.Install(ctx, filepath.Join(s.host.Storage, "agents"), rt); err != nil {
 		return err
 	}
 	mounts := []workspace.Mount{
@@ -320,7 +325,9 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		{Host: filepath.Join(s.host.Storage, "agents"), Container: "/agents", ReadOnly: true},
 		{Host: dir, Container: "/session", ReadOnly: true},
 	}
-	for _, c := range cache {
+	// The image's VOLUMEs are its caches: each is a folder on the host,
+	// shared by every container, so a wake doesn't download or build again.
+	for _, c := range img.Volumes {
 		host := filepath.Join(s.host.Storage, "caches", slug(c))
 		os.MkdirAll(host, 0o755)
 		mounts = append(mounts, workspace.Mount{Host: host, Container: c})
@@ -334,7 +341,8 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	s.mu.Unlock()
 	base := fmt.Sprintf("http://host.docker.internal:%d", s.port)
 	as := agent.Session{Bot: t.Bot, Prompt: "/session/prompt.md", Context: "/session/context.json",
-		Proxy: base + "/provider/" + t.Agent, Token: sess.Token, Model: s.host.Agents[t.Agent].Model}
+		Proxy: base + "/provider/" + t.Agent, Token: sess.Token, Model: s.host.Agents[t.Agent].Model,
+		Program: "/agents/" + filepath.ToSlash(agent.Path(rt))}
 	env := append([]string{
 		"HARNESS_URL=" + base,
 		"HARNESS_TOKEN=" + sess.Token,
@@ -343,8 +351,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		// The clone is mounted, so its owner is not the container's user and
 		// git would refuse to read it; this trusts it without a config file.
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=/work",
-		"PATH=/agents/harness:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME=/tmp",
+		"PATH=/agents/harness:" + img.Path,
 	}, rt.Env(as)...)
 	err = s.rt.Run(ctx, workspace.Spec{
 		Name:    "harness-" + sess.ID,
@@ -365,21 +372,30 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	return err
 }
 
-var tagRe = regexp.MustCompile(`[^a-z0-9_.-]+`)
-
-// image is the session image, built from the Dockerfile at the root of
-// main and tagged by its contents, so it is built again only when it
-// changes.
-func (s *Server) image(ctx context.Context) (string, error) {
-	blob := s.rev(ctx, "main:Dockerfile")
-	if blob == "" {
-		return "", fmt.Errorf("the repo has no Dockerfile at its root on main")
+// image is the session image: the one CI built from the Dockerfile on ref
+// and pushed to the Git platform's registry, tagged by the Dockerfile's
+// contents. A branch whose Dockerfile changed has its image once CI has
+// run on it; until then its sessions use main's.
+func (s *Server) image(ctx context.Context, ref string) (string, error) {
+	name := func(ref string) (string, error) {
+		df, err := s.mirrorGit(ctx, "show", ref+":Dockerfile")
+		if err != nil {
+			return "", fmt.Errorf("the repo has no Dockerfile at its root on %s", ref)
+		}
+		return s.git.Image() + ":" + workspace.Tag([]byte(df)), nil
 	}
-	tag := "harness-session-" + tagRe.ReplaceAllString(strings.ToLower(s.host.Repo), "-") + ":" + blob[:12]
-	return tag, s.rt.EnsureImage(ctx, tag, func() (io.Reader, error) {
-		out, err := s.mirrorGit(ctx, "archive", "--format=tar", "main")
-		return strings.NewReader(out), err
-	})
+	image, err := name(ref)
+	if err != nil {
+		return "", err
+	}
+	perr := s.rt.Pull(ctx, image)
+	if perr == nil || ref == "main" {
+		return image, perr
+	}
+	if image, err = name("main"); err != nil {
+		return "", err
+	}
+	return image, s.rt.Pull(ctx, image)
 }
 
 // state is the REST API's view of everything.
