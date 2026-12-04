@@ -201,6 +201,12 @@ func (b *Browser) running() (*process, error) {
 		chromedp.Flag("disable-extensions", false),
 		chromedp.Flag("load-extension", ext),
 	)
+	// Chromium's own sandbox needs user namespaces, which a container
+	// doesn't give a user that isn't root. There the container is the
+	// sandbox.
+	if inContainer() {
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
 	if len(b.opts.HostRules) > 0 {
 		opts = append(opts, chromedp.Flag("host-resolver-rules", strings.Join(b.opts.HostRules, ", ")))
 	}
@@ -606,4 +612,15 @@ func exceptionMessage(exc *runtime.ExceptionDetails) string {
 		return "Uncaught " + string(exc.Exception.Value)
 	}
 	return exc.Text
+}
+
+// inContainer is whether this runs in a Docker or Podman container, which
+// each mark with a file at the root.
+func inContainer() bool {
+	for _, f := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(f); err == nil {
+			return true
+		}
+	}
+	return false
 }
