@@ -30,7 +30,7 @@ import (
 //   - harness cli: the same folder as harness run, so the program and the
 //     running app share one database
 //   - harness test and harness record: a new, empty folder for each run
-//   - the built app: data/<mode> in data from desktop.yaml, such as
+//   - the built app: data/<mode> in data from project.yaml, such as
 //     ~/.harbor/data/prod
 //
 // It panics outside these, such as in a plain `go test`; a Go test should
@@ -58,7 +58,7 @@ var dataDir = sync.OnceValues(func() (string, error) {
 	return dir, os.MkdirAll(dir, 0o700)
 })
 
-// Dep is the folder that holds the dependency name from desktop.yaml, with
+// Dep is the folder that holds the dependency name from project.yaml, with
 // its download unpacked in it. A download that is not a zip, tar.gz, or tgz
 // is one file in the folder, named after the dependency: Dep("jq") + "/jq".
 //
@@ -74,7 +74,7 @@ func Dep(name string) string {
 		path := filepath.Join(d, name)
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			panic(fmt.Sprintf("desktop.Dep(%q): there is no dependency %s in %s; add it under deps in desktop.yaml", name, name, d))
+			panic(fmt.Sprintf("desktop.Dep(%q): there is no dependency %s in %s; add it under deps in project.yaml", name, name, d))
 		}
 		return resolved
 	}
@@ -100,7 +100,7 @@ var unpacking sync.Mutex
 func unpackedDep(embedded fs.FS, root, name string) (string, error) {
 	sums, err := fs.ReadDir(embedded, name)
 	if err != nil || len(sums) != 1 {
-		return "", fmt.Errorf("the app does not embed a dependency %s; add it under deps in desktop.yaml", name)
+		return "", fmt.Errorf("the app does not embed a dependency %s; add it under deps in project.yaml", name)
 	}
 	sum := sums[0].Name()
 	files, err := fs.ReadDir(embedded, path.Join(name, sum))
@@ -249,7 +249,7 @@ func TestDB(t testing.TB) *sql.DB {
 	return db
 }
 
-// projectRoot is the folder with desktop.yaml above the test's package,
+// projectRoot is the folder with project.yaml above the test's package,
 // which is where go test runs it.
 func projectRoot() (string, error) {
 	dir, err := os.Getwd()
@@ -257,11 +257,11 @@ func projectRoot() (string, error) {
 		return "", err
 	}
 	for d := dir; ; d = filepath.Dir(d) {
-		if _, err := os.Stat(filepath.Join(d, "desktop.yaml")); err == nil {
+		if _, err := os.Stat(filepath.Join(d, "project.yaml")); err == nil {
 			return d, nil
 		}
 		if filepath.Dir(d) == d {
-			return "", fmt.Errorf("no desktop.yaml above %s", dir)
+			return "", fmt.Errorf("no project.yaml above %s", dir)
 		}
 	}
 }

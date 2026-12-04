@@ -1,0 +1,414 @@
+// Package server is what harness start runs: the control plane, the command
+// API bots call, the provider proxy, the REST API the desktop app calls,
+// Slack's webhooks, and polling the platforms that send none.
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/discord"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/github"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/slack"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
+)
+
+// Server is one harness for one monorepo.
+type Server struct {
+	host    *config.Host
+	msg     platform.Messaging
+	issues  platform.Issues
+	git     platform.Git
+	rt      workspace.Runtime
+	secret  platform.Secret
+	db      *store
+	port    int
+	label   string // marks this harness's containers
+	started string
+
+	// gateMu lets one merge gate check run at a time, so two events for
+	// one item never merge it twice.
+	gateMu sync.Mutex
+	// runs is the sessions running, which shutdown waits for.
+	runs sync.WaitGroup
+
+	mu       sync.Mutex
+	repo     *config.Repo
+	projects []api.Project
+	items    []*Item
+	tasks    []*Task
+	sessions map[string]*Session // by token
+	usage    map[string]int      // percent left, by agent, as the proxy last saw it
+	seq      int
+	wake     chan struct{}
+}
+
+// Start reads harness.yaml in dir, mirrors the repo, and serves until ctx
+// ends. On the way out it stops its running sessions; their tasks are
+// queued again on the next start.
+func Start(ctx context.Context, dir string) error {
+	h, err := config.LoadHost(dir)
+	if err != nil {
+		return err
+	}
+	s := &Server{
+		host:     h,
+		rt:       workspace.Runtime{Bin: h.Containers},
+		secret:   secrets(h.Secrets),
+		sessions: map[string]*Session{},
+		usage:    map[string]int{},
+		wake:     make(chan struct{}, 1),
+		started:  time.Now().Format(time.RFC3339),
+	}
+	sum := sha256.Sum256([]byte(h.Storage))
+	s.label = "harness.storage=" + hex.EncodeToString(sum[:6])
+	switch h.Messaging.Platform {
+	case "slack":
+		s.msg = slack.New(h.Messaging.API, s.secret)
+	case "discord":
+		if h.Messaging.Server == "" {
+			return fmt.Errorf("harness.yaml: messaging.server is missing; it is the Discord server's id")
+		}
+		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, h.Messaging.Channels, s.secret)
+	default:
+		return fmt.Errorf("harness.yaml: messaging platform %q is not supported; use discord or slack", h.Messaging.Platform)
+	}
+	if h.Issues.Platform != "github" || h.Git.Platform != "github" {
+		return fmt.Errorf("harness.yaml: the issues and git platforms must be github for now")
+	}
+	gh := github.New(h.Git.API, h.Git.Remote, h.Repo, s.secret)
+	s.issues, s.git = gh, gh
+	if h.Issues.API != "" && h.Issues.API != h.Git.API {
+		s.issues = github.New(h.Issues.API, h.Git.Remote, h.Repo, s.secret)
+	}
+
+	for _, d := range []string{"clones", "agents/harness", "caches", "sessions"} {
+		if err := os.MkdirAll(filepath.Join(h.Storage, d), 0o755); err != nil {
+			return err
+		}
+	}
+	if err := writeGitWrapper(filepath.Join(h.Storage, "agents", "harness", "git")); err != nil {
+		return err
+	}
+	if err := installClient(filepath.Join(h.Storage, "agents", "harness", "harness")); err != nil {
+		return err
+	}
+	if s.db, err = openStore(filepath.Join(h.Storage, "state.db")); err != nil {
+		return err
+	}
+	// A harness that was killed leaves its containers and clones behind.
+	s.rt.StopAll(s.label)
+	os.RemoveAll(filepath.Join(h.Storage, "clones"))
+	os.MkdirAll(filepath.Join(h.Storage, "clones"), 0o755)
+	s.recover()
+
+	if err := s.mirror(ctx); err != nil {
+		return err
+	}
+	if err := s.loadRepo(ctx); err != nil {
+		return err
+	}
+
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", h.Port))
+	if err != nil {
+		return err
+	}
+	s.port = ln.Addr().(*net.TCPAddr).Port
+	srv := &http.Server{Handler: s.routes()}
+	// On Linux the containers reach the harness at the bridge's gateway,
+	// and only they are on that network.
+	gw, err := s.rt.Gateway()
+	if err != nil {
+		return err
+	}
+	if gw != "" {
+		gln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", gw, s.port))
+		if err != nil {
+			return err
+		}
+		go srv.Serve(gln)
+	}
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); s.schedule(ctx) }()
+	go func() { defer wg.Done(); s.timers(ctx) }()
+	go func() { defer wg.Done(); s.poll(ctx) }()
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	go s.reconcile(ctx)
+	s.poke()
+	log.Printf("harness: serving %s on http://127.0.0.1:%d, storage %s", h.Repo, s.port, h.Storage)
+	if err := srv.Serve(ln); err != http.ErrServerClosed {
+		return err
+	}
+	wg.Wait()
+	s.shutdown()
+	return nil
+}
+
+// recover loads state.db. A task that was running when the harness last
+// stopped runs again: its container is gone, and the item's branch and
+// thread are what lasts.
+func (s *Server) recover() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items = s.db.loadItems()
+	byIssue := map[int]*Item{}
+	for _, it := range s.items {
+		byIssue[it.Issue] = it
+		s.seq = max(s.seq, it.Seq)
+	}
+	for _, t := range s.db.loadTasks() {
+		if t.ItemN != 0 {
+			t.Item = byIssue[t.ItemN]
+			if t.Item == nil || t.Item.State != "open" {
+				s.db.deleteTask(t.ID)
+				continue
+			}
+		}
+		if t.Band == "running" {
+			t.Band, t.Agent = "queued", ""
+			t.Reason += "\nThe harness restarted during the last turn, so this one starts over from the branch."
+			s.db.saveTask(t)
+			if t.Item != nil {
+				s.log(entry{Actor: "cp", Item: t.Item.Issue, Text: "restarted: the turn that was running when the harness stopped is queued again"})
+			}
+		}
+		s.seq = max(s.seq, t.Seq)
+		s.tasks = append(s.tasks, t)
+	}
+	var seq int
+	fmt.Sscan(s.db.get("seq"), &seq)
+	s.seq = max(s.seq, seq)
+}
+
+// next is the next sequence number, which orders tasks and items and names
+// sessions. Called with the lock held.
+func (s *Server) next() int {
+	s.seq++
+	s.db.set("seq", fmt.Sprint(s.seq))
+	return s.seq
+}
+
+// shutdown stops the sessions still running. Their tasks stay in state.db
+// as running, so the next start queues them again.
+func (s *Server) shutdown() {
+	s.mu.Lock()
+	var names []string
+	for _, sess := range s.sessions {
+		names = append(names, "harness-"+sess.ID)
+		if sess.Task.cancel != nil {
+			sess.Task.cancel()
+		}
+	}
+	s.mu.Unlock()
+	for _, n := range names {
+		s.rt.Stop(n)
+	}
+	done := make(chan struct{})
+	go func() { s.runs.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+	s.db.db.Close()
+}
+
+// secrets runs each secret's command on the host every time it is asked
+// for, so a rotated secret is used at once. Nothing is cached.
+func secrets(cmds map[string]string) platform.Secret {
+	return func(name string) (string, error) {
+		c, ok := cmds[name]
+		if !ok {
+			return "", fmt.Errorf("harness.yaml: no secret %s under secrets:", name)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/bin/sh", "-c", c).Output()
+		if err != nil {
+			return "", fmt.Errorf("secret %s: its command failed: %v", name, err)
+		}
+		return strings.TrimSuffix(string(out), "\n"), nil
+	}
+}
+
+// loadRepo reads repo.yaml and every project.yaml from main.
+func (s *Server) loadRepo(ctx context.Context) error {
+	raw, err := s.mirrorGit(ctx, "show", "main:repo.yaml")
+	if err != nil {
+		return fmt.Errorf("the repo has no repo.yaml at its root on main")
+	}
+	r, err := config.ParseRepo([]byte(raw))
+	if err != nil {
+		return err
+	}
+	for bot, b := range r.Bots {
+		for _, a := range b.Agents {
+			if _, ok := agent.Get(a); !ok {
+				return fmt.Errorf("repo.yaml: bots.%s: %s is not an agent this harness knows (%s)", bot, a, strings.Join(agent.Names(), ", "))
+			}
+		}
+	}
+	var projects []api.Project
+	list, _ := s.mirrorGit(ctx, "ls-tree", "--name-only", "main", "projects/")
+	for _, dir := range strings.Fields(list) {
+		raw, err := s.mirrorGit(ctx, "show", "main:"+dir+"/project.yaml")
+		if err != nil {
+			continue
+		}
+		p, err := config.ParseProject(filepath.Base(dir), []byte(raw))
+		if err != nil {
+			return err
+		}
+		ap := api.Project{Name: p.Name, Modes: []string{}}
+		if p.Run != nil {
+			ap.Modes = p.Run.Modes
+		}
+		projects = append(projects, ap)
+	}
+	sort.Slice(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
+	s.mu.Lock()
+	s.repo, s.projects = r, projects
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, s.state())
+	})
+	mux.HandleFunc("GET /api/items/{n}", s.item)
+	mux.HandleFunc("GET /api/asset", s.asset)
+	mux.HandleFunc("POST /webhooks/slack", s.slackWebhook)
+	mux.HandleFunc("GET /cmd", s.listCommands)
+	mux.HandleFunc("POST /cmd/{name}", s.command)
+	mux.HandleFunc("/provider/{agent}/{path...}", s.proxy)
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) slackWebhook(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	events, reply, err := s.msg.Webhook(r, body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+	if reply != nil {
+		w.Write(reply)
+		return
+	}
+	for _, e := range events {
+		s.handle(e)
+	}
+}
+
+func now() string { return time.Now().Format("15:04") }
+
+// log writes one entry to the audit log. Called with the lock held.
+func (s *Server) log(e entry) {
+	s.db.audit(e)
+}
+
+// timers are the control plane's clock: discovery's schedule, the
+// reconcile pass, and reading each agent's usage.
+func (s *Server) timers(ctx context.Context) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	n := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		n++
+		s.discoveryDue()
+		if n%5 == 0 {
+			s.readUsage(ctx)
+		}
+		if n%30 == 0 {
+			s.reconcile(ctx)
+		}
+	}
+}
+
+// installClient puts this binary where containers find the harness client,
+// on Linux, where the containers run the same build. Elsewhere the client is
+// built for Linux and put there by whoever starts the harness: the fixture.
+func installClient(path string) error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, data, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// writeGitWrapper is the git bots find first on their PATH. Reads pass
+// straight through to git; a write says which harness command does it
+// instead. The read-only .git mount, not this, is what stops a write.
+func writeGitWrapper(path string) error {
+	return os.WriteFile(path, []byte(`#!/bin/sh
+# git, as bots see it. Reads pass through; writes say what to use instead.
+# .git is mounted read-only, so a write would fail anyway: this only explains.
+case "$1" in
+  commit|add)
+    use="harness commit --message <message>, which commits everything and pushes it" ;;
+  merge|pull|rebase|fetch)
+    use="harness sync, which merges main into the branch and leaves any conflict markers for you" ;;
+  restore|checkout|reset|stash|clean)
+    use="harness restore <path>, which reverts a file" ;;
+  rm|mv)
+    use="harness rm <path>, which deletes a file" ;;
+  push|tag|switch|cherry-pick|revert|am|branch|worktree|gc|config)
+    if [ "$1" = branch ] && [ $# -eq 1 ]; then exec /usr/bin/git "$@"; fi
+    use="nothing: only the harness writes git" ;;
+  *) exec /usr/bin/git "$@" ;;
+esac
+if [ "$HARNESS_BOT" != implementer ]; then
+  echo "git $1: git is read-only for the $HARNESS_BOT." >&2
+else
+  echo "git $1: .git is read-only here. Use $use." >&2
+fi
+exit 1
+`), 0o755)
+}

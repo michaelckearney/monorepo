@@ -13,7 +13,7 @@ func writeProject(t *testing.T, config string) string {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]string{
-		"desktop.yaml":        config,
+		"project.yaml":        wrap(config),
 		"go.mod":              "module example.com/app\n\ngo 1.26\n\nignore ./node_modules\n\nreplace example.com/lib => ../lib\n",
 		"package.json":        "{}",
 		"backend/app.go":      "package backend\n",
@@ -221,7 +221,7 @@ modes:
 	if m, err := p.FindMode(""); err != nil || m.Mode != "prod" {
 		t.Errorf("FindMode(\"\") = %+v, %v; want the default", m, err)
 	}
-	if _, err := p.FindMode("stage"); err == nil || !strings.Contains(err.Error(), "the modes in desktop.yaml are prod, dev") {
+	if _, err := p.FindMode("stage"); err == nil || !strings.Contains(err.Error(), "the modes in project.yaml are prod, dev") {
 		t.Errorf("FindMode(stage): %v", err)
 	}
 
@@ -239,4 +239,16 @@ modes:
 			t.Errorf("config %q: got %v, want %q", config, err, want)
 		}
 	}
+}
+
+// wrap puts desktop settings under framework:, as project.yaml has them.
+func wrap(config string) string {
+	out := "framework:\n"
+	if strings.TrimSpace(config) == "" {
+		return "framework: {}\n"
+	}
+	for _, line := range strings.Split(strings.TrimRight(config, "\n"), "\n") {
+		out += "  " + line + "\n"
+	}
+	return out
 }

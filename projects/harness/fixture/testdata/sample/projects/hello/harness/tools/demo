@@ -1,0 +1,5 @@
+#!/bin/sh
+# Shows what hello prints, with and without a name.
+cd "$(dirname "$0")/../.." || exit 1
+echo "go run .            → $(go run .)"
+echo "NAME=Ada go run .   → $(NAME=Ada go run .)"

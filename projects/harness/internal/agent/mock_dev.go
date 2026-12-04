@@ -1,0 +1,50 @@
+//go:build dev
+
+package agent
+
+import (
+	"net/http"
+	"strconv"
+)
+
+// mock is the fixture's mock agent. It asks its provider, the fixture's
+// fake model, what to do next, through the provider proxy as a real agent
+// would, and does it. Only a dev build has it: the fixture builds the
+// harness with -tags dev.
+type mock struct{}
+
+func (mock) Name() string { return "mock" }
+
+func (mock) Command(s Session) []string {
+	return []string{"/agents/mock/agent", "--bot", s.Bot, "--prompt", s.Prompt, "--context", s.Context}
+}
+
+func (mock) Env(s Session) []string {
+	return []string{"MOCK_PROVIDER_URL=" + s.Proxy, "MOCK_PROVIDER_TOKEN=" + s.Token}
+}
+
+// Provider has no default: only the fixture's fake model speaks for mock.
+func (mock) Provider() string { return "" }
+
+func (mock) Credential(r *http.Request, secret func(string) (string, error)) error {
+	key, err := secret("mock_key")
+	if err != nil {
+		return err
+	}
+	r.Header.Set("X-Api-Key", key)
+	return nil
+}
+
+// Usage is the lower of the two windows the fake model reports.
+func (mock) Usage(h http.Header) (int, bool) {
+	a, errA := strconv.Atoi(h.Get("X-Usage-Left-5h"))
+	b, errB := strconv.Atoi(h.Get("X-Usage-Left-Week"))
+	if errA != nil || errB != nil {
+		return 0, false
+	}
+	return min(a, b), true
+}
+
+func (mock) UsagePath() string { return "/usage" }
+
+func init() { register(mock{}) }

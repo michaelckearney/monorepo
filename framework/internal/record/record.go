@@ -72,7 +72,7 @@ func Usage() string {
 	sort.Strings(ro)
 	return fmt.Sprintf(`usage: harness record <command> [args]
 
-  start [-mode=<mode>]  start the app, in desktop.yaml's default_mode unless
+  start [-mode=<mode>]  start the app, in project.yaml's default_mode unless
                         -mode names another, and show what is on screen
   stop                  replay the steps into .desktop/recordings/ with a video
 
@@ -347,7 +347,7 @@ func sessionName(p *project.Project) string {
 func url(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/", port) }
 
 // writeConfig fixes the browser the same way the e2e tests do: WebKit, the
-// window size from desktop.yaml, light mode, and a fixed locale and zone.
+// window size from project.yaml, light mode, and a fixed locale and zone.
 func writeConfig(p *project.Project, outputDir string) error {
 	cfg := map[string]any{
 		"browser": map[string]any{

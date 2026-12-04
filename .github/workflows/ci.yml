@@ -1,0 +1,34 @@
+# CI: each project's tests, on every push to a pull request and to main.
+# The harness's merge gate waits for these checks to pass. The runner gets
+# what the desktop framework needs: Go, Node.js, and the system libraries of
+# the browsers the e2e tests and the apps drive.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [harbor, harness]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: framework/go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install the browsers' system libraries
+        run: npx -y playwright@1.62 install-deps webkit chromium
+      - name: Test ${{ matrix.project }}
+        working-directory: projects/${{ matrix.project }}
+        run: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test

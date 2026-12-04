@@ -1,0 +1,45 @@
+package fixture
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestStory plays the whole story, as the page does with Next, and checks
+// each step's outcome. It needs Docker: sessions and CI run in containers.
+func TestStory(t *testing.T) {
+	if exec.Command("docker", "info").Run() != nil {
+		t.Skip("needs docker")
+	}
+	f, err := Start(t.TempDir(), os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Stop()
+	start := time.Now()
+	err = f.Story(func(chapter, step string) {
+		t.Logf("%6s  %s: %s", time.Since(start).Round(time.Second), chapter, step)
+	})
+	if err != nil {
+		s, _ := f.state()
+		b, _ := json.MarshalIndent(s.Tasks, "", "  ")
+		var log strings.Builder
+		for _, e := range f.world.since(0) {
+			log.WriteString(e.Time + " " + e.Site + " " + e.Actor + ": " + e.Text + "\n")
+		}
+		t.Fatalf("%v\n\nthe world log:\n%s\nthe harness's tasks:\n%s", err, log.String(), b)
+	}
+	readme, _ := f.github.git("show", "main:README.md")
+	for _, want := range []string{"Hello, and welcome!", "## Contributing", "## Usage", "Its one project, hello", "## Security", "Where is the code?"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("main's README lacks %q:\n%s", want, readme)
+		}
+	}
+	if greet, _ := f.github.git("show", "main:projects/hello/greet.go"); !strings.Contains(greet, `"Hi, "`) {
+		t.Errorf("main's greet.go does not say Hi:\n%s", greet)
+	}
+}

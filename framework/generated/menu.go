@@ -10,7 +10,7 @@ import (
 // as its data. onMenu in the frontend's @desktop module listens for it.
 const MenuEvent = "desktop:menu"
 
-// Submenu is one of the app's own menus from desktop.yaml.
+// Submenu is one of the app's own menus from project.yaml.
 type Submenu struct {
 	Title string
 	Items []MenuItem
@@ -24,7 +24,7 @@ type MenuItem struct {
 }
 
 // Menu is the application menu: the standard menus, with the app's own
-// added. A File or Help menu in desktop.yaml fills that standard place;
+// added. A File or Help menu in project.yaml fills that standard place;
 // any other goes between View and Window, where macOS apps put theirs.
 //
 // Wails has a default menu of its own, but its Help menu opens wails.io in

@@ -1,0 +1,539 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Call is one bot command, as the harness client sends it.
+type Call struct {
+	Flags map[string]string `json:"flags"`
+	Args  []string          `json:"args"`
+	// Dir is the folder the bot ran the command in, relative to the repo's
+	// root, which local links in its markdown are relative to.
+	Dir string `json:"dir"`
+}
+
+// markdown are the flags that take markdown, where a link to a local file
+// attaches the file.
+var markdown = []string{"text", "body", "summary", "reason"}
+
+// result is what a command prints: Text for people and bots, and Data for
+// --json.
+type result struct {
+	Text string
+	Data any
+}
+
+type command struct {
+	help string
+	bots []string
+	run  func(s *Server, ctx context.Context, sess *Session, c Call) (result, error)
+}
+
+// order is how harness --help lists the commands.
+var order = []string{"search", "read", "reply", "comment", "open", "close", "commit", "sync", "restore", "rm", "done"}
+
+// commands are the bot commands. Each is a single action, checked against
+// the session's bot and item. Long text comes from stdin, with --<name>-file -.
+var commands = map[string]command{
+	"search": {
+		help: "search <query>   search items, open and closed (and threads, for chat)",
+		bots: []string{"chat", "discovery", "coordinator"},
+		run:  (*Server).search,
+	},
+	"read": {
+		help: "read <link>   read an item or a thread",
+		bots: []string{"chat", "coordinator"},
+		run:  (*Server).read,
+	},
+	"reply": {
+		help: "reply --text-file -   reply in the current thread",
+		bots: []string{"chat"},
+		run: func(s *Server, ctx context.Context, sess *Session, c Call) (result, error) {
+			th := sess.Task.Thread
+			text := strings.TrimSpace(c.Flags["text"])
+			if text == "" {
+				return result{}, fmt.Errorf("reply needs --text-file -")
+			}
+			if _, err := s.msg.Post(ctx, th.Channel, th.TS, text); err != nil {
+				return result{}, err
+			}
+			s.mu.Lock()
+			s.log(entry{Actor: "chat", Platform: "messaging", Text: text, Link: th.Link})
+			s.mu.Unlock()
+			return result{Text: "replied"}, nil
+		},
+	},
+	"comment": {
+		help: "comment [--item <n>] --text-file -   comment on an item (the implementer: its own), which wakes its implementer",
+		bots: []string{"chat", "implementer", "coordinator"},
+		run:  (*Server).comment,
+	},
+	"open": {
+		help: "open --title <title> [--project <name>] --body-file -   open a work item: its issue and draft PR, together",
+		bots: []string{"chat", "discovery"},
+		run:  (*Server).open,
+	},
+	"close": {
+		help: "close --item <n> --reason-file -   close an item's issue and PR, with the reason on it",
+		bots: []string{"chat", "coordinator"},
+		run:  (*Server).close,
+	},
+	"commit": {
+		help: "commit --message <message>   commit everything and push it to the item's branch",
+		bots: []string{"implementer"},
+		run:  (*Server).commit,
+	},
+	"sync": {
+		help: "sync   merge main into the branch; a conflict leaves its markers for you to resolve and commit",
+		bots: []string{"implementer"},
+		run:  (*Server).sync,
+	},
+	"restore": {
+		help: "restore <path>   revert a file to the last commit",
+		bots: []string{"implementer"},
+		run:  (*Server).restore,
+	},
+	"rm": {
+		help: "rm <path>   delete a file",
+		bots: []string{"implementer"},
+		run:  (*Server).rm,
+	},
+	"done": {
+		help: "done --title <conventional title> --summary-file -   set the PR's title and summary, and request review",
+		bots: []string{"implementer"},
+		run:  (*Server).done,
+	},
+}
+
+func (s *Server) sessionFor(r *http.Request) *Session {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[tok]
+}
+
+// Commands is GET /cmd: the bot's own commands, for harness --help, and
+// which harness tools it gets.
+type Commands struct {
+	Bot      string   `json:"bot"`
+	Commands []string `json:"commands"`
+	// Tools are the folders of harness tools the bot may run, relative to
+	// the repo's root: the root's for chat and the coordinator, its
+	// projects' for the implementer and discovery.
+	Tools []string `json:"tools"`
+}
+
+func (s *Server) listCommands(w http.ResponseWriter, r *http.Request) {
+	sess := s.sessionFor(r)
+	if sess == nil {
+		http.Error(w, "no session for this token", http.StatusUnauthorized)
+		return
+	}
+	t := sess.Task
+	out := Commands{Bot: t.Bot, Commands: []string{}, Tools: []string{}}
+	for _, name := range order {
+		if slices.Contains(commands[name].bots, t.Bot) {
+			out.Commands = append(out.Commands, commands[name].help)
+		}
+	}
+	switch t.Bot {
+	case "chat", "coordinator":
+		out.Tools = []string{"harness/tools"}
+	case "implementer":
+		for _, p := range t.Item.Projects {
+			out.Tools = append(out.Tools, "projects/"+p+"/harness/tools")
+		}
+	case "discovery":
+		s.mu.Lock()
+		for _, p := range s.projects {
+			out.Tools = append(out.Tools, "projects/"+p.Name+"/harness/tools")
+		}
+		s.mu.Unlock()
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) command(w http.ResponseWriter, r *http.Request) {
+	sess := s.sessionFor(r)
+	if sess == nil {
+		http.Error(w, "no session for this token", http.StatusUnauthorized)
+		return
+	}
+	name := r.PathValue("name")
+	cmd, ok := commands[name]
+	if !ok || !slices.Contains(cmd.bots, sess.Task.Bot) {
+		http.Error(w, fmt.Sprintf("%s is not one of the %s's commands; see harness --help", name, sess.Task.Bot), http.StatusForbidden)
+		return
+	}
+	var c Call
+	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	arg := strings.Join(c.Args, " ")
+	for _, k := range []string{"item", "title", "message", "project"} {
+		if v := c.Flags[k]; v != "" {
+			arg = strings.TrimSpace(arg + " " + fmt.Sprintf("--%s %q", k, v))
+		}
+	}
+	// The intent is recorded before the command runs, so a command that
+	// never returns still shows in the session's record.
+	sess.mu.Lock()
+	i := len(sess.Record.Calls)
+	sess.Record.Calls = append(sess.Record.Calls, [2]string{name, arg + " …"})
+	sess.mu.Unlock()
+	s.db.saveSession(sess.Record)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	var err error
+	for _, k := range markdown {
+		if v, ok := c.Flags[k]; ok && err == nil && name != "reply" {
+			c.Flags[k], err = s.attach(ctx, sess, c.Dir, v)
+		}
+	}
+	var out result
+	if err == nil {
+		out, err = cmd.run(s, ctx, sess, c)
+	}
+	sess.mu.Lock()
+	if err != nil {
+		arg += " → " + err.Error()
+	}
+	sess.Record.Calls[i] = [2]string{name, arg}
+	sess.mu.Unlock()
+	s.db.saveSession(sess.Record)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	if r.Header.Get("Accept") == "application/json" {
+		writeJSON(w, out.Data)
+		return
+	}
+	fmt.Fprintln(w, out.Text)
+}
+
+// target is the item a chat or coordinator command names with --item, or
+// the implementer's own.
+func (s *Server) target(sess *Session, c Call) (*Item, error) {
+	if sess.Task.Bot == "implementer" {
+		if c.Flags["item"] != "" {
+			return nil, fmt.Errorf("the implementer comments only on its own item; leave out --item")
+		}
+		return sess.Task.Item, nil
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(c.Flags["item"], "#"))
+	if err != nil {
+		return nil, fmt.Errorf("name the item with --item <n>, its issue or PR number")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it := s.itemByNumber(n)
+	if it == nil {
+		return nil, fmt.Errorf("#%d is not a work item", n)
+	}
+	return it, nil
+}
+
+func (s *Server) search(ctx context.Context, sess *Session, c Call) (result, error) {
+	q := strings.TrimSpace(strings.Join(c.Args, " "))
+	if q == "" {
+		return result{}, fmt.Errorf("search needs a query")
+	}
+	type hit struct {
+		Kind, Title, State, Link string
+		Number                   int `json:",omitempty"`
+	}
+	var hits []hit
+	var lines []string
+	items, err := s.issues.Search(ctx, q)
+	if err != nil {
+		return result{}, err
+	}
+	for _, i := range items {
+		k := "issue"
+		if i.IsPR {
+			k = "pr"
+		}
+		hits = append(hits, hit{Kind: k, Number: i.Number, Title: i.Title, State: i.State, Link: i.URL})
+		lines = append(lines, fmt.Sprintf("%s #%d [%s] %s %s", k, i.Number, i.State, i.Title, i.URL))
+	}
+	if sess.Task.Bot == "chat" {
+		msgs, err := s.msg.Search(ctx, q)
+		if err != nil {
+			return result{}, err
+		}
+		for _, m := range msgs {
+			hits = append(hits, hit{Kind: "message", Title: m.Text, Link: m.Link})
+			lines = append(lines, fmt.Sprintf("message %s: %s %s", m.User, m.Text, m.Link))
+		}
+	}
+	if len(lines) == 0 {
+		return result{Text: "nothing found", Data: []hit{}}, nil
+	}
+	return result{Text: strings.Join(lines, "\n"), Data: hits}, nil
+}
+
+func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error) {
+	if len(c.Args) != 1 {
+		return result{}, fmt.Errorf("read takes one link")
+	}
+	link := c.Args[0]
+	if n, ok := s.issues.ParseLink(link); ok {
+		is, err := s.issues.GetIssue(ctx, n)
+		if err != nil {
+			return result{}, err
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "#%d [%s] %s\n%s\n\n%s\n", is.Number, is.State, is.Title, is.URL, is.Body)
+		for _, cm := range is.Comments {
+			fmt.Fprintf(&b, "\n%s: %s\n", cm.User, cm.Body)
+		}
+		return result{Text: b.String(), Data: is}, nil
+	}
+	if sess.Task.Bot == "chat" {
+		if ch, ts, ok := s.msg.ParseLink(link); ok {
+			msgs, err := s.msg.History(ctx, ch, ts)
+			if err != nil {
+				return result{}, err
+			}
+			var b strings.Builder
+			for _, m := range msgs {
+				fmt.Fprintf(&b, "%s: %s\n", m.User, m.Text)
+			}
+			return result{Text: b.String(), Data: msgs}, nil
+		}
+	}
+	return result{}, fmt.Errorf("%s is not a link to an item%s", link, map[bool]string{true: " or a thread"}[sess.Task.Bot == "chat"])
+}
+
+func (s *Server) comment(ctx context.Context, sess *Session, c Call) (result, error) {
+	it, err := s.target(sess, c)
+	if err != nil {
+		return result{}, err
+	}
+	text := strings.TrimSpace(c.Flags["text"])
+	if text == "" {
+		return result{}, fmt.Errorf("comment needs --text-file -")
+	}
+	if it.State != "open" {
+		return result{}, fmt.Errorf("#%d is %s", it.Issue, it.State)
+	}
+	bot := sess.Task.Bot
+	if th := sess.Task.Thread; bot == "chat" && th != nil {
+		text += fmt.Sprintf("\n\nFrom [the thread](%s).", th.Link)
+	}
+	if err := s.issues.Comment(ctx, it.Issue, text); err != nil {
+		return result{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess.Touched[it.Issue] = true
+	s.log(entry{Actor: actor(bot), Platform: "issues", Item: it.Issue, Text: "commented: " + firstLine(text), Link: it.IssueURL})
+	if bot != "implementer" {
+		s.queue(&Task{Bot: "implementer", Item: it, Reason: fmt.Sprintf("the %s commented: %s", bot, text), Now: "reading the " + bot + "'s comment"})
+	}
+	return result{Text: fmt.Sprintf("commented on #%d", it.Issue), Data: map[string]int{"item": it.Issue}}, nil
+}
+
+func (s *Server) open(ctx context.Context, sess *Session, c Call) (result, error) {
+	origin := "you"
+	var th *Thread
+	if sess.Task.Bot == "discovery" {
+		origin = "disc"
+		s.mu.Lock()
+		full := s.discoveryOpen() >= s.repo.Bots["discovery"].Cap
+		cap := s.repo.Bots["discovery"].Cap
+		s.mu.Unlock()
+		if full {
+			return result{}, fmt.Errorf("discovery's %d slots are full: no more items until one merges or closes", cap)
+		}
+	} else {
+		th = sess.Task.Thread
+	}
+	var projects []string
+	if p := c.Flags["project"]; p != "" {
+		projects = strings.Split(p, ",")
+	}
+	it, err := s.openItem(ctx, c.Flags["title"], c.Flags["body"], origin, th, projects)
+	if err != nil {
+		return result{}, err
+	}
+	return result{Text: fmt.Sprintf("opened #%d %s\nissue %s\npr %s", it.Issue, it.Title, it.IssueURL, it.PRURL),
+		Data: map[string]any{"issue": it.Issue, "pr": it.PR, "issue_url": it.IssueURL, "pr_url": it.PRURL}}, nil
+}
+
+func (s *Server) close(ctx context.Context, sess *Session, c Call) (result, error) {
+	it, err := s.target(sess, c)
+	if err != nil {
+		return result{}, err
+	}
+	reason := strings.TrimSpace(c.Flags["reason"])
+	if reason == "" {
+		return result{}, fmt.Errorf("close needs a reason, with --reason-file -; it is posted on the item")
+	}
+	bot := sess.Task.Bot
+	s.mu.Lock()
+	sess.Touched[it.Issue] = true
+	s.mu.Unlock()
+	text := "closed: " + firstLine(reason)
+	if bot == "coordinator" {
+		text = "closed as obsolete: " + firstLine(reason)
+	}
+	if err := s.closeItem(ctx, it, fmt.Sprintf("Closed by the %s: %s", bot, reason), text, actor(bot)); err != nil {
+		return result{}, err
+	}
+	return result{Text: fmt.Sprintf("closed #%d and PR #%d", it.Issue, it.PR), Data: map[string]int{"item": it.Issue}}, nil
+}
+
+// inClone checks that a path stays inside the session's clone.
+func inClone(sess *Session, p string) (string, error) {
+	if p == "" || filepath.IsAbs(p) || strings.HasPrefix(filepath.Clean(p), "..") {
+		return "", fmt.Errorf("%q must be a path inside the repo", p)
+	}
+	return filepath.Clean(p), nil
+}
+
+var markers = `^(<<<<<<<|>>>>>>>)( |$)`
+
+// commit commits everything in the session's clone and pushes it. The PR
+// updates with it. It refuses while conflict markers remain, or when the
+// change reaches into a project the item is not for.
+func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, error) {
+	msg := strings.TrimSpace(c.Flags["message"])
+	if msg == "" {
+		return result{}, fmt.Errorf("commit needs --message")
+	}
+	if out, _ := s.gitIn(ctx, sess.Clone, false, "grep", "-l", "-E", markers); strings.TrimSpace(out) != "" {
+		return result{}, fmt.Errorf("conflict markers remain in %s; resolve them first", strings.Join(strings.Fields(out), ", "))
+	}
+	if _, err := s.gitIn(ctx, sess.Clone, false, "add", "-A"); err != nil {
+		return result{}, err
+	}
+	it := sess.Task.Item
+	if len(it.Projects) > 0 {
+		out, _ := s.gitIn(ctx, sess.Clone, false, "diff", "--cached", "--name-only")
+		for _, f := range strings.Fields(out) {
+			if p, ok := strings.CutPrefix(f, "projects/"); ok {
+				if name, _, _ := strings.Cut(p, "/"); !slices.Contains(it.Projects, name) {
+					s.gitIn(ctx, sess.Clone, false, "reset", "--quiet")
+					return result{}, fmt.Errorf("%s is in the %s project, and this item is for %s; leave it out or ask for another item", f, name, strings.Join(it.Projects, ", "))
+				}
+			}
+		}
+	}
+	if _, err := s.gitIn(ctx, sess.Clone, false, "diff", "--cached", "--quiet"); err == nil && !merging(sess.Clone) {
+		return result{}, fmt.Errorf("there is nothing to commit")
+	}
+	if _, err := s.gitIn(ctx, sess.Clone, false, "commit", "--quiet", "-m", msg); err != nil {
+		return result{}, err
+	}
+	if _, err := s.gitIn(ctx, sess.Clone, true, "push", "--quiet", s.git.CloneURL(), "HEAD:refs/heads/"+it.Branch); err != nil {
+		return result{}, err
+	}
+	s.fetch(ctx)
+	s.mu.Lock()
+	it.CI = "pending"
+	s.db.saveItem(it)
+	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("pushed to #%d: %s", it.PR, msg), Link: it.PRURL})
+	s.mu.Unlock()
+	return result{Text: "committed and pushed"}, nil
+}
+
+func (s *Server) sync(ctx context.Context, sess *Session, c Call) (result, error) {
+	files, err := s.syncClone(ctx, sess)
+	if err != nil {
+		return result{}, err
+	}
+	it := sess.Task.Item
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(files) > 0 {
+		s.log(entry{Actor: "impl", Item: it.Issue, Text: "synced with main: conflicts in " + strings.Join(files, ", ")})
+		return result{Text: "merged main, with conflicts in:\n" + strings.Join(files, "\n") + "\nResolve the markers, then harness commit.",
+			Data: map[string]any{"conflicts": files}}, nil
+	}
+	it.CI = "pending"
+	s.db.saveItem(it)
+	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: "synced with main and pushed", Link: it.PRURL})
+	return result{Text: "merged main and pushed", Data: map[string]any{"conflicts": []string{}}}, nil
+}
+
+func (s *Server) restore(ctx context.Context, sess *Session, c Call) (result, error) {
+	if len(c.Args) != 1 {
+		return result{}, fmt.Errorf("restore takes one path")
+	}
+	p, err := inClone(sess, c.Args[0])
+	if err != nil {
+		return result{}, err
+	}
+	if _, err := s.gitIn(ctx, sess.Clone, false, "checkout", "HEAD", "--", p); err != nil {
+		return result{}, err
+	}
+	return result{Text: "restored " + p}, nil
+}
+
+func (s *Server) rm(ctx context.Context, sess *Session, c Call) (result, error) {
+	if len(c.Args) != 1 {
+		return result{}, fmt.Errorf("rm takes one path")
+	}
+	p, err := inClone(sess, c.Args[0])
+	if err != nil {
+		return result{}, err
+	}
+	if _, err := s.gitIn(ctx, sess.Clone, false, "rm", "-r", "--quiet", "--", p); err != nil {
+		return result{}, err
+	}
+	return result{Text: "removed " + p + "; harness commit to push it"}, nil
+}
+
+var conventional = regexp.MustCompile(`^(feat|fix|docs|chore|refactor|test|perf|build|ci|style|revert)(\([a-z0-9-]+\))?!?: \S.*$`)
+
+// done refuses until the work is committed and pushed, then sets the PR's
+// title and summary, marks it ready and requests review.
+func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error) {
+	title := strings.TrimSpace(c.Flags["title"])
+	if !conventional.MatchString(title) {
+		return result{}, fmt.Errorf("the title becomes the squash commit, so it must be a conventional commit, like feat: add PDF export")
+	}
+	if out, _ := s.gitIn(ctx, sess.Clone, false, "status", "--porcelain"); strings.TrimSpace(out) != "" || merging(sess.Clone) {
+		return result{}, fmt.Errorf("there is uncommitted work; harness commit it first")
+	}
+	it := sess.Task.Item
+	head, _ := s.gitIn(ctx, sess.Clone, false, "rev-parse", "HEAD")
+	if s.rev(ctx, "refs/heads/"+it.Branch) != strings.TrimSpace(head) {
+		return result{}, fmt.Errorf("the branch does not have your last commit; harness commit pushes it")
+	}
+	summary := strings.TrimSpace(c.Flags["summary"])
+	body := fmt.Sprintf("%s\n\nCloses #%d", summary, it.Issue)
+	if err := s.git.UpdatePR(ctx, it.PR, title, body); err != nil {
+		return result{}, err
+	}
+	if err := s.git.ReadyForReview(ctx, it.PR); err != nil {
+		return result{}, err
+	}
+	if err := s.git.RequestReview(ctx, it.PR, []string{s.owner()}); err != nil {
+		return result{}, err
+	}
+	ci, _ := s.git.Status(ctx, strings.TrimSpace(head))
+	s.mu.Lock()
+	it.Done, it.PRTitle, it.Summary = true, title, summary
+	if ci.State != "" {
+		it.CI = ci.State
+	}
+	s.db.saveItem(it)
+	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("marked #%d done: %s; review requested from you", it.PR, title), Link: it.PRURL})
+	s.mu.Unlock()
+	return result{Text: "done: review requested"}, nil
+}

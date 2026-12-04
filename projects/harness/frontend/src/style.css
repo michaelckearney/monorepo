@@ -1,0 +1,80 @@
+/* The harness's look is the design system every app shares: framework/ui's,
+   which desktop copies to .desktop/ui. */
+@import "../../.desktop/ui/style.css";
+
+/* One colour per actor, so you can tell at a glance who did what. */
+:root {
+  --you: #1f9d55;
+  --chat: #8a3fd8;
+  --disc: #d9730d;
+  --impl: #2f6fde;
+  --coord: #cc3d7a;
+  --cp: #6b7280;
+  --ci: #0e9384;
+}
+.dark {
+  --you: #4cc98a;
+  --chat: #b98cff;
+  --disc: #ff9f4a;
+  --impl: #6ea0ff;
+  --coord: #f074a8;
+  --cp: #a3a9b5;
+  --ci: #3cc7b5;
+}
+.a-you { --a: var(--you); }
+.a-chat { --a: var(--chat); }
+.a-disc { --a: var(--disc); }
+.a-impl { --a: var(--impl); }
+.a-coord { --a: var(--coord); }
+.a-cp { --a: var(--cp); }
+.a-ci { --a: var(--ci); }
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--a, var(--muted-foreground));
+  flex: none;
+  display: inline-block;
+}
+.colh {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--spacing) * 2);
+  padding: 0 calc(var(--spacing) * 0.5);
+}
+.box {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+}
+.boxh {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  font-weight: 600;
+  margin-bottom: calc(var(--spacing) * 1);
+}
+.boxh svg {
+  color: var(--muted-foreground);
+}
+.chip {
+  font-size: var(--text-caption);
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
+  border-radius: 10px;
+  background: var(--secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+  white-space: nowrap;
+}
+a.chip {
+  color: var(--impl);
+  font-weight: 600;
+  text-decoration: none;
+}

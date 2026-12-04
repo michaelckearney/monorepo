@@ -33,7 +33,7 @@ const (
 const (
 	// EnvE2EURL is the running app's address.
 	EnvE2EURL = "DESKTOP_E2E_URL"
-	// EnvE2EViewport is the window size from desktop.yaml, as 1280x820.
+	// EnvE2EViewport is the window size from project.yaml, as 1280x820.
 	EnvE2EViewport = "DESKTOP_E2E_VIEWPORT"
 	// EnvE2EResults is where a failed test's trace and screenshot go.
 	EnvE2EResults = "DESKTOP_E2E_RESULTS"

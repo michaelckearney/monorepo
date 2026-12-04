@@ -1,4 +1,4 @@
-// Package deps fetches the files an app declares under deps in desktop.yaml.
+// Package deps fetches the files an app declares under deps in project.yaml.
 //
 // Each download is kept once, in ~/.desktop/deps/<sha256>/, unpacked; a
 // single file is in <sha256>-<name>/, under the dependency's name. A
@@ -35,7 +35,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/unpack"
 )
 
-// LockFile is in the project root, beside desktop.yaml.
+// LockFile is in the project root, beside project.yaml.
 const LockFile = "desktop.lock"
 
 // client is replaced by the tests, which serve over TLS with their own
@@ -59,7 +59,7 @@ func Platform() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
 // Ensure makes every dependency available for this platform as
 // linkDir/<name>, downloading what the cache does not have. Links for
-// dependencies no longer in desktop.yaml are removed.
+// dependencies no longer in project.yaml are removed.
 func Ensure(ctx context.Context, p *project.Project, linkDir string) error {
 	lockPath := filepath.Join(p.Root, LockFile)
 	lock, err := readLock(lockPath)
@@ -134,7 +134,7 @@ func Pinned(ctx context.Context, name string, d pin.Download) (string, error) {
 
 // Download is one dependency's download, as harness build embeds it.
 type Download struct {
-	Name     string // the dependency's name in desktop.yaml
+	Name     string // the dependency's name in project.yaml
 	Path     string // the downloaded file, in the cache
 	FileName string // its name in its URL, which says how to unpack it
 	Sum      string // its sha256
@@ -382,7 +382,7 @@ func removeStaleLinks(linkDir string, names []string) error {
 }
 
 const lockHeader = "# Written by desktop. Commit this file.\n" +
-	"# The sha256 of each dependency download in desktop.yaml, then its URL.\n"
+	"# The sha256 of each dependency download in project.yaml, then its URL.\n"
 
 // readLock reads desktop.lock into a map from URL to sha256.
 func readLock(path string) (map[string]string, error) {
@@ -410,7 +410,7 @@ func readLock(path string) (map[string]string, error) {
 	return lock, sc.Err()
 }
 
-// writeLock keeps the lines for every URL desktop.yaml still names, on any
+// writeLock keeps the lines for every URL project.yaml still names, on any
 // platform: a hash recorded on another machine stays until its URL goes.
 func writeLock(path string, lock map[string]string, deps map[string]map[string]string) error {
 	var urls []string

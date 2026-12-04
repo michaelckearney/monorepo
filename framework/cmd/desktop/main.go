@@ -56,6 +56,13 @@ func main() {
 	if c.cwd == "" {
 		c.cwd, _ = os.Getwd()
 	}
+	// Run by hand or by a project.yaml command, rather than by the old
+	// harness: the project is the one the folder is in.
+	if c.project == "" {
+		if root, err := project.Find(c.cwd); err == nil {
+			c.project = root
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

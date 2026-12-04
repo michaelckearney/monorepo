@@ -1,0 +1,497 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
+)
+
+// Session is one running container. Its token selects the bot's commands
+// and the provider proxy, and lasts only as long as the session.
+type Session struct {
+	ID, Token string
+	Task      *Task
+	Clone     string
+	Record    *api.Detail
+	// Touched is the items this session commented on or closed, which the
+	// coordinator's end needs.
+	Touched map[int]bool
+
+	mu sync.Mutex // guards Record while the session runs
+}
+
+// prompts are the bots' built-in prompts, each followed by the house
+// style. The repo's prompt from repo.yaml is added after each.
+var prompts = map[string]string{
+	"chat": "You are the harness's chat bot. Turn the conversation into work items. " +
+		"If an open item already covers the ask, comment on it with `harness comment --item <n>` instead of opening a duplicate; " +
+		"otherwise open one with `harness open`, then reply in the thread with its link. " +
+		"If the intent is unclear, ask in the thread with `harness reply` and open nothing until you are answered. " +
+		"Close an item only when you are asked to, with `harness close`.\n\n" + issueStyle,
+	"implementer": "You are the implementer for one work item. Build it, check your work, commit with `harness commit`, " +
+		"and mark it done with `harness done`, which requests review. Git is read-only: use the harness commands to write. " +
+		"If main changed under you, `harness sync` merges it in.\n\n" + prStyle,
+	"discovery": "You are the discovery bot. Read the code, its recent history and the closed items, and open an item with `harness open` " +
+		"for each idea worth building, until the free slots are full. Search the closed items first: do not open one again. " +
+		"Many scans find nothing; then open nothing.\n\n" + issueStyle,
+	"coordinator": "You are the coordinator. An item merged to main. Judge what the merge means for each open item listed: " +
+		"comment on the ones it affects with what changed, close the ones it made obsolete with a reason, and mention the owner on ones you cannot judge. " +
+		"Leave the unaffected ones alone: the harness merges main into them.",
+}
+
+// The house style: how bots write on the platforms.
+const (
+	issueStyle = "An item's body is markdown: one line saying what to do, then `## Why`, then `## Done when`, " +
+		"a checklist (`- [ ] …`) of what review will check. The harness adds where it came from."
+	prStyle = "The summary you give `harness done` is the pull request's description, in markdown: " +
+		"`## Summary` in a line or two; `## Changes`, as bullets; `## How I checked`, the commands you ran and what they showed; " +
+		"`## Screenshots` when there is something to see; and `## Notes` for risks or follow-ups, when there are any. " +
+		"The harness adds the line that closes the issue."
+	commentStyle = "Write markdown. Comment only to ask, to answer, or to say why you changed course, in a few sentences, " +
+		"quoting what you answer; your history shows the rest. Link a local file, such as a screenshot in a folder git ignores, " +
+		"and the harness attaches it."
+)
+
+func token() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func trim(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "\n…"
+	}
+	return s
+}
+
+// startingContext is what the bot needs from the start, so it needs no
+// command to find its item, thread or merge.
+func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
+	c := map[string]any{"bot": t.Bot, "reason": t.Reason, "repo": s.host.Repo, "owner": s.owner()}
+	if t.Thread != nil {
+		th := map[string]any{"channel": t.Thread.Channel, "ts": t.Thread.TS, "link": t.Thread.Link}
+		msgs := []map[string]string{{"user": t.Thread.User, "text": t.Thread.Text}}
+		if hist, err := s.msg.History(ctx, t.Thread.Channel, t.Thread.TS); err == nil {
+			msgs = nil
+			for _, m := range hist {
+				msgs = append(msgs, map[string]string{"user": m.User, "text": m.Text})
+			}
+		}
+		th["messages"] = msgs
+		c["thread"] = th
+	}
+	s.mu.Lock()
+	var open []map[string]any
+	for _, it := range s.items {
+		if it.State == "open" {
+			o := map[string]any{"issue": it.Issue, "pr": it.PR, "title": it.Title, "url": it.IssueURL, "origin": it.Origin}
+			if it.Thread != nil {
+				o["thread"] = it.Thread.Link
+			}
+			open = append(open, o)
+		}
+	}
+	s.mu.Unlock()
+	switch t.Bot {
+	case "chat":
+		c["open_items"] = open
+	case "implementer":
+		it := t.Item
+		item := map[string]any{"issue": it.Issue, "pr": it.PR, "title": it.Title, "body": it.Body, "branch": it.Branch,
+			"projects": it.Projects, "issue_url": it.IssueURL, "pr_url": it.PRURL}
+		var comments []map[string]string
+		for _, n := range []int{it.Issue, it.PR} {
+			if is, err := s.issues.GetIssue(ctx, n); err == nil {
+				for _, cm := range is.Comments {
+					comments = append(comments, map[string]string{"user": cm.User, "text": cm.Body})
+				}
+			}
+		}
+		item["comments"] = comments
+		c["item"] = item
+	case "discovery":
+		d := s.repoBot("discovery")
+		s.mu.Lock()
+		free := d.Cap - s.discoveryOpen()
+		s.mu.Unlock()
+		recent, _ := s.mirrorGit(ctx, "log", "--format=%h %s", "-n", "20", "main")
+		var closed []map[string]any
+		if is, err := s.issues.Search(ctx, "is:issue is:closed"); err == nil {
+			for _, i := range is {
+				closed = append(closed, map[string]any{"issue": i.Number, "title": i.Title, "url": i.URL})
+			}
+		}
+		c["task"] = map[string]string{"name": t.Scan, "prompt": strings.TrimSpace(d.Tasks[t.Scan].Prompt)}
+		c["free_slots"] = free
+		c["recent"] = strings.Split(strings.TrimSpace(recent), "\n")
+		c["closed_items"] = closed
+		c["open_items"] = open
+	case "coordinator":
+		diff, _ := s.mirrorGit(ctx, "show", "--format=%s%n%n%b", t.MergedSHA)
+		c["merged"] = map[string]any{"pr": t.Merged, "sha": t.MergedSHA, "diff": trim(diff, 8000)}
+		var items []map[string]any
+		s.mu.Lock()
+		for _, n := range t.Clean {
+			if it := s.itemByNumber(n); it != nil && it.State == "open" {
+				items = append(items, map[string]any{"issue": it.Issue, "pr": it.PR, "title": it.Title, "summary": it.Summary, "branch": it.Branch})
+			}
+		}
+		s.mu.Unlock()
+		c["items"] = items
+	}
+	return c
+}
+
+func (s *Server) owner() string { return strings.Split(s.host.Repo, "/")[0] }
+
+func (s *Server) repoBot(bot string) (b struct {
+	Cap   int
+	Tasks map[string]struct{ Prompt string }
+}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rb := s.repo.Bots[bot]
+	b.Cap, b.Tasks = rb.Cap, map[string]struct{ Prompt string }{}
+	for k, v := range rb.Tasks {
+		b.Tasks[k] = struct{ Prompt string }{v.Prompt}
+	}
+	return b
+}
+
+// run is one session: a fresh clone and container, removed when it ends.
+// A session that fails is retried, up to maxAttempts in all.
+func (s *Server) run(parent context.Context, t *Task) {
+	ctx, cancel := context.WithCancel(parent)
+	s.mu.Lock()
+	t.cancel = cancel
+	sess := &Session{ID: fmt.Sprintf("s%d", s.next()), Token: token(), Task: t, Touched: map[int]bool{}}
+	sess.Record = &api.Detail{Session: sess.ID, Bot: t.Bot, Label: label(t), Agent: t.Agent, Result: "running"}
+	s.db.saveSession(sess.Record)
+	s.mu.Unlock()
+
+	out := &bytes.Buffer{}
+	err := s.session(ctx, sess, out)
+	cancel()
+	os.RemoveAll(sess.Clone)
+
+	s.mu.Lock()
+	delete(s.sessions, sess.Token)
+	closed := t.Item != nil && t.Item.State != "open"
+	stopping := parent.Err() != nil
+	sess.mu.Lock()
+	rec := sess.Record
+	rec.Output = tail(out.String(), 6000)
+	switch {
+	case stopping:
+		rec.Result = "stopped: the harness stopped"
+	case err == nil:
+		rec.Result = "ok"
+	case closed:
+		rec.Result = "stopped: the item was closed"
+	default:
+		rec.Result = "failed: " + err.Error()
+	}
+	sess.mu.Unlock()
+	s.db.saveSession(rec)
+	item := 0
+	if t.Item != nil {
+		item = t.Item.Issue
+	}
+	s.log(entry{Actor: actor(t.Bot), Item: item, Session: sess.ID, Text: fmt.Sprintf("session on %s: %s", t.Agent, rec.Result)})
+	if err != nil {
+		log.Printf("harness: %s: %v\n%s", sess.ID, err, tail(out.String(), 2000))
+	}
+	switch {
+	case stopping:
+		// The harness is shutting down. The task stays as state.db has it,
+		// running, and the next start queues it again.
+		s.mu.Unlock()
+		return
+	case closed:
+		s.dropTask(t)
+	case err != nil && t.Attempt+1 < maxAttempts:
+		t.Attempt++
+		t.Band, t.Agent = "queued", ""
+		t.Reason += fmt.Sprintf("\nRetry %d of %d: the last session failed: %s", t.Attempt, maxAttempts-1, err)
+		s.db.saveTask(t)
+	case err != nil:
+		s.dropTask(t)
+		if t.Item != nil {
+			t.Item.Failed = rec.Result
+			s.db.saveItem(t.Item)
+			s.log(entry{Actor: "cp", Item: t.Item.Issue, Text: fmt.Sprintf("gave up after %d failed sessions; it waits on you", maxAttempts)})
+		}
+	default:
+		s.dropTask(t)
+	}
+	it, ok := t.Item, err == nil
+	s.mu.Unlock()
+	if ok && t.Bot == "coordinator" {
+		s.coordinated(context.Background(), t, sess.Touched)
+	}
+	if it != nil {
+		go s.gate(it)
+	}
+	s.poke()
+}
+
+func actor(bot string) string {
+	return map[string]string{"chat": "chat", "implementer": "impl", "discovery": "disc", "coordinator": "coord"}[bot]
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return "…" + s[len(s)-n:]
+	}
+	return s
+}
+
+const sessionTimeout = 30 * time.Minute
+
+func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) error {
+	t := sess.Task
+	ctx, cancel := context.WithTimeout(ctx, sessionTimeout)
+	defer cancel()
+	if err := s.fetch(ctx); err != nil {
+		return err
+	}
+	ref := "main"
+	if t.Bot == "implementer" {
+		ref = t.Item.Branch
+	}
+	clone, err := s.clone(ctx, sess.ID, ref)
+	sess.Clone = clone
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.host.Storage, "sessions", sess.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	repoPrompt := s.repo.Bots[t.Bot].Prompt
+	cache := s.repo.Cache
+	s.mu.Unlock()
+	start := s.startingContext(ctx, t)
+	prompt := prompts[t.Bot] + "\n\n" + commentStyle
+	if strings.TrimSpace(repoPrompt) != "" {
+		prompt += "\n\n" + strings.TrimSpace(repoPrompt)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	enc.Encode(start)
+	cjson := bytes.TrimSpace(buf.Bytes())
+	prompt += "\n\nStarting context:\n" + string(cjson)
+	os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644)
+	os.WriteFile(filepath.Join(dir, "context.json"), cjson, 0o644)
+	defer os.RemoveAll(dir)
+
+	rt, ok := agent.Get(t.Agent)
+	if !ok {
+		return fmt.Errorf("no agent %s", t.Agent)
+	}
+	image, err := s.image(ctx)
+	if err != nil {
+		return err
+	}
+	mounts := []workspace.Mount{
+		{Host: clone, Container: "/work"},
+		{Host: filepath.Join(clone, ".git"), Container: "/work/.git", ReadOnly: true},
+		{Host: filepath.Join(s.host.Storage, "agents"), Container: "/agents", ReadOnly: true},
+		{Host: dir, Container: "/session", ReadOnly: true},
+	}
+	for _, c := range cache {
+		host := filepath.Join(s.host.Storage, "caches", slug(c))
+		os.MkdirAll(host, 0o755)
+		mounts = append(mounts, workspace.Mount{Host: host, Container: c})
+	}
+	s.mu.Lock()
+	sess.mu.Lock()
+	sess.Record.Prompt = prompt
+	sess.mu.Unlock()
+	s.db.saveSession(sess.Record)
+	s.sessions[sess.Token] = sess
+	s.mu.Unlock()
+	base := fmt.Sprintf("http://host.docker.internal:%d", s.port)
+	as := agent.Session{Bot: t.Bot, Prompt: "/session/prompt.md", Context: "/session/context.json",
+		Proxy: base + "/provider/" + t.Agent, Token: sess.Token, Model: s.host.Agents[t.Agent].Model}
+	env := append([]string{
+		"HARNESS_URL=" + base,
+		"HARNESS_TOKEN=" + sess.Token,
+		"HARNESS_BOT=" + t.Bot,
+		"GIT_OPTIONAL_LOCKS=0",
+		// The clone is mounted, so its owner is not the container's user and
+		// git would refuse to read it; this trusts it without a config file.
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=/work",
+		"PATH=/agents/harness:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=/tmp",
+	}, rt.Env(as)...)
+	err = s.rt.Run(ctx, workspace.Spec{
+		Name:    "harness-" + sess.ID,
+		Label:   s.label,
+		Image:   image,
+		Mounts:  mounts,
+		Workdir: "/work",
+		Env:     env,
+		Cmd:     rt.Command(as),
+	}, out)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.rt.Stop("harness-" + sess.ID)
+		return fmt.Errorf("it ran past %s, so the harness stopped it", sessionTimeout)
+	}
+	if ctx.Err() != nil {
+		s.rt.Stop("harness-" + sess.ID)
+	}
+	return err
+}
+
+var tagRe = regexp.MustCompile(`[^a-z0-9_.-]+`)
+
+// image is the session image, built from the Dockerfile at the root of
+// main and tagged by its contents, so it is built again only when it
+// changes.
+func (s *Server) image(ctx context.Context) (string, error) {
+	blob := s.rev(ctx, "main:Dockerfile")
+	if blob == "" {
+		return "", fmt.Errorf("the repo has no Dockerfile at its root on main")
+	}
+	tag := "harness-session-" + tagRe.ReplaceAllString(strings.ToLower(s.host.Repo), "-") + ":" + blob[:12]
+	return tag, s.rt.EnsureImage(ctx, tag, func() (io.Reader, error) {
+		out, err := s.mirrorGit(ctx, "archive", "--format=tar", "main")
+		return strings.NewReader(out), err
+	})
+}
+
+// state is the REST API's view of everything.
+func (s *Server) state() api.State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := api.State{Repo: s.host.Repo, Projects: s.projects, Started: s.started, Feeds: map[string][]api.Feed{}}
+	for _, p := range []string{"messaging", "issues", "git"} {
+		st.Feeds[p] = s.db.feed(p, 20)
+	}
+	var used []string
+	for _, b := range []string{"chat", "implementer", "discovery", "coordinator"} {
+		for _, a := range s.repo.Bots[b].Agents {
+			if !slices.Contains(used, a) {
+				used = append(used, a)
+			}
+		}
+	}
+	for _, a := range used {
+		ag := api.Agent{Name: a, Max: s.max(a), Running: []api.Slot{}, Left: -1, MinLeft: s.repo.Limits[a].MinLeft}
+		if left, ok := s.usage[a]; ok {
+			ag.Left = left
+		}
+		for _, t := range s.tasks {
+			if t.Band == "running" && t.Agent == a {
+				ag.Running = append(ag.Running, api.Slot{Kind: kind(t), Label: label(t)})
+			}
+		}
+		st.Agents = append(st.Agents, ag)
+	}
+	for _, it := range s.items {
+		row := api.Task{ID: fmt.Sprintf("item-%d", it.Issue), Kind: "item", Title: it.Title, Num: it.Issue, PR: it.PR,
+			IssueURL: it.IssueURL, PRURL: it.PRURL, Origin: it.Origin, Branch: it.Branch, Projects: it.Projects, Seq: it.Seq,
+			Hist: s.db.hist(it.Issue)}
+		var task *Task
+		for _, t := range s.tasks {
+			if t.Item == it && (task == nil || t.Band == "running") {
+				task = t
+			}
+		}
+		switch {
+		case it.State != "open":
+			row.Band, row.Now = "done", it.State
+		case task != nil && task.Band == "running":
+			row.Band, row.Agent, row.Now = "running", task.Agent, "implementer "+task.Now
+		case task != nil:
+			row.Band, row.Now = "queued", "queued: "+firstLine(task.Reason)
+			if task.Why != "" {
+				row.Now += " · waits: " + task.Why
+			}
+		case it.Failed != "":
+			row.Band, row.Failed, row.Now = "waiting", true, "on you: the implementer "+it.Failed
+		case it.Done && it.CI == "pending":
+			row.Band, row.Now = "waiting", "on CI: checks running"
+		case it.Done:
+			row.Band, row.Now = "waiting", "on you: review requested"
+		default:
+			row.Band, row.Now = "waiting", "on the implementer: not marked done yet"
+		}
+		st.Tasks = append(st.Tasks, row)
+	}
+	for _, t := range s.tasks {
+		if t.Item != nil {
+			continue
+		}
+		row := api.Task{ID: t.ID, Kind: kind(t), Band: t.Band, Title: label(t), Now: t.Now, Agent: t.Agent, Seq: t.Seq, Hist: []api.Hist{}}
+		if t.Band == "queued" {
+			row.Now = "queued: " + firstLine(t.Reason)
+			if t.Why != "" {
+				row.Now += " · waits: " + t.Why
+			}
+		}
+		for _, sess := range s.sessions {
+			if sess.Task == t {
+				sess.mu.Lock()
+				d := *sess.Record
+				sess.mu.Unlock()
+				row.Hist = append(row.Hist, api.Hist{Time: t.Start, Actor: actor(t.Bot), Text: "session on " + t.Agent, Detail: &d})
+			}
+		}
+		st.Tasks = append(st.Tasks, row)
+	}
+	// Finished chat, discovery and coordinator sessions, as done rows.
+	st.Tasks = append(st.Tasks, s.db.doneSessions(15)...)
+	if st.Tasks == nil {
+		st.Tasks = []api.Task{}
+	}
+	return st
+}
+
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return l
+}
+
+func kind(t *Task) string {
+	if t.Item != nil {
+		return "item"
+	}
+	return map[string]string{"chat": "chat", "discovery": "disc", "coordinator": "coord"}[t.Bot]
+}
+
+func label(t *Task) string {
+	switch {
+	case t.Item != nil:
+		return fmt.Sprintf("#%d %s", t.Item.Issue, t.Item.Title)
+	case t.Bot == "chat" && t.Thread != nil:
+		return "chat: " + trim(t.Thread.Text, 60)
+	case t.Bot == "discovery":
+		return "discovery scan: " + t.Scan
+	case t.Bot == "coordinator" && t.Merged != 0:
+		return fmt.Sprintf("coordinator: after #%d merged", t.Merged)
+	}
+	return t.Bot
+}
