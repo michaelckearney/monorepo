@@ -26,9 +26,6 @@ michaelckearney/monorepo. Newest last within each section.
 - **Codex.** Its ChatGPT sign-in has an access token that expires and is
   refreshed with a refresh token. The provider proxy would have to refresh it
   and send the account id, so Codex isn't wired up yet.
-- **The discovery bot.** repo.yaml doesn't set up `discovery`, the bot
-  that designs a change and shows it in the e2e gallery before anyone builds
-  it. It needs the gallery's screenshots from a session.
 - **Usage for Claude Code with no session running.** Anthropic has no cheap
   request that reports the subscription's usage, so the harness only learns
   it from a session's replies.
