@@ -1,4 +1,6 @@
-node_modules/
+# No slash: desktop makes each project's node_modules a link to its package
+# cache, and node_modules/ matches only a folder, so a bot committed the link.
+node_modules
 .desktop/
 # A project's builds; framework/internal/build is code.
 /projects/*/build/
