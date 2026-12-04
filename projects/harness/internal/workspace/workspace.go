@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -51,7 +52,16 @@ func (r Runtime) Pull(ctx context.Context, image string) error {
 	if exec.CommandContext(ctx, r.Bin, "image", "inspect", image).Run() == nil {
 		return nil
 	}
-	out, err := exec.CommandContext(ctx, r.Bin, "pull", "-q", image).CombinedOutput()
+	// The image is public. It is pulled without the host's own registry
+	// logins, which a stale token would make the registry refuse.
+	empty, err := os.MkdirTemp("", "harness-pull-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(empty)
+	cmd := exec.CommandContext(ctx, r.Bin, "pull", "-q", image)
+	cmd.Env = append(os.Environ(), "DOCKER_CONFIG="+empty, "REGISTRY_AUTH_FILE="+filepath.Join(empty, "auth.json"))
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("pulling %s: %v: %s", image, err, strings.TrimSpace(string(out)))
 	}
