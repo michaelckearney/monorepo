@@ -106,7 +106,7 @@ func (s *Server) showCard(ctx context.Context, b platform.Board, it Item, c *car
 		}
 		return nil
 	}
-	card := platform.Card{Title: title, URL: pr.URL, Text: text, Color: color, Button: button, Files: s.download(ctx, urls, captions(pr.Body))}
+	card := platform.Card{Title: title, URL: pr.URL, Text: text, Color: color, Button: button, Files: s.download(ctx, urls, captions(pr.Body)), Thread: true}
 	id, err := b.Show(ctx, prChannel, c.Message, card)
 	if err != nil {
 		return err
