@@ -120,7 +120,7 @@ watch([() => messages.value.length, () => chat.value?.draft], async () => {
     <span class="flex-1">{{ providerStatus }}</span>
     <Button size="sm" variant="outline" @click="openSettings('providers')">Set up a provider</Button>
   </p>
-  <form class="grid shrink-0 gap-2 border-t p-3" @submit.prevent="send">
+  <form v-if="!providerStatus" class="grid shrink-0 gap-2 border-t p-3" @submit.prevent="send">
     <div class="flex items-end gap-2 rounded-lg border bg-card p-2 focus-within:ring-2 focus-within:ring-ring/40">
       <textarea
         ref="box"
