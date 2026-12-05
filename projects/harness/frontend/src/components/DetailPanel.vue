@@ -50,8 +50,10 @@ watch(
 const pr = computed(() => item.value?.pr ?? null);
 
 // Running the item's branch on your computer: a project of the item's, or
-// any project when it names none, in one of its run modes.
+// any project when it names none, in one of its run modes. Only the dev
+// build has the sign-in to the Git platform it needs.
 const runnable = computed(() => {
+  if (DESKTOP_MODE !== "dev") return [];
   const mine = props.task.projects ?? [];
   return props.projects.filter((p) => (mine.length === 0 || mine.includes(p.name)) && (p.modes ?? []).length > 0);
 });
