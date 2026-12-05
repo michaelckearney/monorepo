@@ -20,14 +20,8 @@ func TestStartsAChatAndSetsUpAProvider(t *testing.T) {
 	click(t, role(page, "button", "New chat"))
 	e2e.Expect(t, agent.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "New chat"})).ToBeVisible()
 	e2e.Expect(t, agent.GetByRole("status")).ToContainText("Harbor's agent has no provider yet.")
-
-	e2e.Do(t, agent.GetByLabel("Message").Fill("Which services do I have?"))
-	e2e.Do(t, agent.GetByLabel("Message").Press("Enter"))
-
-	e2e.Expect(t, agent.GetByLabel("You", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})).ToHaveText("Which services do I have?")
-	e2e.Expect(t, agent.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "Which services do I have?"})).ToBeVisible()
-	e2e.Expect(t, sidebarItem(page, "Chats", "Which services do I have?")).ToBeVisible()
-	e2e.Expect(t, agent.GetByRole("alert")).ToHaveText("Harbor's agent has no provider yet. Set one up in Settings, under Providers")
+	// With no provider there is nothing to type into; the line above is the way forward.
+	e2e.Expect(t, agent.GetByLabel("Message")).ToHaveCount(0)
 
 	click(t, role(page, "button", "Set up a provider"))
 	e2e.Expect(t, role(page, "dialog", "Settings")).ToBeVisible()
@@ -40,8 +34,14 @@ func TestStartsAChatAndSetsUpAProvider(t *testing.T) {
 	// Saving goes back to the list.
 	e2e.Expect(t, row.GetByText("In use")).ToBeVisible()
 	e2e.Do(t, page.Keyboard().Press("Escape"))
-	// The chat's error from before stays, but it no longer says to set one up.
+	// The setup line goes, and with it the chat input comes back.
 	e2e.Expect(t, agent.GetByRole("status")).ToHaveCount(0)
+	e2e.Do(t, agent.GetByLabel("Message").Fill("Which services do I have?"))
+	e2e.Do(t, agent.GetByLabel("Message").Press("Enter"))
+
+	e2e.Expect(t, agent.GetByLabel("You", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})).ToHaveText("Which services do I have?")
+	e2e.Expect(t, agent.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "Which services do I have?"})).ToBeVisible()
+	e2e.Expect(t, sidebarItem(page, "Chats", "Which services do I have?")).ToBeVisible()
 
 	click(t, sidebarItem(page, "Chats", "Which services do I have?"))
 	e2e.Expect(t, page.GetByLabel("You", exact)).ToHaveText("Which services do I have?")

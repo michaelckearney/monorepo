@@ -36,8 +36,8 @@ func TestServices(t *testing.T) {
 	})
 }
 
-// The agent's panel: a new chat with nothing beside it, and a message that
-// cannot be answered until a provider is set up.
+// The agent's panel: a new chat with nothing beside it, and no way to
+// message until a provider is set up.
 func TestChat(t *testing.T) {
 	t.Run("new", func(t *testing.T) {
 		page := e2e.Open(t)
@@ -50,10 +50,8 @@ func TestChat(t *testing.T) {
 	t.Run("noProvider", func(t *testing.T) {
 		page := e2e.Open(t)
 		agent := role(t, page, "complementary", "Agent panel")
-		e2e.Do(t, agent.GetByLabel("Message").Fill("Which services do I have?"))
-		e2e.Do(t, agent.GetByLabel("Message").Press("Enter"))
-		e2e.Expect(t, agent.GetByLabel("You", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})).ToHaveText("Which services do I have?")
-		e2e.Expect(t, agent.GetByRole("alert")).ToHaveText("Harbor's agent has no provider yet. Set one up in Settings, under Providers")
+		e2e.Expect(t, agent.GetByRole("status")).ToContainText("Harbor's agent has no provider yet.")
+		e2e.Expect(t, agent.GetByLabel("Message")).ToHaveCount(0)
 	})
 }
 

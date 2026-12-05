@@ -1045,6 +1045,24 @@ describe("a chat", () => {
     await app.get(".setup button").trigger("click");
     expect(settings.value).toBe("providers");
   });
+
+  it("hides the chat input until a provider is set up", async () => {
+    tables.settings = [];
+    openChat();
+    const app = mountApp();
+    await flushPromises();
+    const agent = app.get('aside[aria-label="Agent panel"]');
+    expect(agent.find('textarea[aria-label="Message"]').exists()).toBe(false);
+    expect(agent.find("form").exists()).toBe(false);
+    // The line to follow stays while the input is hidden.
+    expect(agent.get(".setup").text()).toContain("Harbor's agent has no provider yet.");
+    expect(agent.get(".setup button").text()).toBe("Set up a provider");
+    // Setting up a provider brings the input back without a reload.
+    saveSettings([{ key: "provider", value: "openai" }]);
+    await flushPromises();
+    expect(agent.find(".setup").exists()).toBe(false);
+    expect(agent.find('textarea[aria-label="Message"]').exists()).toBe(true);
+  });
 });
 
 describe("the side panels", () => {
