@@ -423,7 +423,6 @@ bots:
     agents: [mock]
     prompt: |
       Prefer small, clear improvements.
-    schedule: 24h
     cap: 1
     tasks:
       docs:

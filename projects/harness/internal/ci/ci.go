@@ -5,12 +5,14 @@ package ci
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -18,16 +20,21 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
-const usage = `usage: harness ci test --image <image> --cache <folder> <project>
+const usage = `usage: harness ci projects [--base <ref>]
+       harness ci test --image <image> --cache <folder> <project>
        harness ci release --image <image> --cache <folder> --repo <owner/name>
 
-Run from the repo's root, on a host with Docker.
+Run from the repo's root; test and release on a host with Docker.
+  projects  prints, as a JSON list, the projects to test: with --base,
+            those a change since the base touches, when it touches only
+            projects; otherwise every project.
   test      runs the project's test command, from project.yaml, in the
             environment image. Each of the image's VOLUMEs is a folder in
             the cache folder, which CI keeps between runs.
-  release   releases each project that changed since its last release, as
-            its next minor version, with what its build command makes. It
-            needs the repo's tags, and GITHUB_TOKEN.
+  release   releases each project that changed since its last release,
+            versioned by the titles of the PRs that changed it, with what
+            its build command makes. It needs the repo's tags, and
+            GITHUB_TOKEN.
 `
 
 // Run runs harness ci with its arguments, and returns the exit code.
@@ -36,16 +43,19 @@ func Run(ctx context.Context, args []string) int {
 	image := fs.String("image", "", "the environment image")
 	cache := fs.String("cache", "", "the folder the image's caches are kept in")
 	repo := fs.String("repo", "", "the repo, owner/name")
+	base := fs.String("base", "", "the ref a change is against")
 	fs.SetOutput(io.Discard)
 	verb := ""
 	if len(args) > 0 {
 		verb = args[0]
 	}
-	if fs.Parse(args[min(1, len(args)):]) != nil || *image == "" || *cache == "" {
+	if fs.Parse(args[min(1, len(args)):]) != nil || (verb != "projects" && (*image == "" || *cache == "")) {
 		verb = ""
 	}
 	var err error
 	switch {
+	case verb == "projects" && fs.NArg() == 0:
+		err = projects(*base)
 	case verb == "test" && fs.NArg() == 1:
 		err = test(ctx, *image, *cache, fs.Arg(0))
 	case verb == "release" && fs.NArg() == 0 && *repo != "" && os.Getenv("GITHUB_TOKEN") != "":
@@ -129,4 +139,46 @@ func project(name string) (*config.Project, error) {
 		return nil, fmt.Errorf("no project %s here: %w", name, err)
 	}
 	return config.ParseProject(name, raw)
+}
+
+// projects prints the projects to test, as a JSON list: those a change
+// since base touches, when every file it changes is in a project, and
+// otherwise every project.
+func projects(base string) error {
+	paths, _ := filepath.Glob(filepath.Join("projects", "*", "project.yaml"))
+	var all []string
+	for _, p := range paths {
+		all = append(all, filepath.Base(filepath.Dir(p)))
+	}
+	pick := all
+	if base != "" {
+		out, err := git("diff", "--name-only", base+"...HEAD")
+		if err != nil {
+			return fmt.Errorf("git diff %s...HEAD: %w", base, err)
+		}
+		pick = changed(strings.Fields(out), all)
+	}
+	data, _ := json.Marshal(pick)
+	fmt.Println(string(data))
+	return nil
+}
+
+// changed is the projects files are in, or every project when a file is
+// in none, or there are no files.
+func changed(files, all []string) []string {
+	var out []string
+	for _, f := range files {
+		p, ok := strings.CutPrefix(f, "projects/")
+		name, _, _ := strings.Cut(p, "/")
+		if !ok || !slices.Contains(all, name) {
+			return all
+		}
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return all
+	}
+	return out
 }

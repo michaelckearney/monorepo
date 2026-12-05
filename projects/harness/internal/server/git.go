@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,8 +66,37 @@ func (s *Server) mirror(ctx context.Context) error {
 }
 
 func (s *Server) fetch(ctx context.Context) error {
-	_, err := s.gitIn(ctx, s.mirrorDir(), true, "fetch", "--quiet", "--prune", s.git.CloneURL(), "+refs/heads/*:refs/heads/*")
+	_, err := s.gitIn(ctx, s.mirrorDir(), true, "fetch", "--quiet", "--prune", s.git.CloneURL(), "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	return err
+}
+
+// deleteBranch deletes an item's branch once it merged or closed. Its
+// PR keeps its commits, so reopening brings the branch back.
+func (s *Server) deleteBranch(ctx context.Context, branch string) {
+	if s.rev(ctx, "refs/heads/"+branch) == "" {
+		return
+	}
+	if _, err := s.gitIn(ctx, s.mirrorDir(), true, "push", "--quiet", s.git.CloneURL(), ":refs/heads/"+branch); err != nil {
+		log.Printf("deleting %s: %v", branch, err)
+		return
+	}
+	s.fetch(ctx)
+}
+
+// restoreBranch brings back a deleted item branch at its PR's last commit,
+// which the Git platform keeps under the PR.
+func (s *Server) restoreBranch(ctx context.Context, it *Item, head string) error {
+	if s.rev(ctx, "refs/heads/"+it.Branch) != "" {
+		return nil
+	}
+	ref := fmt.Sprintf("refs/pull/%d/head", it.PR)
+	if _, err := s.gitIn(ctx, s.mirrorDir(), true, "fetch", "--quiet", s.git.CloneURL(), "+"+ref+":"+ref); err != nil {
+		return err
+	}
+	if _, err := s.gitIn(ctx, s.mirrorDir(), true, "push", "--quiet", s.git.CloneURL(), head+":refs/heads/"+it.Branch); err != nil {
+		return err
+	}
+	return s.fetch(ctx)
 }
 
 func (s *Server) rev(ctx context.Context, ref string) string {

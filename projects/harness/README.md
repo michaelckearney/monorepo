@@ -51,7 +51,7 @@ dgx-spark repo's `harness` role installs the launcher and sets it up.
 
 ```
 merge to main that changes projects/harness or framework
-   └─► CI: tests ─► release harness/v1.N.0: launcher and runtime, per platform
+   └─► CI: tests ─► release harness/v1.x.y: launcher and runtime, per platform
 
 harness start (the launcher, on the host)
    ├─ reads version: 1 from repo.yaml on main
@@ -71,7 +71,6 @@ repo: michaelckearney/monorepo
 messaging:
   platform: discord
   server: "1571311960404795482"   # the Discord server's id
-  channels: [general]
 issues: { platform: github }
 git:    { platform: github }
 agents:
@@ -82,15 +81,37 @@ secrets:                          # commands, run each time a secret is needed
   github_app_private_key: cat "$CREDENTIALS_DIRECTORY/github_app_private_key"
   discord_bot_token: cat "$CREDENTIALS_DIRECTORY/discord_bot_token"
   claude_code_oauth_token: cat "$CREDENTIALS_DIRECTORY/claude_code_oauth_token"
+  owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, in Discord
 port: 7420
 storage: /var/lib/harness
 ```
 
 - **GitHub** is reached as a GitHub App installed on the repo. The harness
   polls it every `poll` (15 seconds by default): comments, reviews, closes,
-  CI's check runs, and main. Only the repo's owner gives the bots work there.
-- **Discord** is polled too: messages in the listed channels, and in the
-  threads the bots reply in.
+  reopens, labels, CI's check runs, and main. Only the repo's owner gives
+  the bots work there.
+- **Discord** is a live connection to its gateway. Mention the bot in any
+  channel and it answers in a thread: the one it was mentioned in, or one it
+  starts under the message. A message that doesn't mention it never reaches
+  it, so people can talk among themselves. Anyone in the server can ask for
+  work. The bot needs the Message Content intent, in Discord's developer
+  portal.
+- **#pull-requests** has a card for each item's PR, edited as it goes: the
+  bot working on it, CI failed, ready for review, approved and what the
+  merge waits on, merged, released, or the release failed. It shows the
+  PR's description, each image under its caption ("Before: …", "After: …"),
+  and its videos, and has **Approve**. Approve is the server owner's alone,
+  and approves as the owner's GitHub account, with `owner_github_token`: the
+  App cannot approve its own PRs. The thread under a card is for talking
+  about the PR: mention the bot there and it knows which PR. When CI fails
+  on main, which is when a release fails, the owner is mentioned in the
+  PR's thread, or in the channel for a change no bot made.
+- **#daily-digest** has, each morning after 8 on the host's clock, a digest
+  the chat bot writes: what merged since the last one, described rather
+  than listed, with the few images worth showing, then what waits on the
+  owner, and the PRs people outside opened. Its links open the PRs' cards.
+  If the bot writes none, it is a plain list. A day with none of them has
+  none.
 - **Claude Code** runs on a Claude subscription: `claude_code_oauth_token` is
   what `claude setup-token` prints. **opencode** runs on the model server
   `agents.opencode` names.
@@ -104,5 +125,27 @@ storage: /var/lib/harness
 - On Linux the harness also listens on Docker's bridge, where the session
   containers reach it, and puts its own binary in the containers as the
   client the bots call.
+
+An item's PR stays a draft until its implementer marks it done and CI
+passes on that commit: CI runs the full tests of the projects it changes.
+Then the harness asks the owner for review. If CI fails, the implementer
+is woken to fix it, and marks it done again. An item's branch is deleted
+when it merges or closes. Reopen its issue, with a comment saying what to
+do now, and the branch comes back and the implementer starts again.
+
+An `agent:<name>` label on an item's issue, such as `agent:claude-code`,
+picks the agent its implementer runs on instead of repo.yaml's.
+
+Discovery proposes whenever fewer than its `cap` of items are open: close
+or merge one, and it looks for the next. It always proposes the best idea
+it finds, never one that was turned down. A scan that opens nothing, because
+it failed or ran out of usage, waits an hour before the next.
+
+CI tests only the projects a PR changes, when it changes only projects;
+any other change, and every push to main, tests them all. On main, each
+project that changed is released, versioned by the titles of the PRs that
+changed it: `fix:` and the rest a patch, `feat:` a minor, and a `!` a
+major. The harness's major is `version:` in repo.yaml, so a `!` in a
+harness PR is a minor until repo.yaml's version moves.
 
 What it can't do yet is in [BACKLOG.md](BACKLOG.md).

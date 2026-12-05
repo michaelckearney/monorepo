@@ -15,9 +15,9 @@ import (
 // is skipped.
 const pollOverlap = 10 * time.Second
 
-// poll asks the platforms the harness polls what happened, every
-// harness.yaml poll: GitHub, and Discord. Then it reads, for itself, CI on
-// the open items' heads and whether someone else changed main.
+// poll asks GitHub what happened, every harness.yaml poll. Then it reads,
+// for itself, CI on the open items' heads and whether someone else changed
+// main, and brings the messaging platform's cards and digest up to date.
 func (s *Server) poll(ctx context.Context) {
 	since, err := time.Parse(time.RFC3339Nano, s.db.get("polled"))
 	if err != nil {
@@ -34,28 +34,23 @@ func (s *Server) poll(ctx context.Context) {
 		case <-tick.C:
 		}
 		start := time.Now()
-		sources := []platform.Poller{s.git}
-		if p, ok := s.msg.(platform.Poller); ok {
-			sources = append(sources, p)
+		events, err := s.git.Poll(ctx, since.Add(-pollOverlap))
+		ok := err == nil
+		if err != nil {
+			log.Printf("poll: %v", err)
 		}
-		ok := true
-		for _, p := range sources {
-			events, err := p.Poll(ctx, since.Add(-pollOverlap))
-			if err != nil {
-				log.Printf("poll: %v", err)
-				ok = false
+		for _, e := range events {
+			if _, dup := seen[e.ID]; dup && e.ID != "" {
 				continue
 			}
-			for _, e := range events {
-				if _, dup := seen[e.ID]; dup && e.ID != "" {
-					continue
-				}
-				seen[e.ID] = start
-				s.handle(e)
-			}
+			seen[e.ID] = start
+			s.handle(e)
 		}
 		s.pollCI(ctx)
 		s.pollMain(ctx)
+		s.cards(ctx)
+		s.watchMain(ctx)
+		s.digest(ctx)
 		if ok {
 			since = start
 			s.db.set("polled", start.Format(time.RFC3339Nano))

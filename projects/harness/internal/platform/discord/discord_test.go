@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
@@ -25,10 +24,10 @@ type fake struct {
 
 const botID = "900"
 
+const ownerID = "700"
+
 func newFake() *fake {
-	var now int64
-	fmt.Sscan(snowflake(time.Now()), &now)
-	return &fake{next: now, msgs: map[string][]message{}, threads: map[string]string{}}
+	return &fake{next: 1 << 40, msgs: map[string][]message{}, threads: map[string]string{}}
 }
 
 func (f *fake) add(ch, author string, bot bool, text string) message {
@@ -97,13 +96,58 @@ func (f *fake) serve(t *testing.T) *httptest.Server {
 			write(w, map[string]any{"code": 10003, "message": "Unknown Channel"})
 			return
 		}
-		var in struct{ Content string }
-		json.NewDecoder(r.Body).Decode(&in)
+		var in struct {
+			Content string
+			Embeds  []embed
+		}
+		if mr, err := r.MultipartReader(); err == nil {
+			// A card: its message is payload_json, then its files.
+			for {
+				part, err := mr.NextPart()
+				if err != nil {
+					break
+				}
+				if part.FormName() == "payload_json" {
+					json.NewDecoder(part).Decode(&in)
+				}
+			}
+		} else {
+			json.NewDecoder(r.Body).Decode(&in)
+		}
 		if len([]rune(in.Content)) > maxLen {
 			t.Errorf("a message of %d characters, past Discord's limit", len([]rune(in.Content)))
 		}
-		write(w, f.add(ch, botID, true, in.Content))
+		m := f.add(ch, botID, true, in.Content)
+		m.Embeds = in.Embeds
+		f.msgs[ch][len(f.msgs[ch])-1] = m
+		write(w, m)
 	})
+	mux.HandleFunc("PATCH /channels/{ch}/messages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Errorf("a card's edit is not multipart: %v", err)
+			return
+		}
+		var in struct{ Embeds []embed }
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			if part.FormName() == "payload_json" {
+				json.NewDecoder(part).Decode(&in)
+			}
+		}
+		for i, m := range f.msgs[r.PathValue("ch")] {
+			if m.ID == r.PathValue("id") {
+				f.msgs[r.PathValue("ch")][i].Embeds = in.Embeds
+			}
+		}
+		write(w, map[string]any{})
+	})
+	mux.HandleFunc("GET /guilds/1", func(w http.ResponseWriter, r *http.Request) { write(w, map[string]string{"owner_id": ownerID}) })
 	mux.HandleFunc("POST /channels/{ch}/messages/{id}/threads", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -114,7 +158,7 @@ func (f *fake) serve(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /channels/{ch}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		write(w, thread{ID: r.PathValue("ch"), ParentID: f.threads[r.PathValue("ch")]})
+		write(w, map[string]any{"id": r.PathValue("ch"), "parent_id": f.threads[r.PathValue("ch")], "type": 11})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -124,20 +168,30 @@ func (f *fake) serve(t *testing.T) *httptest.Server {
 func TestDiscord(t *testing.T) {
 	f := newFake()
 	srv := f.serve(t)
-	c := New(srv.URL, "1", []string{"general"}, func(string) (string, error) { return "token", nil })
+	c := New(srv.URL, "1", func(string) (string, error) { return "token", nil })
 	ctx := context.Background()
-	start := time.Now().Add(-time.Second)
-
-	ask := f.add("10", "alex", false, "Can you add a greeting?\nIn the README.")
-	f.add("11", "alex", false, "not a watched channel")
-	f.add("10", "otherbot", true, "a bot's message")
-
-	events, err := c.Poll(ctx, start)
-	if err != nil {
+	if err := c.channels(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].Kind != platform.MessageCreated || events[0].Channel != "general" || events[0].Thread != ask.ID || events[0].User != "alex" {
-		t.Fatalf("poll: %+v", events)
+	bot := user{ID: botID, Username: "Sparky", Bot: true}
+	said := func(ch, text string, mentions ...user) message {
+		m := f.add(ch, "alex", false, text)
+		m.GuildID, m.Mentions = "1", mentions
+		f.msgs[ch][len(f.msgs[ch])-1] = m
+		return m
+	}
+
+	// Only a message that mentions the bot is for it, in any channel.
+	ask := said("10", "<@900> Can you add a greeting?\nIn the README.", bot)
+	e, ok := c.mention(ctx, ask)
+	if !ok || e.Kind != platform.MessageCreated || e.Channel != "general" || e.Thread != ask.ID || e.User != "alex" || e.Text != "@Sparky Can you add a greeting?\nIn the README." {
+		t.Fatalf("mention: %v %+v", ok, e)
+	}
+	if e, ok := c.mention(ctx, said("11", "<@900> in another channel", bot)); !ok || e.Channel != "random" {
+		t.Fatalf("a mention in #random: %v %+v", ok, e)
+	}
+	if _, ok := c.mention(ctx, said("10", "people talking among themselves")); ok {
+		t.Fatal("a message that does not mention the bot reached it")
 	}
 
 	// A reply starts a thread from the ask, named after its first line.
@@ -155,27 +209,17 @@ func TestDiscord(t *testing.T) {
 		t.Fatalf("a long reply in %d messages, want it split", n)
 	}
 
-	// Your answer in the thread is in the thread; the bot's own are not news.
-	f.add(ask.ID, "alex", false, "Thanks, make it a wave.")
-	events, err = c.Poll(ctx, start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var inThread []platform.Event
-	for _, e := range events {
-		if e.Thread == ask.ID && e.TS != ask.ID {
-			inThread = append(inThread, e)
-		}
-	}
-	if len(inThread) != 1 || inThread[0].Text != "Thanks, make it a wave." {
-		t.Fatalf("thread events: %+v", inThread)
+	// A mention in the thread is in the thread.
+	reply := said(ask.ID, "Thanks, make it a wave. <@900>", bot)
+	if e, ok := c.mention(ctx, reply); !ok || e.Channel != "general" || e.Thread != ask.ID {
+		t.Fatalf("a mention in the thread: %v %+v", ok, e)
 	}
 
 	h, err := c.History(ctx, "general", ask.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h[0].Text != ask.Content || h[len(h)-1].Text != "Thanks, make it a wave." {
+	if h[0].Text != "@Sparky Can you add a greeting?\nIn the README." || h[len(h)-1].Text != "Thanks, make it a wave. @Sparky" {
 		t.Fatalf("history: first %q, last %q", h[0].Text, h[len(h)-1].Text)
 	}
 
@@ -187,6 +231,43 @@ func TestDiscord(t *testing.T) {
 	found, err := c.Search(ctx, "greeting README")
 	if err != nil || len(found) != 1 {
 		t.Fatalf("search: %v %+v", err, found)
+	}
+}
+
+func TestCard(t *testing.T) {
+	f := newFake()
+	srv := f.serve(t)
+	c := New(srv.URL, "1", func(string) (string, error) { return "token", nil })
+	ctx := context.Background()
+	f.msgs["12"] = nil
+	card := platform.Card{Title: "#5 feat: wave", URL: "https://github.com/a/b/pull/5", Text: "🟡 Ready for your review\n\nIt waves.",
+		Button: &platform.Button{ID: "approve:5", Label: "Approve"},
+		Files:  []platform.File{{Name: "1.png", ContentType: "image/png", Caption: "After: the wave", Data: []byte("png")}}}
+	id, err := c.Show(ctx, "general", "", card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := f.msgs["10"][len(f.msgs["10"])-1]
+	if m.ID != id || len(m.Embeds) != 2 || m.Embeds[1].Title != "After: the wave" || m.Embeds[1].Image.URL != "attachment://1.png" {
+		t.Fatalf("the card: %+v", m)
+	}
+	if f.threads[id] != "10" {
+		t.Fatal("no thread under the card")
+	}
+	// The thread's first message is the card, which a bot reads as text.
+	h, err := c.History(ctx, "general", id)
+	if err != nil || !strings.Contains(h[0].Text, "#5 feat: wave https://github.com/a/b/pull/5") {
+		t.Fatalf("history: %v %+v", err, h)
+	}
+	card.Text = "🔵 Approved · merging"
+	if _, err := c.Show(ctx, "general", id, card); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.msgs["10"][len(f.msgs["10"])-1].Embeds[0].Description; got != card.Text {
+		t.Fatalf("the edited card says %q", got)
+	}
+	if o, _ := c.Owner(ctx); o != "<@700>" {
+		t.Fatalf("owner: %q", o)
 	}
 }
 

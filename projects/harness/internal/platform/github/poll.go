@@ -44,12 +44,27 @@ func (c *Client) Poll(ctx context.Context, since time.Time) ([]platform.Event, e
 
 	var changed []struct {
 		ghIssue
-		ClosedAt *time.Time `json:"closed_at"`
+		ClosedAt    *time.Time `json:"closed_at"`
+		UpdatedAt   time.Time  `json:"updated_at"`
+		StateReason string     `json:"state_reason"`
 	}
 	if err := c.do(ctx, "GET", c.repo()+"/issues?state=all&sort=updated&direction=asc&per_page=100&since="+q, nil, &changed); err != nil {
 		return nil, err
 	}
 	for _, i := range changed {
+		if i.PullRequest == nil {
+			labels := []string{}
+			for _, l := range i.Labels {
+				labels = append(labels, l.Name)
+			}
+			at := i.UpdatedAt.UnixNano()
+			events = append(events, platform.Event{ID: fmt.Sprint("labels-", i.Number, "-", at), Kind: platform.IssueLabeled, Number: i.Number, Labels: labels, Link: i.HTMLURL})
+			// GitHub says an open issue was reopened; the harness reopens
+			// none itself.
+			if i.State == "open" && i.StateReason == "reopened" {
+				events = append(events, platform.Event{ID: fmt.Sprint("reopened-", i.Number, "-", at), Kind: platform.IssueReopened, Number: i.Number, Link: i.HTMLURL})
+			}
+		}
 		if i.ClosedAt != nil && !i.ClosedAt.Before(since) {
 			var full struct {
 				ClosedBy ghUser `json:"closed_by"`

@@ -19,10 +19,12 @@ import (
 
 // release releases each project that changed since its last release: a
 // change under projects/<name>/ or under framework/, which every project
-// builds on. A release is the next minor version, tagged <name>/v<x.y.z>,
-// with what the project's build command made, built in the image. The
-// harness's major version is repo.yaml's version; another project keeps
-// the major of its last release. It runs on main after the tests pass.
+// builds on. The titles of the PRs that changed it, which are its squash
+// commits' subjects, choose the version: fix: and the rest a patch, feat:
+// a minor, and feat!: or any type with ! a major. It is tagged
+// <name>/v<x.y.z>, with what the project's build command made, built in
+// the image. The harness's major version is repo.yaml's version, so a !
+// there is a minor. It runs on main after the tests pass.
 func release(ctx context.Context, image, cache, repo, token string) error {
 	head, err := git("rev-parse", "HEAD")
 	if err != nil {
@@ -58,13 +60,13 @@ func releaseProject(ctx context.Context, image, cache, repo, token, head, name s
 			return nil
 		}
 	}
-	major := -1
+	repoMajor := -1
 	if name == "harness" {
-		if major, err = repoVersion(); err != nil {
+		if repoMajor, err = repoVersion(); err != nil {
 			return err
 		}
 	}
-	version := next(last, name, major)
+	version := next(last, name, repoMajor, bump(subjects(last, head, name)))
 	tag := name + "/" + version
 	fmt.Printf("%s: releasing %s\n", name, tag)
 
@@ -107,15 +109,46 @@ func lastTag(name string) string {
 	return best
 }
 
-// next is the version after last: the next minor. major, when not -1, is
-// the major the release must have.
-func next(last, name string, major int) string {
+// Bumps, from the smallest.
+const (
+	patch = iota
+	minor
+	major
+)
+
+var titleRe = regexp.MustCompile(`^(\w+)(\([^)]*\))?(!)?:`)
+
+// bump is the largest change the titles say: any with ! is a major, feat
+// a minor, and anything else a patch.
+func bump(titles []string) int {
+	b := patch
+	for _, t := range titles {
+		m := titleRe.FindStringSubmatch(t)
+		switch {
+		case m == nil:
+		case m[3] == "!":
+			b = max(b, major)
+		case m[1] == "feat":
+			b = max(b, minor)
+		}
+	}
+	return b
+}
+
+// next is the version after last, by the bump. repoMajor, when not -1, is
+// the major the release must have: a new one starts at .0.0, and a major
+// bump within it is a minor.
+func next(last, name string, repoMajor, b int) string {
 	v := semver(strings.TrimPrefix(last, name+"/"))
 	switch {
-	case v == nil && major < 0:
+	case v == nil && repoMajor < 0:
 		return "v0.1.0"
-	case v == nil || (major >= 0 && v[0] != major):
-		return fmt.Sprintf("v%d.0.0", max(major, 0))
+	case v == nil || (repoMajor >= 0 && v[0] != repoMajor):
+		return fmt.Sprintf("v%d.0.0", max(repoMajor, 0))
+	case b == major && repoMajor < 0:
+		return fmt.Sprintf("v%d.0.0", v[0]+1)
+	case b == patch:
+		return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2]+1)
 	}
 	return fmt.Sprintf("v%d.%d.0", v[0], v[1]+1)
 }
@@ -142,6 +175,16 @@ func repoVersion() (int, error) {
 		return 0, fmt.Errorf("repo.yaml names no version")
 	}
 	return strconv.Atoi(string(m[1]))
+}
+
+// subjects are the subjects of the commits the release adds, newest first.
+func subjects(last, head, name string) []string {
+	rng := head
+	if last != "" {
+		rng = last + ".." + head
+	}
+	out, _ := git("log", "--format=%s", rng, "--", "projects/"+name, "framework")
+	return strings.Split(strings.TrimSpace(out), "\n")
 }
 
 // changes is the release's notes: the subjects of the commits it adds.

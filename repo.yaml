@@ -20,16 +20,17 @@ bots:
   coordinator:
     agents: [claude-code]
   # Discovery opens items for improvements no one asked for, at a lower
-  # priority than yours. It runs on Claude Code, which can see screenshots.
+  # priority than yours, whenever fewer than cap are open: close or merge
+  # one, and it proposes the next. It runs on Claude Code, which can see
+  # screenshots.
   discovery:
     agents: [claude-code]
-    schedule: 24h
     cap: 1
     tasks:
       design:
         prompt: |
-          Propose one UI improvement at a time: small, plainly visible, and
-          calmer than what's there. framework/DESIGN.md describes the
+          Propose one UI improvement at a time, the best you can find:
+          small, plainly visible, and calmer than what's there. framework/DESIGN.md describes the
           direction the apps are going; use its principles to notice
           problems and judge fixes, not as rules to enforce. A fix that adds
           parts needs to be clearly worth it.
@@ -52,9 +53,6 @@ bots:
              on screen, not which lines or classes: the implementer reads
              the code and decides how. Done when is what the screen shows
              once it is fixed.
-
-          Opening nothing is a fine outcome when nothing is clearly worth
-          it. Don't stretch a screenshot into a proposal just to have one.
 limits:
   claude-code: { max_running: 1, min_left: 20 }
   opencode: { max_running: 1 }

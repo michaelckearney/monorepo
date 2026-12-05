@@ -198,13 +198,14 @@ type ghPull struct {
 	Head    struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
-	User      ghUser    `json:"user"`
-	CreatedAt time.Time `json:"created_at"`
+	MergeCommitSHA string    `json:"merge_commit_sha"`
+	User           ghUser    `json:"user"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 func (p ghPull) pr() platform.PR {
 	return platform.PR{Number: p.Number, URL: p.HTMLURL, Title: p.Title, Body: p.Body, State: p.State, Merged: p.Merged, Draft: p.Draft, Head: p.Head.SHA,
-		User: p.User.Login, Created: p.CreatedAt}
+		MergeSHA: p.MergeCommitSHA, User: p.User.Login, Created: p.CreatedAt}
 }
 
 func (c *Client) OpenPR(ctx context.Context, title, body, head, base string, draft bool) (platform.PR, error) {
@@ -225,6 +226,50 @@ func (c *Client) UpdatePR(ctx context.Context, number int, title, body string) e
 
 func (c *Client) ClosePR(ctx context.Context, number int) error {
 	return c.do(ctx, "PATCH", fmt.Sprintf("%s/pulls/%d", c.repo(), number), map[string]any{"state": "closed"}, nil)
+}
+
+func (c *Client) ReopenPR(ctx context.Context, number int) error {
+	return c.do(ctx, "PATCH", fmt.Sprintf("%s/pulls/%d", c.repo(), number), map[string]any{"state": "open"}, nil)
+}
+
+func (c *Client) Files(ctx context.Context, number int) ([]platform.PRFile, error) {
+	var out []struct {
+		Filename  string `json:"filename"`
+		Status    string `json:"status"`
+		Additions int    `json:"additions"`
+		Deletions int    `json:"deletions"`
+		Patch     string `json:"patch"`
+	}
+	if err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/files?per_page=100", c.repo(), number), nil, &out); err != nil {
+		return nil, err
+	}
+	var fs []platform.PRFile
+	for _, f := range out {
+		fs = append(fs, platform.PRFile{Path: f.Filename, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions, Patch: f.Patch})
+	}
+	return fs, nil
+}
+
+// Approve approves the PR as whoever token is, not as the App.
+func (c *Client) Approve(ctx context.Context, number int, token string) error {
+	b, _ := json.Marshal(map[string]any{"event": "APPROVE"})
+	req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("%s%s/pulls/%d/reviews", c.API, c.repo(), number), bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("github: approving #%d: %s: %s", number, resp.Status, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }
 
 // ReadyForReview takes the PR out of draft, which GitHub offers only in
@@ -261,14 +306,15 @@ func (c *Client) Reviews(ctx context.Context, number int) ([]platform.Review, er
 	var out []struct {
 		User        ghUser    `json:"user"`
 		State       string    `json:"state"`
+		Body        string    `json:"body"`
 		SubmittedAt time.Time `json:"submitted_at"`
 	}
-	if err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/reviews", c.repo(), number), nil, &out); err != nil {
+	if err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/reviews?per_page=100", c.repo(), number), nil, &out); err != nil {
 		return nil, err
 	}
 	var rs []platform.Review
 	for _, r := range out {
-		rs = append(rs, platform.Review{User: r.User.Login, State: r.State, Time: r.SubmittedAt})
+		rs = append(rs, platform.Review{User: r.User.Login, State: r.State, Body: r.Body, Time: r.SubmittedAt})
 	}
 	return rs, nil
 }

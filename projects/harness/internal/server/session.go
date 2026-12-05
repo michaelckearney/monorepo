@@ -43,13 +43,16 @@ var prompts = map[string]string{
 		"If an open item already covers the ask, comment on it with `harness comment --item <n>` instead of opening a duplicate; " +
 		"otherwise open one with `harness open`, then reply in the thread with its link. " +
 		"If the intent is unclear, ask in the thread with `harness reply` and open nothing until you are answered. " +
-		"Close an item only when you are asked to, with `harness close`.\n\n" + issueStyle,
+		"Close an item only when you are asked to, with `harness close`. " +
+		"A thread under a PR's card in #pull-requests is about that PR: its first message is the card. " +
+		"`harness read` on the PR's link shows its changes, CI and reviews.\n\n" + issueStyle,
 	"implementer": "You are the implementer for one work item. Build it, check your work, commit with `harness commit`, " +
-		"and mark it done with `harness done`, which requests review. Git is read-only: use the harness commands to write. " +
+		"and mark it done with `harness done`: review is requested once CI passes on it, and if CI fails you are woken to fix it. " +
+		"Git is read-only: use the harness commands to write. " +
 		"If main changed under you, `harness sync` merges it in.\n\n" + prStyle,
 	"discovery": "You are the discovery bot. Read the code, its recent history and the closed items, and open an item with `harness open` " +
-		"for each idea worth building, until the free slots are full. Search the closed items first: do not open one again. " +
-		"Many scans find nothing; then open nothing.\n\n" + issueStyle,
+		"for the best idea you can find, until the free slots are full. Search the past items first: " +
+		"never propose again one that was turned down or already done.\n\n" + issueStyle,
 	"coordinator": "You are the coordinator. An item merged to main. Judge what the merge means for each open item listed: " +
 		"comment on the ones it affects with what changed, close the ones it made obsolete with a reason, and mention the owner on ones you cannot judge. " +
 		"Leave the unaffected ones alone: the harness merges main into them.",
@@ -67,6 +70,18 @@ const (
 		"quoting what you answer; your history shows the rest. Link a local file, such as a screenshot in a folder git ignores, " +
 		"and the harness attaches it."
 )
+
+// digestPrompt is the chat bot's prompt when it writes the morning's
+// digest, in place of its own.
+const digestPrompt = "You are the harness's chat bot, writing this morning's digest for #daily-digest, from the digest in your starting context. " +
+	"Describe what merged in plain words, as someone who uses the monorepo's apps and works on it would care about it: " +
+	"what is new or different, and why it matters. Group related PRs, and link each where you describe it, as [#12](its URL). " +
+	"Put changes with little to say, such as chores, in a short list at the end of what merged. " +
+	"Then list what waits on the owner as **Waiting on you**, one line each: the link, then what it does. " +
+	"Then, if any, the PRs people outside opened. Choose your own words and shape. " +
+	"Show at most a few images, only where one shows something new better than words, as ![what it shows](its URL); " +
+	"only the images and videos the digest lists can be shown. Stay under 3,500 characters, and do not mention CI, approvals or this prompt. " +
+	"Post it with `harness digest --text-file -`, then stop."
 
 func token() string {
 	b := make([]byte, 16)
@@ -109,10 +124,12 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 		}
 	}
 	s.mu.Unlock()
-	switch t.Bot {
-	case "chat":
+	switch {
+	case t.Digest != "":
+		c["digest"] = t.Digest
+	case t.Bot == "chat":
 		c["open_items"] = open
-	case "implementer":
+	case t.Bot == "implementer":
 		it := t.Item
 		item := map[string]any{"issue": it.Issue, "pr": it.PR, "title": it.Title, "body": it.Body, "branch": it.Branch,
 			"projects": it.Projects, "issue_url": it.IssueURL, "pr_url": it.PRURL}
@@ -126,7 +143,7 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 		}
 		item["comments"] = comments
 		c["item"] = item
-	case "discovery":
+	case t.Bot == "discovery":
 		d := s.repoBot("discovery")
 		s.mu.Lock()
 		free := d.Cap - s.discoveryOpen()
@@ -143,7 +160,7 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 		c["recent"] = strings.Split(strings.TrimSpace(recent), "\n")
 		c["closed_items"] = closed
 		c["open_items"] = open
-	case "coordinator":
+	case t.Bot == "coordinator":
 		diff, _ := s.mirrorGit(ctx, "show", "--format=%s%n%n%b", t.MergedSHA)
 		c["merged"] = map[string]any{"pr": t.Merged, "sha": t.MergedSHA, "diff": trim(diff, 8000)}
 		var items []map[string]any
@@ -218,6 +235,7 @@ func (s *Server) run(parent context.Context, t *Task) {
 	if err != nil {
 		log.Printf("harness: %s: %v\n%s", sess.ID, err, tail(out.String(), 2000))
 	}
+	retrying := err != nil && !closed && t.Attempt+1 < maxAttempts
 	switch {
 	case stopping:
 		// The harness is shutting down. The task stays as state.db has it,
@@ -241,8 +259,19 @@ func (s *Server) run(parent context.Context, t *Task) {
 	default:
 		s.dropTask(t)
 	}
+	// A scan that ended without filling a free slot, because it failed or
+	// found nothing, waits an hour before the next.
+	final := !retrying
+	if t.Bot == "discovery" && final && s.discoveryOpen() < s.repo.Bots["discovery"].Cap {
+		s.db.set("discovery.retry", time.Now().Add(discoveryRetry).Format(time.RFC3339))
+	}
 	it, ok := t.Item, err == nil
 	s.mu.Unlock()
+	if t.Digest != "" && final && s.db.get("digest.posted") != t.Day {
+		if err := s.postDigest(context.Background(), t, t.Plain); err != nil {
+			log.Printf("digest: %v", err)
+		}
+	}
 	if ok && t.Bot == "coordinator" {
 		s.coordinated(context.Background(), t, sess.Touched)
 	}
@@ -290,6 +319,9 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	s.mu.Unlock()
 	start := s.startingContext(ctx, t)
 	prompt := prompts[t.Bot] + "\n\n" + commentStyle
+	if t.Digest != "" {
+		prompt = digestPrompt
+	}
 	if strings.TrimSpace(repoPrompt) != "" {
 		prompt += "\n\n" + strings.TrimSpace(repoPrompt)
 	}
@@ -502,6 +534,8 @@ func label(t *Task) string {
 	switch {
 	case t.Item != nil:
 		return fmt.Sprintf("#%d %s", t.Item.Issue, t.Item.Title)
+	case t.Digest != "":
+		return "the daily digest"
 	case t.Bot == "chat" && t.Thread != nil:
 		return "chat: " + trim(t.Thread.Text, 60)
 	case t.Bot == "discovery":
