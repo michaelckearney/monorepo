@@ -114,10 +114,12 @@ func (s *Server) createBranch(ctx context.Context, branch, title string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.gitIn(ctx, s.mirrorDir(), true, "push", "--quiet", s.git.CloneURL(), strings.TrimSpace(sha)+":refs/heads/"+branch); err != nil {
+	sha = strings.TrimSpace(sha)
+	if _, err := s.gitIn(ctx, s.mirrorDir(), true, "push", "--quiet", s.git.CloneURL(), sha+":refs/heads/"+branch); err != nil {
 		return err
 	}
-	return s.fetch(ctx)
+	_, err = s.mirrorGit(ctx, "update-ref", "refs/heads/"+branch, sha)
+	return err
 }
 
 // clone makes a session's clone from the mirror, on ref.
