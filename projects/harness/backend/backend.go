@@ -1,5 +1,6 @@
 // Package backend is the desktop app's Go half. It calls the harness's
-// REST API, and runs a project's branch on your computer. A dev build
+// REST API, and runs a project's branch on your computer. The app calls
+// the harness at the address you give it, which it keeps. A dev build
 // starts the fixture first, which runs the real harness against a fake
 // world, and calls that harness.
 package backend
@@ -38,26 +39,82 @@ func Services() []desktop.Service {
 			log.Fatalf("the fixture: %v", err)
 		}
 		h.fixture, h.server = f, f.Server
+	} else if b, err := os.ReadFile(h.addressFile()); err == nil {
+		h.server = strings.TrimSpace(string(b))
 	}
 	return []desktop.Service{desktop.NewService(h)}
 }
 
 // Harness is one harness server, through its REST API.
 type Harness struct {
-	server  string
 	fixture *fixture.Fixture
 	client  *http.Client
 
-	mu   sync.Mutex
-	runs map[string]*run
+	mu     sync.Mutex
+	server string
+	runs   map[string]*run
+}
+
+func (h *Harness) addressFile() string { return filepath.Join(desktop.DataDir(), "address") }
+
+func (h *Harness) url(path string) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.server == "" {
+		return "", fmt.Errorf("no harness address yet")
+	}
+	return h.server + path, nil
+}
+
+// Address is the harness the app calls, such as https://my-host.example;
+// empty until you give one.
+func (h *Harness) Address() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.server
+}
+
+// SetAddress makes the app call the harness at address from now on, once
+// it answers there.
+func (h *Harness) SetAddress(address string) error {
+	if h.fixture != nil {
+		return fmt.Errorf("the dev build calls the fixture's harness")
+	}
+	address = strings.TrimRight(strings.TrimSpace(address), "/")
+	if !strings.Contains(address, "://") {
+		address = "https://" + address
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("%q is not an address, such as https://my-host.example", address)
+	}
+	resp, err := h.client.Get(address + "/api/state")
+	if err != nil {
+		return fmt.Errorf("nothing answers at %s: %v", address, err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("%s answered %s, not as a harness", address, resp.Status)
+	}
+	if err := os.WriteFile(h.addressFile(), []byte(address+"\n"), 0o644); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.server = address
+	h.mu.Unlock()
+	return nil
 }
 
 // State is everything the harness is doing.
 func (h *Harness) State() (api.State, error) {
 	var s api.State
-	resp, err := h.client.Get(h.server + "/api/state")
+	u, err := h.url("/api/state")
 	if err != nil {
-		return s, fmt.Errorf("the harness at %s does not answer", h.server)
+		return s, err
+	}
+	resp, err := h.client.Get(u)
+	if err != nil {
+		return s, fmt.Errorf("the harness at %s does not answer", h.Address())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -70,9 +127,13 @@ func (h *Harness) State() (api.State, error) {
 // now.
 func (h *Harness) Item(n int) (api.Item, error) {
 	var it api.Item
-	resp, err := h.client.Get(fmt.Sprintf("%s/api/items/%d", h.server, n))
+	u, err := h.url(fmt.Sprintf("/api/items/%d", n))
 	if err != nil {
-		return it, fmt.Errorf("the harness at %s does not answer", h.server)
+		return it, err
+	}
+	resp, err := h.client.Get(u)
+	if err != nil {
+		return it, fmt.Errorf("the harness at %s does not answer", h.Address())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -87,9 +148,13 @@ func (h *Harness) Item(n int) (api.Item, error) {
 // the platform's token. It is empty for a link the platform does not host,
 // which the page loads from where it is.
 func (h *Harness) Asset(link string) (string, error) {
-	resp, err := h.client.Get(h.server + "/api/asset?link=" + url.QueryEscape(link))
+	u, err := h.url("/api/asset?link=" + url.QueryEscape(link))
 	if err != nil {
-		return "", fmt.Errorf("the harness at %s does not answer", h.server)
+		return "", err
+	}
+	resp, err := h.client.Get(u)
+	if err != nil {
+		return "", fmt.Errorf("the harness at %s does not answer", h.Address())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -194,7 +259,7 @@ func (h *Harness) RunBranch(branch, project, mode string) (Run, error) {
 	cmd.Dir = filepath.Join(dir, "projects", project)
 	cmd.Env = append(os.Environ(), "HARNESS_MODE="+mode)
 	cmd.Stdout, cmd.Stderr = r, r
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownGroup(cmd)
 	fmt.Fprintf(r, "$ %s   (in projects/%s, %s, HARNESS_MODE=%s)\n", p.Run.Command, project, branch, mode)
 	if err := cmd.Start(); err != nil {
 		return Run{}, err
@@ -236,7 +301,7 @@ func (h *Harness) StopRun(id string) {
 	r := h.runs[id]
 	h.mu.Unlock()
 	if r != nil && r.cmd != nil && r.cmd.Process != nil {
-		syscall.Kill(-r.cmd.Process.Pid, syscall.SIGTERM)
+		signalGroup(r.cmd.Process.Pid, syscall.SIGTERM)
 	}
 }
 

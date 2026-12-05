@@ -43,6 +43,20 @@ what the harness made of it.
 
 `go test ./fixture` plays the same story headless, in about two minutes.
 
+## The app
+
+Each harness release has the app for macOS, `harness-app-darwin-arm64.zip`
+(Apple silicon) and `harness-app-darwin-amd64.zip` (Intel). Unzip it, move
+`Harness.app` to Applications, and open it with right-click, Open: it is
+not signed, so macOS asks the first time. It shows a running harness: the
+first time, give it the address its REST API answers at. For the Spark
+that is its name on the tailnet, where Tailscale serves the harness's
+`/api/` (the dgx-spark repo's `harness` role sets that up). The app keeps
+the address; click it in the header to change it.
+
+The release's `harness-darwin-*` files are the launcher, for a host that
+runs the harness, not the app.
+
 ## Running it for real
 
 `harness start` runs the harness for one monorepo, from a folder with a

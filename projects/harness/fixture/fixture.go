@@ -190,11 +190,11 @@ storage: %[9]s
 func stopLeftovers(dir string) {
 	if raw, err := os.ReadFile(dir + ".pid"); err == nil {
 		if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
-			syscall.Kill(-pid, syscall.SIGTERM)
-			for i := 0; i < 50 && syscall.Kill(-pid, 0) == nil; i++ {
+			signalGroup(pid, syscall.SIGTERM)
+			for i := 0; i < 50 && signalGroup(pid, 0) == nil; i++ {
 				time.Sleep(100 * time.Millisecond)
 			}
-			syscall.Kill(-pid, syscall.SIGKILL)
+			signalGroup(pid, syscall.SIGKILL)
 		}
 		os.Remove(dir + ".pid")
 	}
@@ -210,7 +210,7 @@ func stopLeftovers(dir string) {
 func (f *Fixture) startHarness() error {
 	cmd := exec.Command(filepath.Join(f.dir, "bin", "harness"), "start")
 	cmd.Dir = filepath.Join(f.dir, "host")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownGroup(cmd)
 	out, _ := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
@@ -253,11 +253,11 @@ func (f *Fixture) stopHarness() {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	signalGroup(cmd.Process.Pid, syscall.SIGTERM)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 		<-done
 	}
 	os.Remove(f.dir + ".pid")
