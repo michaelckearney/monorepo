@@ -1,18 +1,18 @@
 # The harness: its launcher (launcher/), its runtime, the CLI and server
-# (cli/), and its desktop app (backend/, frontend/). dev is the only mode
-# for now: the app starts the fixture (fixture/), which runs the real
-# harness against fake platforms.
+# (cli/), and its desktop app (backend/, frontend/). The app in prod shows
+# a running harness, at the address you give it. In dev it starts the
+# fixture (fixture/), which runs the real harness against fake platforms.
 # The framework's command runs in its own module, at this commit, on this
 # project (HARNESS_PROJECT).
 run:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode="$HARNESS_MODE"
-  modes: [dev]
+  modes: [prod, dev]
 test:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
 # A release is the launcher (harness) and the runtime (harness-runtime),
-# for each host the harness runs on. CI releases it when it changes, as the
-# next minor version under repo.yaml's version; the launcher on a host runs
-# the newest one.
+# for each host the harness runs on, and the app for macOS (harness-app).
+# CI releases it when it changes, as the next minor version under
+# repo.yaml's version; the launcher on a host runs the newest one.
 build:
   command: |
     set -e
@@ -21,6 +21,8 @@ build:
       go build -trimpath -ldflags "-X main.version=$HARNESS_VERSION" -o dist/harness-runtime-$p ./cli
       go build -trimpath -o dist/harness-$p ./launcher
     done
+    unset GOOS GOARCH CGO_ENABLED
+    HARNESS_PROJECT="$PWD" HARNESS_RESULT= go -C ../../framework run ./cmd/desktop build
   artifacts:
     - { source: dist/harness-linux-amd64, target: harness-linux-amd64 }
     - { source: dist/harness-linux-arm64, target: harness-linux-arm64 }
@@ -30,10 +32,16 @@ build:
     - { source: dist/harness-runtime-linux-arm64, target: harness-runtime-linux-arm64 }
     - { source: dist/harness-runtime-darwin-amd64, target: harness-runtime-darwin-amd64 }
     - { source: dist/harness-runtime-darwin-arm64, target: harness-runtime-darwin-arm64 }
+    - { source: build/release/harness-darwin-arm64.zip, target: harness-app-darwin-arm64.zip }
+    - { source: build/release/harness-darwin-amd64.zip, target: harness-app-darwin-amd64.zip }
 framework:
   name: Harness
   id: com.michaelckearney.harness
+  # Apart from ~/.harness, where a harness started with no storage keeps its own.
+  data: ~/.harness-app
+  default_mode: prod
   modes:
+    prod:
     dev:
       name: Harness Dev
       id: com.michaelckearney.harness.dev
