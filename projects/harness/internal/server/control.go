@@ -279,10 +279,12 @@ func (s *Server) openItem(ctx context.Context, title, body, origin string, th *T
 	}
 	issue, err := s.issues.CreateIssue(ctx, title, body, labels)
 	if err != nil {
+		s.deleteBranch(ctx, branch)
 		return nil, err
 	}
 	pr, err := s.git.OpenPR(ctx, title, fmt.Sprintf("Closes #%d\n\n_Work in progress._", issue.Number), branch, "main", true)
 	if err != nil {
+		s.deleteBranch(ctx, branch)
 		return nil, err
 	}
 	s.mu.Lock()
