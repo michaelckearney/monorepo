@@ -81,9 +81,9 @@ type Listener interface {
 // Board is a messaging platform that shows each of the bots' PRs as one
 // message, kept up to date, with a thread under it for talking about it.
 type Board interface {
-	// Show posts a card in a channel, and starts its thread, when id is
-	// empty; otherwise it replaces the card id names. It returns the
-	// card's id, which is its thread's too.
+	// Show posts a card in a channel, and starts a thread under it if the
+	// card says to, when id is empty; otherwise it replaces the card id
+	// names. It returns the card's id, which is its thread's too.
 	Show(ctx context.Context, channel, id string, c Card) (string, error)
 	// Owner mentions the server's owner, in a message's text.
 	Owner(ctx context.Context) (string, error)
@@ -96,6 +96,7 @@ type Card struct {
 	Color            int
 	Files            []File
 	Button           *Button
+	Thread           bool // a new card gets a thread under it
 }
 
 // File is attached to a card. An image shows under its caption.

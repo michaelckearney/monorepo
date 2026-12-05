@@ -27,8 +27,8 @@ const (
 	captionLimit = 150
 )
 
-// Show posts a card, and starts the thread under it, or replaces the card
-// id names, files and all: its images show in embeds that name them by
+// Show posts a card, and the thread under it if it has one, or replaces
+// the card id names, files and all: its images show in embeds that name them by
 // attachment, so an edit that kept the old files would leave them showing
 // nothing.
 func (c *Client) Show(ctx context.Context, channel, id string, card platform.Card) (string, error) {
@@ -47,6 +47,9 @@ func (c *Client) Show(ctx context.Context, channel, id string, card platform.Car
 		var out message
 		if err := c.multipart(ctx, "POST", "/channels/"+chID+"/messages", payload, files, &out); err != nil {
 			return "", err
+		}
+		if !card.Thread {
+			return out.ID, nil
 		}
 		return out.ID, c.startThread(ctx, chID, out.ID)
 	}
