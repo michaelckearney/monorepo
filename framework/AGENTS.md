@@ -54,15 +54,17 @@ command.
   its caption says. You cannot watch the video, so the screenshots are your
   proof; the video is for the owner. Claim only what you looked at.
 
-Put them in `.harness/pr.md` as Markdown images, and they are shown in
-place. `stop` prints paths from the project's folder, and `.harness/pr.md`
-takes them from the worktree's root, so put `projects/<project>/` before
-each. A video plays only on a line of its own:
+Put them in the summary you give `harness done`, under `## Screenshots`,
+as Markdown images, and they are shown in place on the pull request and its
+card in Discord. Paths are from the folder you run `harness done` in, and
+`stop` prints them from the project's folder, so run it there. Write each
+image's alt text as its caption, such as "Before: …" or "After: …". A video
+plays only on a line of its own:
 
 ```markdown
-![the greeting after sign-in](projects/<project>/.desktop/recordings/<time>/01-greeting.png)
+![After: the greeting after sign-in](.desktop/recordings/<time>/01-greeting.png)
 
-![](projects/<project>/.desktop/recordings/<time>/video.webm)
+![](.desktop/recordings/<time>/video.webm)
 ```
 
 The harness uploads the files. Never commit a recording, and never link one
