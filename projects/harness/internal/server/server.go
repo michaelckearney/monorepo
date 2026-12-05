@@ -88,7 +88,7 @@ func Start(ctx context.Context, dir string) error {
 		if h.Messaging.Server == "" {
 			return fmt.Errorf("harness.yaml: messaging.server is missing; it is the Discord server's id")
 		}
-		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, h.Messaging.Channels, s.secret)
+		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, s.secret)
 	default:
 		return fmt.Errorf("harness.yaml: messaging platform %q is not supported; use discord or slack", h.Messaging.Platform)
 	}
@@ -158,6 +158,10 @@ func Start(ctx context.Context, dir string) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
+	if l, ok := s.msg.(platform.Listener); ok {
+		wg.Add(1)
+		go func() { defer wg.Done(); l.Listen(ctx, s.handle, s.press) }()
+	}
 	go s.reconcile(ctx)
 	s.poke()
 	log.Printf("harness: serving %s on http://127.0.0.1:%d, storage %s", h.Repo, s.port, h.Storage)
@@ -338,7 +342,7 @@ func (s *Server) log(e entry) {
 	s.db.audit(e)
 }
 
-// timers are the control plane's clock: discovery's schedule, the
+// timers are the control plane's clock: discovery's free slots, the
 // reconcile pass, and reading each agent's usage.
 func (s *Server) timers(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)

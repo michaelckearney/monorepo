@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
@@ -24,14 +25,19 @@ type Item struct {
 	Origin          string // you or disc
 	Thread          *Thread
 	State           string // open, merged, closed
-	Done            bool   // marked done, so review is requested
+	MergeSHA        string // the commit its merge made on main
+	Done            bool   // marked done: review is requested once CI passes
+	Requested       bool   // review was requested, and has not been answered with changes since
 	PRTitle         string
 	Summary         string
 	CI              string // the head's CI: pending, success, failure
 	// Failed is why the last session failed, once its retries ran out. The
 	// item waits on you until something wakes it.
 	Failed string
-	Seq    int
+	// Agent is the agent an agent:<name> label on the issue picks for its
+	// implementer, instead of repo.yaml's.
+	Agent string
+	Seq   int
 }
 
 // Thread is the messaging thread an ask came from.
@@ -56,6 +62,9 @@ type Task struct {
 	Attempt int // sessions that failed, for retries
 	// Discovery: the task this scan looks for.
 	Scan string
+	// Chat, writing the daily digest: what it is about, the plain list
+	// posted if no digest is written, and the day it is for.
+	Digest, Plain, Day string
 	// Coordinator: the merge it judges, and the open items that merge
 	// cleanly with the new main.
 	Merged    int
@@ -132,6 +141,8 @@ var ciWords = map[string]string{"success": "passed", "failure": "failed", "error
 
 // handle routes one normalized event to a task, or to the merge gate.
 // Events the harness caused itself are skipped: it already acted on them.
+// A message reaches it only when it mentions the bot, in any channel, so
+// people can talk among themselves; anyone in the server can ask for work.
 // On the Git platform only the repo's owner gives the bots work: anyone can
 // comment on or review a public repo's PRs.
 func (s *Server) handle(e platform.Event) {
@@ -145,9 +156,6 @@ func (s *Server) handle(e platform.Event) {
 	defer s.mu.Unlock()
 	switch e.Kind {
 	case platform.MessageCreated:
-		if !slices.Contains(s.host.Messaging.Channels, e.Channel) {
-			return
-		}
 		s.log(entry{Actor: "you", Platform: "messaging", Text: e.Text, Link: e.Link})
 		th := &Thread{Channel: e.Channel, TS: e.Thread, User: e.User, Text: e.Text, Link: s.msg.Permalink(e.Channel, e.Thread)}
 		s.queue(&Task{Bot: "chat", Thread: th, Reason: "a message in #" + e.Channel + ": " + e.Text, Now: "replying in #" + e.Channel})
@@ -159,7 +167,7 @@ func (s *Server) handle(e platform.Event) {
 		words := map[string]string{"approved": "approved", "changes_requested": "requested changes on", "commented": "commented on"}[e.State]
 		s.log(entry{Actor: "you", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("%s PR #%d", words, it.PR), Link: e.Link})
 		if e.State == "changes_requested" {
-			it.Done = false
+			it.Done, it.Requested = false, false
 			s.db.saveItem(it)
 			s.queue(&Task{Bot: "implementer", Item: it, Reason: "you requested changes on the PR", Now: "addressing your requested changes"})
 		}
@@ -176,7 +184,14 @@ func (s *Server) handle(e platform.Event) {
 			s.db.saveItem(it)
 			s.log(entry{Actor: "ci", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("CI %s on #%d", ciWords[e.State], it.PR)})
 			if it.CI == "failure" {
+				// The tests failed, so it is not done: review waits for a
+				// passing run.
+				it.Done = false
+				s.db.saveItem(it)
 				s.queue(&Task{Bot: "implementer", Item: it, Reason: "CI failed on your last commit:\n" + e.Text, Now: "fixing the failing CI"})
+			}
+			if it.CI == "success" && it.Done && !it.Requested {
+				go s.requestReview(it)
 			}
 			go s.gate(it)
 		}
@@ -192,6 +207,34 @@ func (s *Server) handle(e platform.Event) {
 		}
 		what := map[string]string{platform.PRClosed: "the PR", platform.IssueClosed: "the issue"}[e.Kind]
 		go s.closeItem(context.Background(), it, "", "you closed "+what, "you")
+	case platform.IssueReopened:
+		it := s.itemByNumber(e.Number)
+		if it == nil || it.State != "closed" || it.Issue != e.Number {
+			return
+		}
+		go s.reopenItem(it)
+	case platform.IssueLabeled:
+		it := s.itemByNumber(e.Number)
+		if it == nil || it.Issue != e.Number {
+			return
+		}
+		a := ""
+		for _, l := range e.Labels {
+			if name, ok := strings.CutPrefix(l, "agent:"); ok {
+				if _, known := agent.Get(name); known {
+					a = name
+				}
+			}
+		}
+		if a != it.Agent {
+			it.Agent = a
+			s.db.saveItem(it)
+			text := "the agent:<name> label is gone, so its implementer runs on repo.yaml's agents"
+			if a != "" {
+				text = "its implementer runs on " + a + ", which the issue's agent:" + a + " label picks"
+			}
+			s.log(entry{Actor: "you", Platform: "issues", Item: it.Issue, Text: text, Link: e.Link})
+		}
 	case platform.IssueCommented:
 		it := s.itemByNumber(e.Number)
 		if it == nil || it.State != "open" {
@@ -293,11 +336,13 @@ func (s *Server) closeItem(ctx context.Context, it *Item, reason, text, by strin
 	}
 	s.git.ClosePR(ctx, it.PR)
 	s.issues.CloseIssue(ctx, it.Issue)
+	s.deleteBranch(ctx, it.Branch)
 	if th := it.Thread; th != nil {
 		s.msg.Post(ctx, th.Channel, th.TS, fmt.Sprintf("Closed #%d: %s", it.Issue, it.Title))
 	}
 	if disc {
 		s.mu.Lock()
+		s.db.set("discovery.retry", "")
 		s.queueScan("a discovery item closed, which frees a slot")
 		s.mu.Unlock()
 	}
@@ -384,10 +429,15 @@ func (s *Server) merged(it *Item, sha, text string) {
 	s.fetch(ctx)
 	if sha == "" {
 		sha = s.rev(ctx, "refs/heads/main")
+		if pr, err := s.git.GetPR(ctx, it.PR); err == nil && pr.MergeSHA != "" {
+			sha = pr.MergeSHA
+		}
 	}
 	// pollMain compares main with this, so the merge is not taken for a push.
 	s.db.set("main", sha)
+	s.deleteBranch(ctx, it.Branch)
 	s.mu.Lock()
+	it.MergeSHA = sha
 	s.db.saveItem(it)
 	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: text, Link: it.PRURL})
 	s.log(entry{Actor: "cp", Platform: "issues", Item: it.Issue, Text: fmt.Sprintf("closed #%d", it.Issue), Link: it.IssueURL})
@@ -402,6 +452,7 @@ func (s *Server) merged(it *Item, sha, text string) {
 	}
 	if disc {
 		s.mu.Lock()
+		s.db.set("discovery.retry", "")
 		s.queueScan("a discovery item merged, which frees a slot")
 		s.mu.Unlock()
 	}
@@ -510,25 +561,25 @@ func (s *Server) queueScan(reason string) {
 	fmt.Sscan(s.db.get("discovery.next"), &i)
 	scan := names[i%len(names)]
 	s.db.set("discovery.next", fmt.Sprint(i+1))
-	s.db.set("discovery.last", time.Now().Format(time.RFC3339))
 	s.queue(&Task{Bot: "discovery", Scan: scan, Reason: reason, Now: "scanning for " + scan})
 }
 
-// discoveryDue queues a scan when the schedule says one is due. A repo that
-// has never scanned is due at once, so turning discovery on starts one.
+// discoveryRetry is how long discovery waits after a scan that opened
+// nothing, because it failed or ran out of usage, before it tries again.
+const discoveryRetry = time.Hour
+
+// discoveryDue queues a scan whenever a slot is free: its cap is all that
+// paces discovery. After a scan that opened nothing it waits an hour.
 func (s *Server) discoveryDue() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d, ok := s.repo.Bots["discovery"]
-	if !ok {
+	if _, ok := s.repo.Bots["discovery"]; !ok {
 		return
 	}
-	every, _ := time.ParseDuration(d.Schedule)
-	last, err := time.Parse(time.RFC3339, s.db.get("discovery.last"))
-	if err == nil && time.Since(last) < every {
+	if retry, err := time.Parse(time.RFC3339, s.db.get("discovery.retry")); err == nil && time.Now().Before(retry) {
 		return
 	}
-	s.queueScan("discovery's schedule: a scan is due")
+	s.queueScan("a discovery slot is free")
 }
 
 // rank is the order queued tasks start in: chat, then the coordinator, then
@@ -572,7 +623,11 @@ func (s *Server) schedule(ctx context.Context) {
 				continue
 			}
 			var why []string
-			for _, a := range s.repo.Bots[t.Bot].Agents {
+			agents := s.repo.Bots[t.Bot].Agents
+			if t.Item != nil && t.Item.Agent != "" {
+				agents = []string{t.Item.Agent}
+			}
+			for _, a := range agents {
 				if s.running(a) >= s.max(a) {
 					why = append(why, a+" full")
 					continue
@@ -641,4 +696,74 @@ func (s *Server) reconcile(ctx context.Context) {
 			s.gate(it)
 		}
 	}
+}
+
+// reopenItem works an item again after you reopened its issue: its branch
+// comes back from the PR's last commit, the PR reopens, and the
+// implementer reads your latest comment for what to do now.
+func (s *Server) reopenItem(it *Item) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	pr, err := s.git.GetPR(ctx, it.PR)
+	if err != nil {
+		log.Printf("reopening #%d: %v", it.Issue, err)
+		return
+	}
+	if pr.Merged {
+		return
+	}
+	if err := s.restoreBranch(ctx, it, pr.Head); err != nil {
+		log.Printf("reopening #%d: %v", it.Issue, err)
+		return
+	}
+	if err := s.git.ReopenPR(ctx, it.PR); err != nil {
+		log.Printf("reopening #%d: %v", it.Issue, err)
+		return
+	}
+	s.mu.Lock()
+	if it.State != "closed" {
+		s.mu.Unlock()
+		return
+	}
+	it.State, it.Done, it.Requested, it.Failed, it.CI = "open", false, false, "", "pending"
+	s.db.saveItem(it)
+	// Its card follows it again.
+	if c := s.loadCard(it.PR); c.Message != "" {
+		c.Done = false
+		s.saveCard(it.PR, c)
+	}
+	s.log(entry{Actor: "you", Platform: "issues", Item: it.Issue, Text: fmt.Sprintf("reopened #%d", it.Issue), Link: it.IssueURL})
+	s.queue(&Task{Bot: "implementer", Item: it, Now: "starting again",
+		Reason: "you reopened the issue: your latest comment on it says what to do now"})
+	th := it.Thread
+	s.mu.Unlock()
+	if th != nil {
+		s.msg.Post(ctx, th.Channel, th.TS, fmt.Sprintf("Reopened #%d: %s", it.Issue, it.Title))
+	}
+}
+
+// requestReview takes the PR out of draft and asks you for review, once
+// CI passed on the commit the implementer marked done.
+func (s *Server) requestReview(it *Item) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s.mu.Lock()
+	ok := it.State == "open" && it.Done && !it.Requested
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	if err := s.git.ReadyForReview(ctx, it.PR); err != nil {
+		log.Printf("requesting review on #%d: %v", it.PR, err)
+		return
+	}
+	if err := s.git.RequestReview(ctx, it.PR, []string{s.owner()}); err != nil {
+		log.Printf("requesting review on #%d: %v", it.PR, err)
+		return
+	}
+	s.mu.Lock()
+	it.Requested = true
+	s.db.saveItem(it)
+	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("CI passed on #%d, so review is requested from you", it.PR), Link: it.PRURL})
+	s.mu.Unlock()
 }

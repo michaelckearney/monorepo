@@ -12,10 +12,8 @@ michaelckearney/monorepo. Newest last within each section.
   removed with the switch to polling; it is in git history.
 - **A fake Discord in the fixture.** The story runs on the fake Slack, so the
   Discord adapter is tested only by its unit tests and on the Spark.
-- **Who may talk to the bots in Discord.** Anyone in the Discord server can
-  start a chat turn. On GitHub only the repo's owner counts.
 - **Discord search.** Bots can't use Discord's search API, so `harness search`
-  looks through the configured channels' recent messages and their threads
+  looks through each channel's recent messages and their active threads
   only.
 - **CI failure details.** GitHub Actions' check runs say little about why
   they failed. The implementer gets the check's name and summary, not the
@@ -35,6 +33,3 @@ michaelckearney/monorepo. Newest last within each section.
 - **The desktop app against the Spark.** The app only runs in dev mode, on
   the fixture. A prod mode would read the Spark's harness over the tailnet,
   which needs the REST API to listen there and say who may read it.
-- **Re-filing the old issues.** #63 (two Run buttons) and #56 (the missing
-  provider message shown twice) were closed at the switch. Ask for them
-  again in Discord.

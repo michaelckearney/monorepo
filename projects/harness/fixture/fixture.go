@@ -154,7 +154,6 @@ repo: alex/sample
 messaging:
   platform: slack
   api: %[1]s/slack/api
-  channels: [%[2]s]
 issues: { platform: github, api: %[1]s/github/api }
 git:    { platform: github, api: %[1]s/github/api, remote: %[1]s/github/git }
 agents:
@@ -170,7 +169,7 @@ containers: docker
 poll: 1s
 port: %[8]d
 storage: %[9]s
-`, base, channel, keyFile, "", slackToken, slackSigningSecret, providerKey, harnessPort, filepath.Join(dir, "server"))
+`, base, "", keyFile, "", slackToken, slackSigningSecret, providerKey, harnessPort, filepath.Join(dir, "server"))
 	if err := os.WriteFile(filepath.Join(dir, "host", "harness.yaml"), []byte(host), 0o644); err != nil {
 		return nil, err
 	}

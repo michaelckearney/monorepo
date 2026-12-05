@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
 // Call is one bot command, as the harness client sends it.
@@ -40,7 +42,10 @@ type command struct {
 }
 
 // order is how harness --help lists the commands.
-var order = []string{"search", "read", "reply", "comment", "open", "close", "commit", "sync", "restore", "rm", "done"}
+var order = []string{"search", "read", "reply", "comment", "open", "close", "commit", "sync", "restore", "rm", "done", "digest"}
+
+// digestCommands are what the chat bot can do while it writes the digest.
+var digestCommands = []string{"search", "read", "digest"}
 
 // commands are the bot commands. Each is a single action, checked against
 // the session's bot and item. Long text comes from stdin, with --<name>-file -.
@@ -51,7 +56,7 @@ var commands = map[string]command{
 		run:  (*Server).search,
 	},
 	"read": {
-		help: "read <link>   read an item or a thread",
+		help: "read <link>   read an item, a PR with its changes, CI and reviews, or a thread",
 		bots: []string{"chat", "coordinator"},
 		run:  (*Server).read,
 	},
@@ -60,6 +65,9 @@ var commands = map[string]command{
 		bots: []string{"chat"},
 		run: func(s *Server, ctx context.Context, sess *Session, c Call) (result, error) {
 			th := sess.Task.Thread
+			if th == nil {
+				return result{}, fmt.Errorf("there is no thread to reply in")
+			}
 			text := strings.TrimSpace(c.Flags["text"])
 			if text == "" {
 				return result{}, fmt.Errorf("reply needs --text-file -")
@@ -109,10 +117,89 @@ var commands = map[string]command{
 		run:  (*Server).rm,
 	},
 	"done": {
-		help: "done --title <conventional title> --summary-file -   set the PR's title and summary, and request review",
+		help: "done --title <conventional title> --summary-file -   set the PR's title and summary; review is requested once CI passes",
 		bots: []string{"implementer"},
 		run:  (*Server).done,
 	},
+	"digest": {
+		help: "digest --text-file -   post the daily digest",
+		bots: []string{"chat"},
+		run: func(s *Server, ctx context.Context, sess *Session, c Call) (result, error) {
+			text := strings.TrimSpace(c.Flags["text"])
+			if text == "" {
+				return result{}, fmt.Errorf("digest needs --text-file -")
+			}
+			if err := s.postDigest(ctx, sess.Task, text); err != nil {
+				return result{}, err
+			}
+			s.mu.Lock()
+			s.log(entry{Actor: "chat", Platform: "messaging", Text: "posted the daily digest"})
+			s.mu.Unlock()
+			return result{Text: "posted the digest"}, nil
+		},
+	},
+}
+
+// allowed is whether the session's bot may run a command: the digest has
+// commands of its own.
+func allowed(sess *Session, name string) bool {
+	if !slices.Contains(commands[name].bots, sess.Task.Bot) {
+		return false
+	}
+	if sess.Task.Digest != "" {
+		return slices.Contains(digestCommands, name)
+	}
+	return name != "digest"
+}
+
+// prDetail is what read shows of a PR besides its conversation: the
+// changes, file by file, CI on its head, and its reviews.
+type prDetail struct {
+	Head    string
+	CI      string
+	CIText  string
+	Reviews []platform.Review
+	Files   []platform.PRFile
+}
+
+func (s *Server) prDetail(ctx context.Context, n int) (prDetail, error) {
+	pr, err := s.git.GetPR(ctx, n)
+	if err != nil {
+		return prDetail{}, err
+	}
+	d := prDetail{Head: pr.Head}
+	if ci, err := s.git.Status(ctx, pr.Head); err == nil {
+		d.CI, d.CIText = ci.State, ci.Description
+	}
+	if d.Reviews, err = s.git.Reviews(ctx, n); err != nil {
+		return d, err
+	}
+	d.Files, err = s.git.Files(ctx, n)
+	return d, err
+}
+
+// text is the detail as the bots read it. The diffs stop at about 60,000
+// characters; read a file in the repo for more.
+func (d prDetail) text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nCI on %s: %s\n", d.Head, d.CI)
+	if d.CIText != "" {
+		fmt.Fprintf(&b, "%s\n", d.CIText)
+	}
+	for _, r := range d.Reviews {
+		fmt.Fprintf(&b, "\nReview by %s: %s\n%s\n", r.User, r.State, r.Body)
+	}
+	fmt.Fprintf(&b, "\nChanges, in %d files:\n", len(d.Files))
+	left := 60000
+	for _, f := range d.Files {
+		fmt.Fprintf(&b, "\n%s %s (+%d -%d)\n", f.Status, f.Path, f.Additions, f.Deletions)
+		if f.Patch != "" && left > 0 {
+			p := trim(f.Patch, left)
+			left -= len(p)
+			fmt.Fprintf(&b, "%s\n", p)
+		}
+	}
+	return b.String()
 }
 
 // sessionFor is the session whose token a request carries: as a bearer
@@ -149,7 +236,7 @@ func (s *Server) listCommands(w http.ResponseWriter, r *http.Request) {
 	t := sess.Task
 	out := Commands{Bot: t.Bot, Commands: []string{}, Tools: []string{}}
 	for _, name := range order {
-		if slices.Contains(commands[name].bots, t.Bot) {
+		if allowed(sess, name) {
 			out.Commands = append(out.Commands, commands[name].help)
 		}
 	}
@@ -178,7 +265,7 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("name")
 	cmd, ok := commands[name]
-	if !ok || !slices.Contains(cmd.bots, sess.Task.Bot) {
+	if !ok || !allowed(sess, name) {
 		http.Error(w, fmt.Sprintf("%s is not one of the %s's commands; see harness --help", name, sess.Task.Bot), http.StatusForbidden)
 		return
 	}
@@ -307,7 +394,15 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 		for _, cm := range is.Comments {
 			fmt.Fprintf(&b, "\n%s: %s\n", cm.User, cm.Body)
 		}
-		return result{Text: b.String(), Data: is}, nil
+		if !is.IsPR {
+			return result{Text: b.String(), Data: is}, nil
+		}
+		pr, err := s.prDetail(ctx, n)
+		if err != nil {
+			return result{}, err
+		}
+		b.WriteString(pr.text())
+		return result{Text: b.String(), Data: map[string]any{"issue": is, "pr": pr}}, nil
 	}
 	if sess.Task.Bot == "chat" {
 		if ch, ts, ok := s.msg.ParseLink(link); ok {
@@ -507,8 +602,10 @@ func (s *Server) rm(ctx context.Context, sess *Session, c Call) (result, error) 
 
 var conventional = regexp.MustCompile(`^(feat|fix|docs|chore|refactor|test|perf|build|ci|style|revert)(\([a-z0-9-]+\))?!?: \S.*$`)
 
-// done refuses until the work is committed and pushed, then sets the PR's
-// title and summary, marks it ready and requests review.
+// done refuses until the work is committed and pushed, and while CI has
+// failed on it, then sets the PR's title and summary. Review is requested,
+// and the PR leaves draft, once CI passes on it: CI runs the full tests of
+// the projects it changes.
 func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error) {
 	title := strings.TrimSpace(c.Flags["title"])
 	if !conventional.MatchString(title) {
@@ -522,25 +619,26 @@ func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error
 	if s.rev(ctx, "refs/heads/"+it.Branch) != strings.TrimSpace(head) {
 		return result{}, fmt.Errorf("the branch does not have your last commit; harness commit pushes it")
 	}
+	ci, err := s.git.Status(ctx, strings.TrimSpace(head))
+	if err != nil {
+		return result{}, err
+	}
+	if ci.State == "failure" {
+		return result{}, fmt.Errorf("CI failed on your last commit, so it is not done; fix it, commit, and run harness done again:\n%s", ci.Description)
+	}
 	summary := strings.TrimSpace(c.Flags["summary"])
 	body := fmt.Sprintf("%s\n\nCloses #%d", summary, it.Issue)
 	if err := s.git.UpdatePR(ctx, it.PR, title, body); err != nil {
 		return result{}, err
 	}
-	if err := s.git.ReadyForReview(ctx, it.PR); err != nil {
-		return result{}, err
-	}
-	if err := s.git.RequestReview(ctx, it.PR, []string{s.owner()}); err != nil {
-		return result{}, err
-	}
-	ci, _ := s.git.Status(ctx, strings.TrimSpace(head))
 	s.mu.Lock()
-	it.Done, it.PRTitle, it.Summary = true, title, summary
-	if ci.State != "" {
-		it.CI = ci.State
-	}
+	it.Done, it.PRTitle, it.Summary, it.CI = true, title, summary, ci.State
 	s.db.saveItem(it)
-	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("marked #%d done: %s; review requested from you", it.PR, title), Link: it.PRURL})
+	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("marked #%d done: %s", it.PR, title), Link: it.PRURL})
 	s.mu.Unlock()
-	return result{Text: "done: review requested"}, nil
+	if ci.State == "success" {
+		s.requestReview(it)
+		return result{Text: "done: CI passed, so review is requested"}, nil
+	}
+	return result{Text: "done: CI is running the full tests on your last commit. Review is requested once they pass; if they fail, you are woken to fix them. End your turn now."}, nil
 }

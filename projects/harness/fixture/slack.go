@@ -145,7 +145,9 @@ func (s *slack) say(text, thread string) string {
 // event sends the message to the harness as an Events API callback,
 // signed with the signing secret as Slack signs it.
 func (s *slack) event(m slackMsg) {
-	ev := map[string]any{"type": "message", "channel": channel, "user": m.User, "text": m.Text, "ts": m.TS}
+	// Alex mentions the app in every message, as a person must for the
+	// harness to hear it.
+	ev := map[string]any{"type": "app_mention", "channel": channel, "user": m.User, "text": m.Text, "ts": m.TS}
 	if m.Thread != "" {
 		ev["thread_ts"] = m.Thread
 	}

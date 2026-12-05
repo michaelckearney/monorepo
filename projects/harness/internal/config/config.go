@@ -30,8 +30,7 @@ type Host struct {
 	Containers string `yaml:"containers"`
 	Port       int    `yaml:"port"`
 	Storage    string `yaml:"storage"`
-	// Poll is how often the harness asks the platforms it polls what
-	// changed: GitHub always, and Discord.
+	// Poll is how often the harness asks GitHub what changed.
 	Poll time.Duration `yaml:"poll"`
 }
 
@@ -55,8 +54,7 @@ type Messaging struct {
 	Integration `yaml:",inline"`
 	// Server is the Discord server's id. Slack has none: its token is for
 	// one workspace.
-	Server   string   `yaml:"server"`
-	Channels []string `yaml:"channels"`
+	Server string `yaml:"server"`
 }
 
 type GitConfig struct {
@@ -79,11 +77,10 @@ type Repo struct {
 type Bot struct {
 	Agents []string `yaml:"agents"`
 	Prompt string   `yaml:"prompt"`
-	// Discovery only: what it looks for, how often it scans, and how many
-	// of its items can be open at once.
-	Tasks    map[string]Task `yaml:"tasks"`
-	Schedule string          `yaml:"schedule"` // a Go duration, such as 6h
-	Cap      int             `yaml:"cap"`
+	// Discovery only: what it looks for, and how many of its items can be
+	// open at once, which is all that paces it.
+	Tasks map[string]Task `yaml:"tasks"`
+	Cap   int             `yaml:"cap"`
 }
 
 type Task struct {
@@ -166,9 +163,6 @@ func ParseRepo(raw []byte) (*Repo, error) {
 		return nil, fmt.Errorf("repo.yaml: version is missing; name the harness major version, like version: 1")
 	}
 	if d, ok := r.Bots["discovery"]; ok {
-		if _, err := time.ParseDuration(d.Schedule); err != nil {
-			return nil, fmt.Errorf("repo.yaml: bots.discovery.schedule must be a duration, like schedule: 6h")
-		}
 		if d.Cap < 1 {
 			return nil, fmt.Errorf("repo.yaml: bots.discovery.cap must be at least 1")
 		}
@@ -177,8 +171,8 @@ func ParseRepo(raw []byte) (*Repo, error) {
 		}
 	}
 	for name, b := range r.Bots {
-		if name != "discovery" && (len(b.Tasks) > 0 || b.Schedule != "" || b.Cap != 0) {
-			return nil, fmt.Errorf("repo.yaml: tasks, schedule and cap are discovery's only, not %s's", name)
+		if name != "discovery" && (len(b.Tasks) > 0 || b.Cap != 0) {
+			return nil, fmt.Errorf("repo.yaml: tasks and cap are discovery's only, not %s's", name)
 		}
 		known := false
 		for _, b := range Bots {

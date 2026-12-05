@@ -22,6 +22,11 @@ const (
 	// MainPushed is a change to main that no merge by the harness made,
 	// such as a push by a person.
 	MainPushed = "main.pushed"
+	// IssueReopened is an issue someone reopened.
+	IssueReopened = "issue.reopened"
+	// IssueLabeled is an issue whose labels may have changed: Labels are
+	// all of them now.
+	IssueLabeled = "issue.labeled"
 )
 
 // Event is one normalized event.
@@ -37,6 +42,7 @@ type Event struct {
 	SHA    string
 	Merged bool
 	Link   string
+	Labels []string
 	// Self is true when the harness itself caused the event, such as its
 	// own comment coming back as a webhook.
 	Self bool
@@ -59,13 +65,49 @@ type Messaging interface {
 	ParseLink(link string) (channel, thread string, ok bool)
 	// Webhook checks and parses an inbound request. reply, if set, is the
 	// response body the platform expects, such as a URL check's challenge.
-	// A platform the harness polls instead answers an error.
+	// A platform that sends events another way answers an error.
 	Webhook(r *http.Request, body []byte) (events []Event, reply []byte, err error)
 }
 
-// Poller is a platform the harness polls: what happened since a time.
-type Poller interface {
-	Poll(ctx context.Context, since time.Time) ([]Event, error)
+// Listener is a messaging platform that sends events over a connection the
+// harness keeps open, as Discord's gateway does. Listen hands each message
+// that mentions the bot to events, and each button someone presses to
+// press, whose answer only they see. owner is whether they own the server.
+// It returns when ctx ends.
+type Listener interface {
+	Listen(ctx context.Context, events func(Event), press func(owner bool, id string) string)
+}
+
+// Board is a messaging platform that shows each of the bots' PRs as one
+// message, kept up to date, with a thread under it for talking about it.
+type Board interface {
+	// Show posts a card in a channel, and starts its thread, when id is
+	// empty; otherwise it replaces the card id names. It returns the
+	// card's id, which is its thread's too.
+	Show(ctx context.Context, channel, id string, c Card) (string, error)
+	// Owner mentions the server's owner, in a message's text.
+	Owner(ctx context.Context) (string, error)
+}
+
+// Card is a rich message: a title that links, text, the files it shows,
+// and a button.
+type Card struct {
+	Title, URL, Text string
+	Color            int
+	Files            []File
+	Button           *Button
+}
+
+// File is attached to a card. An image shows under its caption.
+type File struct {
+	Name, ContentType, Caption string
+	Data                       []byte
+}
+
+// Button is pressed by someone in the server; ID says what for.
+type Button struct {
+	ID, Label string
+	Disabled  bool
 }
 
 type Issue struct {
@@ -100,21 +142,31 @@ type Issues interface {
 }
 
 type PR struct {
-	Number  int
-	URL     string
-	Title   string
-	Body    string
-	State   string // open, closed
-	Merged  bool
-	Draft   bool
-	Head    string // the head commit
-	User    string // who opened it
-	Created time.Time
+	Number int
+	URL    string
+	Title  string
+	Body   string
+	State  string // open, closed
+	Merged bool
+	Draft  bool
+	Head   string // the head commit
+	// MergeSHA is the commit the merge made on the base.
+	MergeSHA string
+	User     string // who opened it
+	Created  time.Time
 }
 
 type Review struct {
 	User, State string // APPROVED, CHANGES_REQUESTED, COMMENTED
+	Body        string
 	Time        time.Time
+}
+
+// PRFile is a file a PR changes, with its diff.
+type PRFile struct {
+	Path, Status         string
+	Additions, Deletions int
+	Patch                string
 }
 
 // ErrNotOurs is Download's answer for a link that is not to a file on the
@@ -140,9 +192,15 @@ type Git interface {
 	GetPR(ctx context.Context, number int) (PR, error)
 	UpdatePR(ctx context.Context, number int, title, body string) error
 	ClosePR(ctx context.Context, number int) error
+	ReopenPR(ctx context.Context, number int) error
+	// Files is what the PR changes, file by file.
+	Files(ctx context.Context, number int) ([]PRFile, error)
 	ReadyForReview(ctx context.Context, number int) error
 	RequestReview(ctx context.Context, number int, users []string) error
 	Reviews(ctx context.Context, number int) ([]Review, error)
+	// Approve approves the PR as whoever token is: an App cannot approve
+	// its own PRs, so the harness approves with the owner's token.
+	Approve(ctx context.Context, number int, token string) error
 	Status(ctx context.Context, sha string) (CI, error)
 	// Merge squash-merges the PR with title as the commit's subject, and
 	// returns the new commit on the base.

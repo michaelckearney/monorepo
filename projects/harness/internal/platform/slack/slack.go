@@ -178,7 +178,9 @@ func (c *Client) Webhook(r *http.Request, body []byte) ([]platform.Event, []byte
 		return nil, []byte(p.Challenge), nil
 	}
 	e := p.Event
-	if p.Type != "event_callback" || e.Type != "message" || e.BotID != "" {
+	// Slack sends a message that mentions the app twice: as a message and
+	// as an app_mention. Only the mention is for the harness.
+	if p.Type != "event_callback" || e.Type != "app_mention" || e.BotID != "" {
 		return nil, nil, nil
 	}
 	thread := e.ThreadTS
