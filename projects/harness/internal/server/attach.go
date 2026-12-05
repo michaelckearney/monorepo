@@ -32,7 +32,7 @@ var mdLink = regexp.MustCompile(`(!?\[[^\]]*\])\(\s*([^)\s]+)(\s+"[^"]*")?\s*\)`
 var attachMu sync.Mutex
 
 // attach uploads each local file the markdown links to and relinks it, so a
-// bot attaches a file just by linking it. A link is local when it has no
+// bot attaches a file just by linking it. A linked image becomes an image. A link is local when it has no
 // scheme: it is read from the session's clone, relative to dir, the folder
 // the bot ran the command in. Other links are left as they are.
 func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (string, error) {
@@ -75,9 +75,21 @@ func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (s
 			failed = fmt.Errorf("attaching %s: %v", target, err)
 			return m
 		}
-		return g[1] + "(" + link + g[3] + ")"
+		return shown(g[1], p) + "(" + link + g[3] + ")"
 	})
 	return out, failed
+}
+
+// shown makes a link to an image an image, so it is shown in place: on the
+// pull request, and on its card in Discord.
+func shown(text, file string) string {
+	switch strings.ToLower(path.Ext(file)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		if !strings.HasPrefix(text, "!") {
+			return "!" + text
+		}
+	}
+	return text
 }
 
 // upload pushes a file to the attachments branch, named by its content so

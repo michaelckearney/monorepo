@@ -242,7 +242,7 @@ func TestCard(t *testing.T) {
 	f.msgs["12"] = nil
 	card := platform.Card{Title: "#5 feat: wave", URL: "https://github.com/a/b/pull/5", Text: "🟡 Ready for your review\n\nIt waves.",
 		Button: &platform.Button{ID: "approve:5", Label: "Approve"}, Thread: true,
-		Files:  []platform.File{{Name: "1.png", ContentType: "image/png", Caption: "After: the wave", Data: []byte("png")}}}
+		Files: []platform.File{{Name: "1.png", ContentType: "image/png", Caption: "After: the wave", Data: []byte("png")}}}
 	id, err := c.Show(ctx, "general", "", card)
 	if err != nil {
 		t.Fatal(err)
