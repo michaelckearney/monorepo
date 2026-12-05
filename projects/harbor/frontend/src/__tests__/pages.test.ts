@@ -323,7 +323,9 @@ describe("the window", () => {
     await services.trigger("click");
     const rows = app.findAll('section[aria-label="Services"] li');
     expect(rows.map((r) => r.find("button").text())).toEqual(["Gitea", "Bank"]);
-    await button(rows[0], "Sign in").trigger("click");
+    const signIn = button(rows[0], "Sign in");
+    expect(signIn.attributes("data-variant")).toBe("outline");
+    await signIn.trigger("click");
     expect(Tools.SignIn).toHaveBeenCalledWith("gitea", "");
   });
 
