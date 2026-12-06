@@ -41,6 +41,13 @@ func newService(t *testing.T, page playwright.Page) {
 	click(t, role(page, "button", "New service"))
 }
 
+// newDashboardButton is the sidebar's New dashboard, which is always there.
+// The welcome page has one too, while there are no dashboards, which other
+// tests running at the same time may or may not have made.
+func newDashboardButton(page playwright.Page) playwright.Locator {
+	return role(page, "region", "Dashboards").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "New dashboard", Exact: playwright.Bool(true)})
+}
+
 func heading(page playwright.Page, name string) playwright.Locator {
 	return page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: name, Level: playwright.Int(1), Exact: playwright.Bool(true)})
 }
@@ -183,7 +190,7 @@ func TestDoesNotSaveAServiceWithProblems(t *testing.T) {
 
 func TestMakesAndChecksADashboard(t *testing.T) {
 	page := e2e.Open(t)
-	click(t, role(page, "button", "New dashboard"))
+	click(t, newDashboardButton(page))
 	e2e.Do(t, page.GetByLabel("Dashboard name").Fill("Weather"))
 
 	replaceCode(t, page, "Dashboard code", "<template>\n  <p>{{ sunny </p>\n</template>\n")
