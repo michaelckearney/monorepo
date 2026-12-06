@@ -1,6 +1,7 @@
-# The harness: its launcher (launcher/), its runtime, the CLI and server
-# (cli/), and its desktop app (backend/, frontend/). The app in prod shows
-# a running harness, at the address you give it. In dev it starts the
+# The harness: its launcher (launcher/), its runtime, which is the desktop
+# app's binary (backend/, frontend/), and its client and CI tool (cli/).
+# On a host, harness start runs the harness and serves the app with it; the
+# desktop app shows the harness it connects to. In dev it starts the
 # fixture (fixture/), which runs the real harness against fake platforms.
 # The framework's command runs in its own module, at this commit, on this
 # project (HARNESS_PROJECT).
@@ -9,33 +10,33 @@ run:
   modes: [prod, dev]
 test:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
-# A release is the launcher (harness) and the runtime (harness-runtime),
-# for each host the harness runs on, and the app for macOS (harness-app).
-# CI releases it when it changes, as the next minor version under
+# A release is the launcher (harness-launcher) and the runtime
+# (harness-runtime), for each host the harness runs on, and the desktop
+# app (harness-desktop), which harness build packs. The runtime is the
+# desktop app's binary: on Linux the app itself, on macOS the one inside
+# the app. CI releases it when it changes, as the next minor version under
 # repo.yaml's version; the launcher on a host runs the newest one.
 build:
   command: |
     set -e
     for p in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-      export GOOS=${p%-*} GOARCH=${p#*-} CGO_ENABLED=0
-      go build -trimpath -ldflags "-X main.version=$HARNESS_VERSION" -o dist/harness-runtime-$p ./cli
-      go build -trimpath -o dist/harness-$p ./launcher
+      GOOS=${p%-*} GOARCH=${p#*-} CGO_ENABLED=0 go build -trimpath -o dist/harness-launcher-$p ./launcher
     done
-    unset GOOS GOARCH CGO_ENABLED
     HARNESS_PROJECT="$PWD" HARNESS_RESULT= go -C ../../framework run ./cmd/desktop build
   artifacts:
-    - { source: dist/harness-linux-amd64, target: harness-linux-amd64 }
-    - { source: dist/harness-linux-arm64, target: harness-linux-arm64 }
-    - { source: dist/harness-darwin-amd64, target: harness-darwin-amd64 }
-    - { source: dist/harness-darwin-arm64, target: harness-darwin-arm64 }
-    - { source: dist/harness-runtime-linux-amd64, target: harness-runtime-linux-amd64 }
-    - { source: dist/harness-runtime-linux-arm64, target: harness-runtime-linux-arm64 }
-    - { source: dist/harness-runtime-darwin-amd64, target: harness-runtime-darwin-amd64 }
-    - { source: dist/harness-runtime-darwin-arm64, target: harness-runtime-darwin-arm64 }
-    - { source: build/release/harness-darwin-arm64.zip, target: harness-app-darwin-arm64.zip }
-    - { source: build/release/harness-darwin-amd64.zip, target: harness-app-darwin-amd64.zip }
+    - { source: dist/harness-launcher-linux-amd64, target: harness-launcher-linux-amd64 }
+    - { source: dist/harness-launcher-linux-arm64, target: harness-launcher-linux-arm64 }
+    - { source: dist/harness-launcher-darwin-amd64, target: harness-launcher-darwin-amd64 }
+    - { source: dist/harness-launcher-darwin-arm64, target: harness-launcher-darwin-arm64 }
+    - { source: build/linux-amd64/harness, target: harness-runtime-linux-amd64 }
+    - { source: build/linux-arm64/harness, target: harness-runtime-linux-arm64 }
+    - { source: build/darwin-amd64/Harness.app/Contents/MacOS/harness, target: harness-runtime-darwin-amd64 }
+    - { source: build/darwin-arm64/Harness.app/Contents/MacOS/harness, target: harness-runtime-darwin-arm64 }
 framework:
   name: Harness
+  # The app shows a harness on a host; it never runs one on your computer,
+  # except in dev, where the fixture runs one against a fake world.
+  local: false
   id: com.michaelckearney.harness
   # Apart from ~/.harness, where a harness started with no storage keeps its own.
   data: ~/.harness-app

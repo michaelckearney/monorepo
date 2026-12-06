@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -15,8 +14,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-
-	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
 // attachBranch holds the files bots attach, one commit per file, apart
@@ -159,20 +156,10 @@ func (s *Server) gitStdin(ctx context.Context, data []byte, args ...string) (str
 	return strings.TrimSpace(string(out)), nil
 }
 
-// asset is GET /api/asset?link=: a file the Git platform hosts, such as an
-// attached image, for the desktop app, which holds no platform token. Any
-// other link is 404, and the app loads it from where it is.
-func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
-	data, ct, err := s.git.Download(r.Context(), r.URL.Query().Get("link"))
-	if errors.Is(err, platform.ErrNotOurs) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Write(data)
+// Asset is a file the Git platform hosts, such as an attached image, for
+// the desktop app, which holds no platform token, with its content type.
+// For any other link it returns platform.ErrNotOurs, and the app loads it
+// from where it is.
+func (s *Server) Asset(ctx context.Context, link string) ([]byte, string, error) {
+	return s.git.Download(ctx, link)
 }

@@ -3,6 +3,7 @@ package ci
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -73,7 +74,9 @@ func releaseProject(ctx context.Context, image, cache, repo, token, head, name s
 	root, _ := os.Getwd()
 	result := filepath.Join(root, ".release-"+name+".json")
 	defer os.Remove(result)
-	env := []string{"HARNESS_VERSION=" + version, "HARNESS_RESULT=" + result}
+	// GITHUB_REPOSITORY is where a desktop app built here looks for its
+	// next version.
+	env := []string{"HARNESS_VERSION=" + version, "HARNESS_RESULT=" + result, "GITHUB_REPOSITORY=" + repo}
 	if err := inImage(ctx, image, cache, name, p.Build.Command, env); err != nil {
 		return err
 	}
@@ -93,8 +96,39 @@ func releaseProject(ctx context.Context, image, cache, repo, token, head, name s
 	if len(assets) == 0 {
 		return fmt.Errorf("the build made no artifacts")
 	}
+	sums := filepath.Join(root, ".release-"+name+"-SHA256SUMS")
+	defer os.Remove(sums)
+	if err := writeSums(sums, assets); err != nil {
+		return err
+	}
+	assets["SHA256SUMS"] = sums
 	notes := changes(last, head, name)
 	return publish(ctx, repo, token, tag, head, notes, assets)
+}
+
+// writeSums writes the shasum -a 256 listing of the release's assets, by
+// the names they are released as, to path.
+func writeSums(path string, assets map[string]string) error {
+	names := make([]string, 0, len(assets))
+	for n := range assets {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	var b strings.Builder
+	for _, n := range names {
+		f, err := os.Open(assets[n])
+		if err != nil {
+			return err
+		}
+		h := sha256.New()
+		_, err = io.Copy(h, f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%x  %s\n", h.Sum(nil), n)
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
 // lastTag is the project's newest release tag, or "".

@@ -6,9 +6,14 @@
 package desktop
 
 import (
+	"context"
+	"net"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/michaelckearney/monorepo/framework/internal/appstate"
 	"github.com/michaelckearney/monorepo/framework/internal/pin"
+	"github.com/michaelckearney/monorepo/framework/internal/server"
 )
 
 // WailsVersion is the Wails release this version of desktop is built against.
@@ -27,4 +32,41 @@ type Service = application.Service
 // bindings at all.
 func NewService[T any](service *T) Service {
 	return application.NewService(service)
+}
+
+// Client is the page load a call came from: one load of the UI in one
+// window or browser tab. A service method that takes a context.Context as
+// its first argument gets one that carries it. It is "" outside a call.
+func Client(ctx context.Context) string { return server.Client(ctx) }
+
+// Serve serves the app headless, with no token, on each listener until ctx
+// ends, then stops its services: what `<app> serve` does. It is for a
+// backend with commands of its own, which serves from one of them, as
+// Harness's start does. It works only in the app the framework built.
+func Serve(ctx context.Context, listeners ...net.Listener) error {
+	appstate.UseServeData()
+	return server.Serve(ctx, "", listeners...)
+}
+
+// File is a file on the server: one the desktop app uploaded for the UI,
+// from pickFiles in @desktop, or one the app offers for saveFile.
+type File struct {
+	ID   string
+	Name string
+	Size int64
+	// Path is where it is on the server's disk.
+	Path string
+}
+
+// Upload is the file pickFiles uploaded, by the ID it gave the UI.
+func Upload(id string) (File, error) {
+	f, err := server.Lookup(id)
+	return File(f), err
+}
+
+// Offer makes the file at path, called name, one the UI can save with
+// saveFile in @desktop, and returns it with its ID.
+func Offer(path, name string) (File, error) {
+	f, err := server.Offer(path, name)
+	return File(f), err
 }

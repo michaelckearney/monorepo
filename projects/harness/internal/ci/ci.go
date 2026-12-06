@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
@@ -111,8 +110,8 @@ func inImage(ctx context.Context, image, cache, name, command string, env []stri
 	args := []string{"run", "--rm", "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", root + ":" + root, "-v", "/tmp:/tmp", "-v", sock + ":" + sock,
 		"-w", filepath.Join(root, "projects", name)}
-	if st, err := os.Stat(sock); err == nil {
-		args = append(args, "--group-add", fmt.Sprint(st.Sys().(*syscall.Stat_t).Gid))
+	if gid, ok := groupOf(sock); ok {
+		args = append(args, "--group-add", fmt.Sprint(gid))
 	}
 	for _, v := range img.Volumes {
 		host := filepath.Join(cache, strings.Trim(strings.ReplaceAll(v, "/", "-"), "-"))

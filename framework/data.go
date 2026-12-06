@@ -227,6 +227,10 @@ func NewDB(path string) (*sql.DB, error) {
 // as DESKTOP_MODE.
 func Mode() string { return appstate.Mode }
 
+// Version is the app's version, as its release build says, such as 0.5.0;
+// "" for a build harness run or harness test made.
+func Version() string { return appstate.Version }
+
 // TestDB is a new database for one test, with the migrations every mode
 // shares applied: those at the top of database/. A mode's own migrations
 // are data, such as fixtures, which a Go test makes for itself. It is closed

@@ -1,8 +1,7 @@
-// Command harness is the harness's runtime, which the launcher (launcher/)
-// runs on a host and keeps up to date. On the host, harness start runs the
-// server. Inside a session's container it is the client bots call, with
-// only their own bot's commands. In CI, harness ci runs the pipeline's
-// steps.
+// Command harness is the harness's client and CI tool. Inside a session's
+// container it is the client bots call, with only their own bot's
+// commands. In CI, harness ci runs the pipeline's steps. The server itself,
+// harness start, is the desktop app's binary: the runtime (see backend).
 package main
 
 import (
@@ -14,29 +13,17 @@ import (
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/client"
-	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
-
-// version is the release, set when CI builds it.
-var version = "dev"
 
 func main() {
 	if tok := os.Getenv("HARNESS_TOKEN"); tok != "" {
 		os.Exit(client.Run(os.Getenv("HARNESS_URL"), tok, os.Args[1:]))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if len(os.Args) > 1 && os.Args[1] == "ci" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		os.Exit(ci.Run(ctx, os.Args[2:]))
 	}
-	if len(os.Args) != 2 || os.Args[1] != "start" {
-		fmt.Fprintln(os.Stderr, "usage: harness start | harness ci ...\n\nharness start starts the server for the repo in harness.yaml, read from this folder.")
-		os.Exit(2)
-	}
-	dir, _ := os.Getwd()
-	fmt.Fprintln(os.Stderr, "harness: runtime", version)
-	if err := server.Start(ctx, dir); err != nil {
-		fmt.Fprintln(os.Stderr, "harness:", err)
-		os.Exit(1)
-	}
+	fmt.Fprintln(os.Stderr, "usage: harness ci ...\n\nIn a session's container, with HARNESS_TOKEN set, it is the harness client.")
+	os.Exit(2)
 }

@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 )
 
-// Devices are the security keys plugged in. On Linux each is a hidraw
+// localDevices are the security keys plugged in. On Linux each is a hidraw
 // device; the user needs access to it, which distributions give for FIDO
 // keys (systemd's uaccess).
-func Devices() ([]Device, error) {
+func localDevices() ([]Device, error) {
 	descriptors, err := filepath.Glob("/sys/class/hidraw/hidraw*/device/report_descriptor")
 	if err != nil {
 		return nil, err

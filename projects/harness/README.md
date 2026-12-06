@@ -2,16 +2,16 @@
 
 ```
 launcher/            the harness command on a host: runs the newest runtime
-cli/                 the runtime: harness start, the bots' client in
-                     containers, and harness ci
-internal/server/     control plane, command API, provider proxy, REST API,
-                     webhooks, merge gate, state.db
+backend/, frontend/  the desktop app, whose binary is the runtime: harness
+                     start serves the harness and the app together
+cli/                 the bots' client in containers, and harness ci
+internal/server/     control plane, command API, provider proxy, webhooks,
+                     merge gate, state.db
 internal/platform/   Discord, Slack and GitHub adapters
 internal/agent/      agent runtimes: Claude Code, opencode, and the mock
-                     (in dev builds only)
+                     (the fixture's only)
 internal/workspace/  session containers (docker or podman)
 internal/ci/         harness ci: CI's tests and releases, in the image
-backend/, frontend/  the desktop app
 fixture/             dev only: the fake world, its story, the mock agent,
                      and a sample repo
 ```
@@ -22,8 +22,8 @@ Run the app in dev mode (needs Docker):
 HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode=dev
 ```
 
-The app starts the fixture, which builds this harness with `-tags dev` and
-runs `harness start` against it. The fixture is one server: fake Slack and
+The app starts the fixture, which runs this harness against it, in the
+app's own process, as `harness start` would. The fixture is one server: fake Slack and
 GitHub APIs (real git, and CI that really runs each project's test and
 build), a fake model provider, and one page. Open it from the app's header.
 The page plays the story, chapter by chapter, one step per **Next**, beside
@@ -45,17 +45,21 @@ what the harness made of it.
 
 ## The app
 
-Each harness release has the app for macOS, `harness-app-darwin-arm64.zip`
-(Apple silicon) and `harness-app-darwin-amd64.zip` (Intel). Unzip it, move
-`Harness.app` to Applications, and open it with right-click, Open: it is
-not signed, so macOS asks the first time. It shows a running harness: the
-first time, give it the address its REST API answers at. For the Spark
-that is its name on the tailnet, where Tailscale serves the harness's
-`/api/` (the dgx-spark repo's `harness` role sets that up). The app keeps
-the address; click it in the header to change it.
+Each harness release has the desktop app for macOS,
+`harness-desktop-darwin-arm64.zip` (Apple silicon) and
+`harness-desktop-darwin-amd64.zip` (Intel). Unzip it, move `Harness.app` to
+Applications, and open it with right-click, Open: it is signed ad hoc, not
+by a developer Apple knows, so macOS asks the first time. After that it
+updates itself.
 
-The release's `harness-darwin-*` files are the launcher, for a host that
-runs the harness, not the app.
+The app shows a running harness, served by the harness itself: the first
+time, connect to its address. For the Spark that is its name on the
+tailnet, where Tailscale serves the harness (the dgx-spark repo's
+`harness` role sets that up). Its servers are in the app's settings and
+its picker.
+
+The release's `harness-launcher-*` files are the launcher, for a host that
+runs the harness, and `harness-runtime-*` what the launcher runs.
 
 ## Running it for real
 

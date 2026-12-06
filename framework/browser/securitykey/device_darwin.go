@@ -154,8 +154,8 @@ func load() error {
 	return loadErr
 }
 
-// Devices are the security keys plugged in, through IOKit.
-func Devices() ([]Device, error) {
+// localDevices are the security keys plugged in, through IOKit.
+func localDevices() ([]Device, error) {
 	if err := load(); err != nil {
 		return nil, err
 	}

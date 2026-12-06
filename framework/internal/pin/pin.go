@@ -48,3 +48,13 @@ var Chromium = map[string]Download{
 // ChromiumDep is the name the pinned Chromium has among an app's
 // dependencies, for desktop.Dep.
 const ChromiumDep = "chromium"
+
+// Rcodesign is the rcodesign, from apple-codesign, that harness build signs
+// each macOS app with: ad hoc, with no certificate, so macOS runs the whole
+// bundle as built, from any machine the build runs on.
+var Rcodesign = map[string]Download{
+	"darwin/arm64": {"https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-macos-universal.tar.gz", "d98372d5524226ccf9dc0eda03d4e4f5826182dabb2fc3f2bd303ed9113a748d"},
+	"darwin/amd64": {"https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-macos-universal.tar.gz", "d98372d5524226ccf9dc0eda03d4e4f5826182dabb2fc3f2bd303ed9113a748d"},
+	"linux/amd64":  {"https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz", "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002"},
+	"linux/arm64":  {"https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-aarch64-unknown-linux-musl.tar.gz", "4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f"},
+}

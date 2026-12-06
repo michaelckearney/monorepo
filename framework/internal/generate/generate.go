@@ -14,6 +14,10 @@
 //	                    harness test -e2e run's
 //	  tsconfig.json, env.d.ts
 //	  desktop.ts        the frontend's @desktop module: sql, useQuery, onMenu
+//	  runtime.ts        what @wailsio/runtime resolves to: calls and events
+//	                    over the server's socket, and the bridge to the shell
+//	  shell/            the desktop shell's own frontend, which
+//	                    vite.shell.config.mjs builds into app/shell
 //	  deps/             links into ~/.desktop/deps, one per dependency
 //	  data/<mode>/      the app's data folder under `harness run` and
 //	                    `harness cli`
@@ -31,6 +35,9 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,6 +49,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/migrate"
 	"github.com/michaelckearney/monorepo/framework/internal/pin"
 	"github.com/michaelckearney/monorepo/framework/internal/project"
+	shellui "github.com/michaelckearney/monorepo/framework/shell"
 	"github.com/michaelckearney/monorepo/framework/ui"
 )
 
@@ -62,6 +70,11 @@ type Paths struct {
 	BindingsDir string
 	ViteConfig  string
 	BinDir      string
+	// ShellViteConfig builds the shell's own frontend, in ShellDir, into
+	// ShellDistDir, which the app embeds.
+	ShellViteConfig string
+	ShellDir        string
+	ShellDistDir    string
 
 	VitestConfig   string
 	TestResultsDir string
@@ -95,6 +108,10 @@ func PathsFor(p *project.Project) Paths {
 		ViteConfig:  filepath.Join(p.DesktopDir, "vite.config.mjs"),
 		BinDir:      filepath.Join(p.DesktopDir, "bin"),
 
+		ShellViteConfig: filepath.Join(p.DesktopDir, "vite.shell.config.mjs"),
+		ShellDir:        filepath.Join(p.DesktopDir, "shell"),
+		ShellDistDir:    filepath.Join(p.DesktopDir, "app", "shell"),
+
 		VitestConfig:   filepath.Join(p.DesktopDir, "vitest.config.mjs"),
 		TestResultsDir: filepath.Join(p.DesktopDir, "test-results"),
 		GalleryDir:     filepath.Join(p.DesktopDir, "gallery"),
@@ -119,13 +136,17 @@ func PathsFor(p *project.Project) Paths {
 // in the project's go.mod, or "" for that one.
 func Write(p *project.Project, runtime, desktop string) (Paths, error) {
 	paths := PathsFor(p)
-	for _, d := range []string{paths.AppDir, paths.DistDir, paths.BinDir, paths.MigrationsDir} {
+	for _, d := range []string{paths.AppDir, paths.DistDir, paths.ShellDistDir, paths.BinDir, paths.MigrationsDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return paths, err
 		}
 	}
 
 	backendBindings := filepath.Join(paths.BindingsDir, filepath.FromSlash(p.Backend))
+	routes, command, err := backendExports(p)
+	if err != nil {
+		return paths, err
+	}
 	data := map[string]any{
 		"Config":               p.Config,
 		"Backend":              p.Backend,
@@ -147,8 +168,14 @@ func Write(p *project.Project, runtime, desktop string) (Paths, error) {
 		"DefaultMode":          p.Config.DefaultMode,
 		"WailsRuntime":         runtime,
 		"WailsRuntimeIndex":    filepath.Join(runtime, "index.ts"),
-		"WailsRuntimeGlobals":  filepath.Join(runtime, "global.d.ts"),
-		"WailsVitePlugin":      filepath.Join(runtime, "plugins", "vite.ts"),
+		"WailsCreate":          filepath.Join(runtime, "create.js"),
+		"WailsCancellable":     filepath.Join(runtime, "cancellable.js"),
+		"Runtime":              filepath.Join(p.DesktopDir, "runtime.ts"),
+		"ShellDir":             paths.ShellDir,
+		"ShellDistDir":         paths.ShellDistDir,
+		"Routes":               routes,
+		"Command":              command,
+		"Local":                p.Config.LocalServer(),
 	}
 
 	files := []struct{ tmpl, path string }{
@@ -159,6 +186,8 @@ func Write(p *project.Project, runtime, desktop string) (Paths, error) {
 		{"tsconfig.json.tmpl", filepath.Join(p.DesktopDir, "tsconfig.json")},
 		{"env.d.ts.tmpl", filepath.Join(p.DesktopDir, "env.d.ts")},
 		{"desktop.ts.tmpl", filepath.Join(p.DesktopDir, "desktop.ts")},
+		{"runtime.ts.tmpl", filepath.Join(p.DesktopDir, "runtime.ts")},
+		{"vite.shell.config.mjs.tmpl", paths.ShellViteConfig},
 	}
 	for _, f := range files {
 		var buf bytes.Buffer
@@ -180,17 +209,22 @@ func Write(p *project.Project, runtime, desktop string) (Paths, error) {
 
 	// In dev mode the window loads from Vite, but go:embed still refuses to
 	// compile a pattern that matches nothing.
-	placeholder := filepath.Join(paths.DistDir, "index.html")
-	if _, err := os.Stat(placeholder); os.IsNotExist(err) {
-		if err := os.WriteFile(placeholder, []byte("<!-- desktop dev placeholder -->\n"), 0o644); err != nil {
-			return paths, err
+	for _, dir := range []string{paths.DistDir, paths.ShellDistDir} {
+		placeholder := filepath.Join(dir, "index.html")
+		if _, err := os.Stat(placeholder); os.IsNotExist(err) {
+			if err := os.WriteFile(placeholder, []byte("<!-- desktop dev placeholder -->\n"), 0o644); err != nil {
+				return paths, err
+			}
 		}
 	}
 
 	if err := copyMigrations(p, paths); err != nil {
 		return paths, err
 	}
-	if err := copyUI(paths.UIDir); err != nil {
+	if err := copyFiles(ui.Files, paths.UIDir); err != nil {
+		return paths, err
+	}
+	if err := copyFiles(shellui.Files, paths.ShellDir); err != nil {
 		return paths, err
 	}
 	if err := copyIcons(p, paths); err != nil {
@@ -574,14 +608,16 @@ func EmptyEmbeddedDeps(paths Paths) error {
 // copyUI writes the shared frontend, framework/ui, to dir, and removes what
 // dir has that it does not. It is a copy, not a link, so its imports of npm
 // packages find the project's node_modules, as the frontend's own do.
-func copyUI(dir string) error {
+// copyFiles makes dir a copy of files: framework/ui, or the shell's
+// frontend.
+func copyFiles(files embed.FS, dir string) error {
 	want := map[string]bool{}
-	err := fs.WalkDir(ui.Files, ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		want[filepath.FromSlash(path)] = true
-		data, err := ui.Files.ReadFile(path)
+		data, err := files.ReadFile(path)
 		if err != nil {
 			return err
 		}
@@ -611,4 +647,41 @@ func writeIfChanged(path string, content []byte) error {
 		return nil
 	}
 	return os.WriteFile(path, content, 0o644)
+}
+
+// backendExports says whether the backend package exports Routes, its own
+// routes, and Command, its own commands, beside Services. Each is optional.
+func backendExports(p *project.Project) (routes, command bool, err error) {
+	dir := filepath.Join(p.Root, "backend")
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, n), nil, parser.SkipObjectResolution)
+		if err != nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			switch fn.Name.Name {
+			case "Routes":
+				routes = true
+			case "Command":
+				command = true
+			}
+		}
+	}
+	return routes, command, nil
 }
