@@ -431,7 +431,8 @@ func (s *Server) image(ctx context.Context, ref string) (string, error) {
 }
 
 // state is the REST API's view of everything.
-func (s *Server) state() api.State {
+// State is everything the harness is doing, as the desktop app shows it.
+func (s *Server) State() api.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := api.State{Repo: s.host.Repo, Projects: s.projects, Started: s.started, Feeds: map[string][]api.Feed{}}

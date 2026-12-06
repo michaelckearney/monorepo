@@ -1,5 +1,3 @@
-//go:build dev
-
 package agent
 
 import (
@@ -9,8 +7,7 @@ import (
 
 // mock is the fixture's mock agent. It asks its provider, the fixture's
 // fake model, what to do next, through the provider proxy as a real agent
-// would, and does it. Only a dev build has it: the fixture builds the
-// harness with -tags dev.
+// would, and does it. Only the fixture has it: EnableMock adds it.
 type mock struct{}
 
 func (mock) Name() string { return "mock" }
@@ -51,4 +48,6 @@ func (mock) Usage(h http.Header) (int, bool) {
 
 func (mock) UsagePath() string { return "/usage" }
 
-func init() { register(mock{}) }
+// EnableMock makes the mock agent one this harness knows. The fixture calls
+// it before it starts its harness; nothing else does.
+func EnableMock() { register(mock{}) }

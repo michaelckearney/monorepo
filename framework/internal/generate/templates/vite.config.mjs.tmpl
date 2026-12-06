@@ -3,12 +3,10 @@
 // Its imports, and the generated bindings' imports, resolve up to the
 // project's node_modules, as the frontend's do, which keeps the app and the
 // bindings on one copy of each package. @wailsio/runtime is the exception:
-// every import of it, the frontend's included, is the source in the pinned
-// Wails module, as is the Wails plugin, which Vite compiles with this file.
+// every import of it is desktop's runtime.ts, which calls the app's server.
 import { realpathSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
-import wails from {{json .WailsVitePlugin}};
 
 export default defineConfig(({ mode }) => ({
   root: {{json .FrontendDir}},
@@ -16,13 +14,14 @@ export default defineConfig(({ mode }) => ({
   define: { DESKTOP_MODE: JSON.stringify(mode) },
   clearScreen: false,
   resolve: {
-    alias: { "@wailsio/runtime": {{json .WailsRuntimeIndex}}, "@backend": {{json .BackendBindings}}, "@desktop": {{json .DesktopModule}}, "@ui": {{json .UI}}, "@": {{json .FrontendSrc}} },
+    alias: { "@wailsio/runtime": {{json .Runtime}}, "@backend": {{json .BackendBindings}}, "@desktop": {{json .DesktopModule}}, "@ui": {{json .UI}}, "@": {{json .FrontendSrc}} },
   },
   server: {
     host: "127.0.0.1",
     port: Number(process.env.DESKTOP_VITE_PORT),
     strictPort: true,
-    // The bindings and the Wails runtime live outside the Vite root, and
+    // The bindings, desktop's runtime, and the Wails source it uses live
+    // outside the Vite root, and
     // node_modules is a link into desktop's package cache, which for a
     // branch's worktree is outside it too. Without this, the dev server
     // refuses to serve them.
@@ -32,5 +31,5 @@ export default defineConfig(({ mode }) => ({
     outDir: {{json .DistDir}},
     emptyOutDir: true,
   },
-  plugins: [vue(), wails({{json .BindingsDir}})],
+  plugins: [vue()],
 }));

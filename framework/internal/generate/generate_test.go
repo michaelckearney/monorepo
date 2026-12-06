@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"github.com/michaelckearney/monorepo/framework/ui"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,7 +116,7 @@ func TestWriteMenu(t *testing.T) {
 	}
 	main, _ := os.ReadFile(filepath.Join(paths.AppDir, "main.go"))
 	for _, want := range []string{
-		`generated.Menu(mode.name, "open-settings", []generated.Submenu{`,
+		`Settings: "open-settings",`,
 		`{Title: "Say \"hi\"", Items: []generated.MenuItem{`,
 		`{Label: "New…", Key: "CmdOrCtrl+N", Event: "new-note"},`,
 		`{Label: "", Key: "", Event: ""},`,
@@ -371,8 +372,10 @@ func TestWriteIconsPerMode(t *testing.T) {
 const testRuntime = "/go/pkg/mod/wails/runtime/src"
 
 // Every config that resolves the frontend's imports resolves
-// @wailsio/runtime to the Wails module's source, and none to node_modules.
-func TestWriteRuntimeFromWails(t *testing.T) {
+// @wailsio/runtime to desktop's runtime.ts, which takes Create and
+// CancellablePromise from the Wails module's source, and none to
+// node_modules.
+func TestWriteRuntime(t *testing.T) {
 	root := t.TempDir()
 	p := &project.Project{
 		Root:        root,
@@ -389,13 +392,13 @@ func TestWriteRuntimeFromWails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	index := `"@wailsio/runtime": "` + testRuntime + `/index.ts"`
+	index := `"@wailsio/runtime": "` + filepath.Join(p.DesktopDir, "runtime.ts") + `"`
 	for file, wants := range map[string][]string{
-		paths.ViteConfig: {index, `import wails from "` + testRuntime + `/plugins/vite.ts"`,
-			`, "` + testRuntime + `", realpathSync(`},
-		paths.VitestConfig: {index},
-		filepath.Join(p.DesktopDir, "tsconfig.json"): {`"@wailsio/runtime": ["` + testRuntime + `/index.ts"]`,
-			`"` + testRuntime + `/global.d.ts"`},
+		paths.ViteConfig:                             {index, `, "` + testRuntime + `", realpathSync(`},
+		paths.VitestConfig:                           {index},
+		paths.ShellViteConfig:                        {index},
+		filepath.Join(p.DesktopDir, "tsconfig.json"): {`"@wailsio/runtime": ["./runtime.ts"]`},
+		filepath.Join(p.DesktopDir, "runtime.ts"):    {`from "` + testRuntime + `/create.js"`, `from "` + testRuntime + `/cancellable.js"`},
 	} {
 		raw, err := os.ReadFile(file)
 		if err != nil {
@@ -460,7 +463,7 @@ func TestDesktopSource(t *testing.T) {
 	}
 }
 
-func TestCopyUIWritesTheSharedFrontendAndRemovesWhatItLacks(t *testing.T) {
+func TestCopyFilesWritesTheSharedFrontendAndRemovesWhatItLacks(t *testing.T) {
 	dir := t.TempDir()
 	stale := filepath.Join(dir, "components", "Gone.vue")
 	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
@@ -469,7 +472,7 @@ func TestCopyUIWritesTheSharedFrontendAndRemovesWhatItLacks(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyUI(dir); err != nil {
+	if err := copyFiles(ui.Files, dir); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"style.css", "themes.ts", "components/SidePanel.vue", "components/button/Button.vue", "lib/utils.ts"} {

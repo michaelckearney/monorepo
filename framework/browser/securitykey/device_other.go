@@ -2,7 +2,7 @@
 
 package securitykey
 
-// Devices are the security keys plugged in: none this build can reach.
-func Devices() ([]Device, error) {
+// localDevices are the security keys plugged in: none this build can reach.
+func localDevices() ([]Device, error) {
 	return nil, ErrNoUSB
 }

@@ -6,21 +6,12 @@ import type { State, Task } from "./types";
 import { Button } from "@ui/components/button";
 import TaskRow from "@/components/TaskRow.vue";
 import DetailPanel from "@/components/DetailPanel.vue";
-import Connect from "@/components/Connect.vue";
 import { KIND_ACTOR, rank } from "./actors";
 import { usePoll } from "./poll";
 
 const empty: State = { repo: "", feeds: {}, agents: [], tasks: [], projects: [], started: "" };
 const state = usePoll(() => Harness.State(), empty, 1000);
 const fixture = usePoll(() => Harness.Fixture(), "", 60_000);
-// The harness's address, which a dev build has from its fixture.
-const address = usePoll(() => Harness.Address(), "", 60_000);
-const connecting = ref(false);
-function connected(a: string) {
-  address.value.value = a;
-  connecting.value = false;
-  void state.reload();
-}
 
 const platforms = [
   { id: "messaging", name: "Messaging", icon: MessagesSquare },
@@ -98,23 +89,14 @@ function key(e: KeyboardEvent) {
     <header class="top">
       <h1>Harness</h1>
       <span class="repo">{{ state.value.value.repo }}</span>
-      <span v-if="state.error.value && address.value.value" class="err">{{ state.error.value }}</span>
-      <Button v-if="!fixture.value.value && address.value.value && !connecting" variant="ghost" size="sm" class="addr" @click="connecting = true">
-        {{ address.value.value }}
-      </Button>
+      <span v-if="state.error.value" class="err">{{ state.error.value }}</span>
       <nav v-if="fixture.value.value" class="sites">
         <span class="lbl">Dev</span>
         <Button as="a" :href="fixture.value.value" variant="outline" size="sm">The fixture's story</Button>
       </nav>
     </header>
 
-    <Connect
-      v-if="!fixture.value.value && (connecting || (!address.value.value && !address.error.value && state.error.value))"
-      :address="address.value.value"
-      @connected="connected"
-      @cancel="connecting = false"
-    />
-    <main v-else :class="{ 'with-detail': current, dragging }" :style="{ '--dw': width + 'px' }">
+    <main :class="{ 'with-detail': current, dragging }" :style="{ '--dw': width + 'px' }">
       <section class="col left">
         <div class="colh">Platforms</div>
         <div v-for="p in platforms" :key="p.id" class="box">
@@ -183,7 +165,7 @@ function key(e: KeyboardEvent) {
 
 <style scoped>
 .shell {
-  height: 100vh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--muted);
@@ -209,10 +191,6 @@ function key(e: KeyboardEvent) {
 .err {
   color: var(--destructive);
   font-size: var(--text-small);
-}
-.addr {
-  margin-left: auto;
-  color: var(--muted-foreground);
 }
 .sites {
   margin-left: auto;

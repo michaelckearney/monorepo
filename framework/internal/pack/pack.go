@@ -1,12 +1,11 @@
 // Package pack makes a build's apps into release assets: each app zipped,
-// each other file copied, named for its platform, and SHA256SUMS.
+// each other file copied, named for the app and its platform. The release
+// lists every asset's SHA-256 in its SHA256SUMS, which the desktop app
+// checks an update against.
 package pack
 
 import (
 	"archive/zip"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,12 +16,11 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/project"
 )
 
-// Pack makes each target a release asset, in build/release/, and writes
-// their SHA256SUMS:
+// Pack makes each target a release asset, in build/release/:
 //
-//	build/darwin-arm64/Harbor Dev.app  ->  harbor-dev-darwin-arm64.zip
-//	build/linux-amd64/harbor           ->  harbor-linux-amd64
-//	build/windows-amd64/harbor.exe     ->  harbor-windows-amd64.exe
+//	build/darwin-arm64/Harbor Dev.app  ->  harbor-dev-desktop-darwin-arm64.zip
+//	build/linux-amd64/harbor           ->  harbor-desktop-linux-amd64
+//	build/windows-amd64/harbor.exe     ->  harbor-desktop-windows-amd64.exe
 func Pack(root string, targets []string) ([]string, error) {
 	dir := filepath.Join(root, "build", "release")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -34,7 +32,7 @@ func Pack(root string, targets []string) ([]string, error) {
 		platform := filepath.Base(filepath.Dir(src))
 		base := filepath.Base(src)
 		ext := filepath.Ext(base)
-		name := project.Slug(strings.TrimSuffix(base, ext)) + "-" + platform
+		name := project.Slug(strings.TrimSuffix(base, ext)) + "-desktop-" + platform
 		var err error
 		switch ext {
 		case ".app":
@@ -50,34 +48,7 @@ func Pack(root string, targets []string) ([]string, error) {
 		assets = append(assets, filepath.Join(dir, name))
 	}
 	sort.Strings(assets)
-	sums, err := sha256sums(assets)
-	if err != nil {
-		return nil, err
-	}
-	path := filepath.Join(dir, "SHA256SUMS")
-	if err := os.WriteFile(path, []byte(sums), 0o644); err != nil {
-		return nil, err
-	}
-	return append(assets, path), nil
-}
-
-// sha256sums is the shasum -a 256 listing of files, by base name.
-func sha256sums(files []string) (string, error) {
-	var b strings.Builder
-	for _, f := range files {
-		in, err := os.Open(f)
-		if err != nil {
-			return "", err
-		}
-		h := sha256.New()
-		_, err = io.Copy(h, in)
-		in.Close()
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&b, "%s  %s\n", hex.EncodeToString(h.Sum(nil)), filepath.Base(f))
-	}
-	return b.String(), nil
+	return assets, nil
 }
 
 // zipDir zips the folder src, as its own name at the top of the archive,

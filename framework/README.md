@@ -1,9 +1,12 @@
 # desktop
 
-The desktop framework: desktop apps with a Go backend and a Vue +
-TypeScript frontend, on [Wails v3](https://v3.wails.io/). A project holds
-only the app. The framework owns everything else: the main package, Wails,
-the generated bindings, and the Vite and TypeScript configuration.
+The desktop framework: apps with a Go backend and a Vue + TypeScript
+frontend. An app is a server and its clients: the server runs the backend
+and serves the frontend, and the desktop app, a window on
+[Wails v3](https://v3.wails.io/), shows a server's UI, on this computer or
+another. A project holds only the app. The framework owns everything else:
+the main package, the server, the desktop shell, the generated bindings,
+and the Vite and TypeScript configuration. `docs/server.md` is the design.
 
 The goal is a surface small enough that an agent, including one on a
 non-frontier model, has few ways to get it wrong.
@@ -94,6 +97,7 @@ menu:                     # optional; see The menu
   Notes:
     - New note: { key: CmdOrCtrl+N, event: new-note }
 browser: true             # optional; see The browser
+local: false              # optional; see The server and the desktop app
 ```
 
 `id` is how the operating system tells apps apart: macOS keeps an app's
@@ -167,14 +171,26 @@ func Services() []desktop.Service {
 Every exported method of a service can be called from the frontend. The
 backend imports `harness`, never Wails.
 
+The backend may also export two functions, which the generated main calls:
+
+```go
+// Routes adds the app's own HTTP routes to its server, such as a webhook.
+// They are outside the token: the app checks its own callers.
+func Routes(mux *http.ServeMux)
+
+// Command runs a command-line verb of the app's own, before the app
+// starts, and says whether it was one. Harness's start is one.
+func Command(args []string) (code int, ok bool)
+```
+
 ### `frontend/`
 
 An `index.html` that loads your Vue app, and its source in `src/`. The
 `package.json` at the root must list `vue`, `vite`, and
 `@vitejs/plugin-vue`. Desktop tells you the command to run if one is
-missing. Don't install `@wailsio/runtime`: desktop builds it from the
-source in the Wails module it pins, so it always matches the Go side, and
-`import { Browser } from "@wailsio/runtime"` resolves to that.
+missing. Don't install `@wailsio/runtime`: it resolves to desktop's own
+runtime, which calls the app's services over a WebSocket to the server
+that served the page, and the bindings use it.
 
 Services are imported from `@backend`:
 
@@ -223,6 +239,63 @@ theme in use is kept is the app's, which passes it in and saves what they
 give back. It is a copy rather than a link, so its imports of npm packages
 find the project's `node_modules`; an app that uses a part lists the
 packages it imports (`reka-ui`, `lucide-vue-next`, `markdown-it`, …).
+
+## The server and the desktop app
+
+An app is a server and its clients. The server runs the backend's services
+and serves the frontend, its calls and events over one WebSocket,
+`/desktop/socket`. A browser can use it as it is. The desktop app is a
+window that shows one server's UI at a time, with native features for it.
+
+```
+ desktop app (shell) ──┐
+                       ├──► server: services, events, the UI, Routes
+ a browser ────────────┘      (this computer, or another)
+```
+
+**Running the server alone.** `<app> serve -addr 127.0.0.1:7400` serves it
+with no window, on any machine, with no token: put it behind something
+that controls who reaches it, such as a tailnet. Without `-addr` it takes
+the address in the file `address` in the data folder. A headless server
+keeps its data in `serve/<mode>` in the data folder.
+
+**The desktop app.** The first launch offers to run on this computer or
+to connect to a server. After that the window shows the selected server's
+UI, under a bar with the picker, which switches servers. Settings, in the
+menu or the picker, add and remove them. A server that can't be reached
+gets a page of its own, with its address and why. The server on this
+computer runs in the app's own process, on a port only it knows, behind a
+token. `local: false` in `project.yaml` leaves "this computer" out, as
+Harness does: its app only connects to a harness that runs on a host.
+
+The bar takes the top 32 pixels of the page: fill the window with
+`height: 100%`, as `@ui`'s styles do, not with `100vh`.
+
+**The bridge.** A server's page asks the desktop app for what a browser
+can't do, through `@desktop`. In a plain browser each one fails, or does
+without, as said:
+
+| `@desktop` | what it does |
+|---|---|
+| `onMenu` | the app's menu items (see The menu) |
+| `openLinksInBrowser` | links open in your browser (see Links); in a browser, in a new tab |
+| `pickFiles` | the system's dialog; the files are uploaded to the server, and the UI gets each one's `id`, which `desktop.Upload(id)` opens |
+| `saveFile` | a file the server offers, by `desktop.Offer`, saved where you choose |
+| `notify` | a notification |
+| `copyText`, `pasteText` | the clipboard |
+
+Only the page of the server shown may use it, not an iframe inside it: the
+app gives each page load a secret, and drops a message without it.
+
+**Who called.** A service method that takes a `context.Context` first gets
+one for the call, and `desktop.Client(ctx)` is the page load it came from:
+one window or browser tab. Each sees its own live queries.
+
+**Updates.** A release build of the default mode looks for a newer release
+of its project every hour, in the repository it was built from: the newest
+tagged `<project>/v<version>`, its `<project>-desktop-<os>-<arch>` asset,
+checked against the release's `SHA256SUMS`. Once it has one, the bar says
+so, with Restart.
 
 ## Data and the database
 
@@ -397,7 +470,8 @@ vi.mock("@desktop", () => ({
 A link in the app leads out of it. Call `openLinksInBrowser` once, in
 `main.ts`, and every link opens in your browser, never in the app's window,
 whoever made it: a component, a page, or Markdown. The middle button and
-`window.open` do too, and a link with `download` saves its file.
+`window.open` do too, and a link with `download` saves its file. In a
+plain browser, each link opens in a new tab.
 
 ```ts
 import { openLinksInBrowser } from "@desktop";
@@ -593,20 +667,24 @@ what it built, and then fails, naming each platform that did not build and
 why.
 
 It is a production build: the frontend is built by Vite once per mode and
-embedded in every platform's binary. The app is compiled without cgo, using
-Wails' purego backend, so every platform builds from any machine, with
-nothing but Go. Wails calls that backend experimental. Builds are not
-signed, so macOS will warn on any Mac other than the one that built it; an
-arm64 macOS build has the ad-hoc signature Go gives it, which it needs to
-start at all.
+embedded in every platform's binary, with the desktop shell's own. The app
+is compiled without cgo, using Wails' purego backend, so every platform
+builds from any machine, with nothing but Go. Wails calls that backend
+experimental. Each macOS app is signed ad hoc, with a pinned `rcodesign`,
+which runs on Linux too: with no Apple certificate, so macOS asks the
+first time you open it (right-click, Open), but sealed, so it can update
+itself.
 
 The version is the harness's: it comes from git, from the project's latest
 release tag and the pull requests merged since that changed its folder
 (see Releasing), such as `0.5.0` on the tagged commit and
 `0.5.0-dev.abc1234` anywhere else. macOS and Windows show only the numbers,
 `0.5.0`. Each build is also packed as a release asset in `build/release/`:
-a macOS `.app` zipped, such as `harbor-darwin-arm64.zip`, each other build
-copied, and `SHA256SUMS`, which `harness release` publishes.
+a macOS `.app` zipped, such as `harbor-desktop-darwin-arm64.zip`, and each
+other build copied, such as `harbor-desktop-linux-amd64`. The release lists
+every asset's SHA-256 in its `SHA256SUMS`. The build knows the repository
+it is released from, from `GITHUB_REPOSITORY` or git's `origin`, where the
+app looks for updates.
 
 The built app keeps its data in `data/<mode>` in `data` from `project.yaml` (under `framework:`),
 and its binary carries that platform's dependencies (see Dependencies).
@@ -655,10 +733,10 @@ attempt can use a name that is there. Elements are found by what a person
 reads: text, labels, and `aria-label`s. An element with none of these cannot
 be found again in the replay, and desktop warns when one is used.
 
-Recording uses the same server build of the app as the e2e tests, so the
-operating system's own menus and file dialogs are not part of it. The app
-starts with a new data folder, which `restart` keeps; the replay starts with
-another. Playwright CLI and its WebKit are installed into `~/.desktop/` on
+Recording drives the app's server, `<app> serve`, in a browser, as the
+e2e tests do, so the operating system's own menus and file dialogs are not
+part of it. The app starts with a new data folder, which `restart` keeps;
+the replay starts with another. Playwright CLI and its WebKit are installed into `~/.desktop/` on
 first use; the project gets no new files or packages.
 
 ## `harness test`
@@ -799,11 +877,15 @@ internal/pack/       the release assets of a build
 internal/gitversion/ the version from the last tag and the pull request titles since
 internal/icon/       the app's icon as an .icns and as Windows resources
 internal/cli/        `harness cli`: builds cli/ and runs it
-internal/pin/        the Wails version and the Chromium desktop is built against
+internal/pin/        the Wails version, and the Chromium and rcodesign desktop pins
+internal/server/     the app's server: calls, the socket, events, the token, files
+internal/shell/      the desktop app: the window, servers, the bridge, updates
+shell/               the desktop app's own pages: welcome, settings, unreachable
 internal/services/   the Wails services of desktop's optional packages
 internal/version/    the framework's version
 browser/             headless Chromium for an app with browser: true
 ```
 
 The command does not link Wails. Only the generated app does, so the
-framework needs no GTK or WebKit headers.
+framework needs no GTK or WebKit headers. The server uses Wails only for
+its service types; it serves with net/http.

@@ -26,6 +26,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/generate"
 	"github.com/michaelckearney/monorepo/framework/internal/gitversion"
 	"github.com/michaelckearney/monorepo/framework/internal/icon"
+	"github.com/michaelckearney/monorepo/framework/internal/pin"
 	"github.com/michaelckearney/monorepo/framework/internal/project"
 	"github.com/michaelckearney/monorepo/framework/internal/steps"
 )
@@ -96,7 +98,11 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 		return nil, err
 	}
 	defer generate.EmptyEmbeddedDeps(paths)
-
+	steps.Logf("building the desktop shell")
+	if err := steps.ViteShellBuild(ctx, p, paths); err != nil {
+		return nil, err
+	}
+	releases := releasesRepo(ctx, root)
 	var targets, failed []string
 	for _, name := range p.Config.ModeNames() {
 		mode := p.Config.Mode(name)
@@ -125,7 +131,13 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				steps.Logf("building the backend (%s, %s)", name, platform)
-				target, err := buildTarget(ctx, p, paths, mode, version, platform, art, out)
+				// Only the default mode updates itself: the release's
+				// desktop app is that mode's.
+				repo := ""
+				if name == p.Config.DefaultMode {
+					repo = releases
+				}
+				target, err := buildTarget(ctx, p, paths, mode, version, repo, platform, art, out)
 				results[i] = result{target, err}
 			}()
 		}
@@ -155,6 +167,27 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 	return targets, nil
 }
 
+// releasesRepo is the GitHub repository the app's releases are in, such as
+// owner/monorepo, which the desktop app looks in for a newer version of
+// itself: GITHUB_REPOSITORY, as CI sets it, or else where git's origin
+// points. With neither, the app never looks.
+func releasesRepo(ctx context.Context, root string) string {
+	if r := os.Getenv("GITHUB_REPOSITORY"); r != "" {
+		return r
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	u := strings.TrimSuffix(strings.TrimSpace(string(out)), ".git")
+	for _, prefix := range []string{"https://github.com/", "git@github.com:", "ssh://git@github.com/"} {
+		if r, ok := strings.CutPrefix(u, prefix); ok {
+			return r
+		}
+	}
+	return ""
+}
+
 // art is a mode's icon, in each form a platform reads it.
 type art struct {
 	img  image.Image
@@ -178,7 +211,7 @@ func loadIcon(mode project.Mode) (art, error) {
 // beside it so the module's relative replaces still hold, which it removes
 // after: the copy embeds this platform's downloads, and another platform's
 // build may be running in its own copy at the same time.
-func buildTarget(ctx context.Context, p *project.Project, paths generate.Paths, mode project.Mode, version, platform string, a art, out string) (string, error) {
+func buildTarget(ctx context.Context, p *project.Project, paths generate.Paths, mode project.Mode, version, releases, platform string, a art, out string) (string, error) {
 	goos, goarch, _ := strings.Cut(platform, "/")
 	own := paths
 	own.AppDir = paths.AppDir + "-" + goos + "-" + goarch
@@ -200,7 +233,8 @@ func buildTarget(ctx context.Context, p *project.Project, paths generate.Paths, 
 		}
 	}
 	bin := steps.AppBinary(paths, mode, "-"+goos+"-"+goarch)
-	build := steps.Build{Mode: mode, Tags: []string{"production"}, Release: true, Platform: platform}
+	build := steps.Build{Mode: mode, Tags: []string{"production"}, Release: true, Platform: platform,
+		Version: version, Releases: releases, Project: filepath.Base(p.Root)}
 	if err := steps.GoBuild(ctx, p, own.AppDir, bin, build); err != nil {
 		return "", err
 	}
@@ -210,7 +244,11 @@ func buildTarget(ctx context.Context, p *project.Project, paths generate.Paths, 
 	}
 	switch goos {
 	case "darwin":
-		return bundle(mode, version, bin, dir, a.icns)
+		app, err := bundle(mode, version, bin, dir, a.icns)
+		if err != nil {
+			return "", err
+		}
+		return app, sign(ctx, app)
 	case "windows":
 		target := filepath.Join(dir, project.Slug(mode.Name)+".exe")
 		return target, os.Rename(bin, target)
@@ -218,6 +256,31 @@ func buildTarget(ctx context.Context, p *project.Project, paths generate.Paths, 
 		target := filepath.Join(dir, project.Slug(mode.Name))
 		return target, os.Rename(bin, target)
 	}
+}
+
+// sign signs a macOS app ad hoc, with rcodesign, which runs on Linux too:
+// with no certificate, but sealed, as macOS needs to run it on Apple
+// silicon and to keep its settings and permissions from one version to the
+// next.
+func sign(ctx context.Context, app string) error {
+	d, ok := pin.Rcodesign[deps.Platform()]
+	if !ok {
+		return steps.Fail("harness build can't sign a macOS app on %s", deps.Platform())
+	}
+	dir, err := deps.Pinned(ctx, "rcodesign", d)
+	if err != nil {
+		return err
+	}
+	bins, _ := filepath.Glob(filepath.Join(dir, "*", "rcodesign"))
+	if len(bins) == 0 {
+		return steps.Fail("the rcodesign download in %s has no rcodesign", dir)
+	}
+	out, err := exec.CommandContext(ctx, bins[0], "sign", app).CombinedOutput()
+	if err != nil {
+		os.Stderr.Write(out)
+		return steps.Fail("could not sign %s; see rcodesign's output above", filepath.Base(app))
+	}
+	return nil
 }
 
 // copyApp copies the app's folder, from to to, all but its embedded

@@ -62,13 +62,12 @@ type Server struct {
 	wake     chan struct{}
 }
 
-// Start reads harness.yaml in dir, mirrors the repo, and serves until ctx
-// ends. On the way out it stops its running sessions; their tasks are
-// queued again on the next start.
-func Start(ctx context.Context, dir string) error {
+// New reads harness.yaml in dir, mirrors the repo, and loads what the last
+// run left in its storage. Listen and Run then serve it.
+func New(ctx context.Context, dir string) (*Server, error) {
 	h, err := config.LoadHost(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s := &Server{
 		host:     h,
@@ -86,14 +85,14 @@ func Start(ctx context.Context, dir string) error {
 		s.msg = slack.New(h.Messaging.API, s.secret)
 	case "discord":
 		if h.Messaging.Server == "" {
-			return fmt.Errorf("harness.yaml: messaging.server is missing; it is the Discord server's id")
+			return nil, fmt.Errorf("harness.yaml: messaging.server is missing; it is the Discord server's id")
 		}
 		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, s.secret)
 	default:
-		return fmt.Errorf("harness.yaml: messaging platform %q is not supported; use discord or slack", h.Messaging.Platform)
+		return nil, fmt.Errorf("harness.yaml: messaging platform %q is not supported; use discord or slack", h.Messaging.Platform)
 	}
 	if h.Issues.Platform != "github" || h.Git.Platform != "github" {
-		return fmt.Errorf("harness.yaml: the issues and git platforms must be github for now")
+		return nil, fmt.Errorf("harness.yaml: the issues and git platforms must be github for now")
 	}
 	gh := github.New(h.Git.API, h.Git.Remote, h.Repo, s.secret)
 	s.issues, s.git = gh, gh
@@ -103,17 +102,14 @@ func Start(ctx context.Context, dir string) error {
 
 	for _, d := range []string{"clones", "agents/harness", "caches", "sessions"} {
 		if err := os.MkdirAll(filepath.Join(h.Storage, d), 0o755); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := writeGitWrapper(filepath.Join(h.Storage, "agents", "harness", "git")); err != nil {
-		return err
-	}
-	if err := installClient(filepath.Join(h.Storage, "agents", "harness", "harness")); err != nil {
-		return err
+		return nil, err
 	}
 	if s.db, err = openStore(filepath.Join(h.Storage, "state.db")); err != nil {
-		return err
+		return nil, err
 	}
 	// A harness that was killed leaves its containers and clones behind.
 	s.rt.StopAll(s.label)
@@ -122,55 +118,60 @@ func Start(ctx context.Context, dir string) error {
 	s.recover()
 
 	if err := s.mirror(ctx); err != nil {
-		return err
+		s.db.db.Close()
+		return nil, err
 	}
 	if err := s.loadRepo(ctx); err != nil {
-		return err
+		s.db.db.Close()
+		return nil, err
 	}
+	return s, nil
+}
 
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", h.Port))
+// Listen opens the harness's port, from harness.yaml, on 127.0.0.1, and
+// on Linux on the containers' bridge too: the containers reach the harness
+// at the bridge's gateway, and only they are on that network.
+func (s *Server) Listen() ([]net.Listener, error) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", s.host.Port))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.port = ln.Addr().(*net.TCPAddr).Port
-	srv := &http.Server{Handler: s.routes()}
-	// On Linux the containers reach the harness at the bridge's gateway,
-	// and only they are on that network.
 	gw, err := s.rt.Gateway()
 	if err != nil {
-		return err
+		ln.Close()
+		return nil, err
 	}
-	if gw != "" {
-		gln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", gw, s.port))
-		if err != nil {
-			return err
-		}
-		go srv.Serve(gln)
+	if gw == "" {
+		return []net.Listener{ln}, nil
 	}
+	gln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", gw, s.port))
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return []net.Listener{ln, gln}, nil
+}
+
+// Run runs the control plane, once Listen has opened its port, until ctx
+// ends. On the way out it stops its running sessions; their tasks are
+// queued again on the next start.
+func (s *Server) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() { defer wg.Done(); s.schedule(ctx) }()
 	go func() { defer wg.Done(); s.timers(ctx) }()
 	go func() { defer wg.Done(); s.poll(ctx) }()
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(sctx)
-	}()
 	if l, ok := s.msg.(platform.Listener); ok {
 		wg.Add(1)
 		go func() { defer wg.Done(); l.Listen(ctx, s.handle, s.press) }()
 	}
 	go s.reconcile(ctx)
 	s.poke()
-	log.Printf("harness: serving %s on http://127.0.0.1:%d, storage %s", h.Repo, s.port, h.Storage)
-	if err := srv.Serve(ln); err != http.ErrServerClosed {
-		return err
-	}
+	log.Printf("harness: serving %s on http://127.0.0.1:%d, storage %s", s.host.Repo, s.port, s.host.Storage)
+	<-ctx.Done()
 	wg.Wait()
 	s.shutdown()
-	return nil
 }
 
 // recover loads state.db. A task that was running when the harness last
@@ -300,18 +301,18 @@ func (s *Server) loadRepo(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) routes() http.Handler {
-	mux := http.NewServeMux()
+// Routes are what the harness serves over HTTP, beside the desktop app's
+// own: its state, for the launcher, which waits for an idle moment to
+// update it, Slack's webhooks, the commands bots call from their
+// containers, and the provider proxy.
+func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, s.state())
+		writeJSON(w, s.State())
 	})
-	mux.HandleFunc("GET /api/items/{n}", s.item)
-	mux.HandleFunc("GET /api/asset", s.asset)
 	mux.HandleFunc("POST /webhooks/slack", s.slackWebhook)
 	mux.HandleFunc("GET /cmd", s.listCommands)
 	mux.HandleFunc("POST /cmd/{name}", s.command)
 	mux.HandleFunc("/provider/{agent}/{path...}", s.proxy)
-	return mux
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -365,13 +366,15 @@ func (s *Server) timers(ctx context.Context) {
 	}
 }
 
-// installClient puts this binary where containers find the harness client,
-// on Linux, where the containers run the same build. Elsewhere the client is
-// built for Linux and put there by whoever starts the harness: the fixture.
-func installClient(path string) error {
+// InstallClient puts this binary where containers find the harness client,
+// on Linux, where the containers run the same build: harness start calls
+// it. Elsewhere the client is built for Linux and put there by whoever
+// starts the harness: the fixture.
+func (s *Server) InstallClient() error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
+	path := filepath.Join(s.host.Storage, "agents", "harness", "harness")
 	self, err := os.Executable()
 	if err != nil {
 		return err

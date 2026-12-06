@@ -31,7 +31,12 @@ func init() { deps.Logf = Logf }
 // copy of Vue resolved from somewhere else is a bug that shows up only at
 // runtime. @wailsio/runtime is not one of them: desktop builds it from the
 // pinned Wails module's source. See WailsRuntime.
-var RunPackages = []string{"vue", "vite", "@vitejs/plugin-vue"}
+//
+// The desktop shell's own frontend is built with the project's packages too,
+// and uses @ui, so it needs what @ui's button and input do, and Tailwind.
+var RunPackages = []string{"vue", "vite", "@vitejs/plugin-vue",
+	"tailwindcss", "@tailwindcss/postcss", "tw-animate-css", "reka-ui", "class-variance-authority",
+	"clsx", "tailwind-merge", "@vueuse/core", "lucide-vue-next"}
 
 func Fail(format string, args ...any) error {
 	return &project.Error{Msg: fmt.Sprintf(format, args...)}
@@ -186,9 +191,13 @@ type Build struct {
 	// Mode is the mode the app is built in.
 	Mode project.Mode
 	Tags []string
-	// Server builds the app as an HTTP server instead of a window. The e2e
-	// tests drive it from a browser.
-	Server bool
+	// Version is the build's version, which the app reports, and which the
+	// desktop app compares with the newest release.
+	Version string
+	// Releases is the GitHub repository the desktop app looks for its
+	// releases in, such as owner/monorepo, and Project the project's name
+	// there; see appstate.
+	Releases, Project string
 	// Release strips debug information and local paths from the binary.
 	Release bool
 	// Platform is what the app is built for, such as windows/arm64, or ""
@@ -199,16 +208,13 @@ type Build struct {
 // GoBuild compiles the app to out. A failure prints the compiler's output and
 // returns an error that says which contract was broken when it can tell.
 func GoBuild(ctx context.Context, p *project.Project, appDir, out string, b Build) error {
-	tags := append([]string{generate.ModeTag(b.Mode.Mode)}, b.Tags...)
-	if b.Server {
-		tags = append([]string{"server"}, tags...)
-	} else {
-		tags = append([]string{"purego"}, tags...)
-	}
+	tags := append([]string{"purego", generate.ModeTag(b.Mode.Mode)}, b.Tags...)
 	// The data folder and mode are linked in rather than set by the
 	// generated main, so they are in place before any of the backend's
 	// package initializers run.
-	ldflags := fmt.Sprintf("-X '%s.DataDefault=%s' -X '%s.Mode=%s'", appstateImport, b.Mode.Data, appstateImport, b.Mode.Mode)
+	ldflags := fmt.Sprintf("-X '%s.DataDefault=%s' -X '%s.Mode=%s' -X '%s.Version=%s' -X '%s.Releases=%s' -X '%s.Project=%s'",
+		appstateImport, b.Mode.Data, appstateImport, b.Mode.Mode, appstateImport, b.Version,
+		appstateImport, b.Releases, appstateImport, b.Project)
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return err
 	}
@@ -218,7 +224,7 @@ func GoBuild(ctx context.Context, p *project.Project, appDir, out string, b Buil
 		ldflags = "-s -w " + ldflags
 	}
 	goos, goarch, _ := strings.Cut(b.Platform, "/")
-	if goos == "windows" && !b.Server {
+	if goos == "windows" {
 		// A window app, with no console window of its own.
 		ldflags = "-H windowsgui " + ldflags
 	}
@@ -340,20 +346,39 @@ func ViteBuild(ctx context.Context, p *project.Project, paths generate.Paths, mo
 	return nil
 }
 
-// BuildServer builds the frontend and a production server build of the app
-// in mode, the form a browser can drive, and returns the binary's path. The
-// e2e tests and recordings run this build.
+// ViteShellBuild builds the desktop shell's own frontend into
+// .desktop/app/shell, where the Go build embeds it from.
+func ViteShellBuild(ctx context.Context, p *project.Project, paths generate.Paths) error {
+	cmd := exec.CommandContext(ctx, filepath.Join(p.Root, "node_modules", ".bin", "vite"),
+		"build", "--config", paths.ShellViteConfig, "--logLevel", "warn")
+	cmd.Dir = paths.ShellDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		PrintBlock("[vite] ", out)
+		return Fail("the desktop shell's frontend did not build; see the errors above")
+	}
+	return nil
+}
+
+// BuildServer builds the frontend and a production build of the app in
+// mode, and returns the binary's path. The e2e tests and recordings run it
+// as `<app> serve`, the server alone, and drive its UI from a browser.
 func BuildServer(ctx context.Context, p *project.Project, paths generate.Paths, mode project.Mode) (string, error) {
 	Logf("building the frontend (%s)", mode.Mode)
 	if err := ViteBuild(ctx, p, paths, mode); err != nil {
 		return "", err
 	}
 	Logf("building the backend (%s)", mode.Mode)
-	bin := AppBinary(paths, mode, "-server")
-	if err := GoBuild(ctx, p, paths.AppDir, bin, Build{Mode: mode, Server: true, Tags: []string{"production"}}); err != nil {
+	bin := AppBinary(paths, mode, "-serve")
+	if err := GoBuild(ctx, p, paths.AppDir, bin, Build{Mode: mode, Tags: []string{"production"}}); err != nil {
 		return "", err
 	}
 	return bin, nil
+}
+
+// ServeArgs are the arguments that start an app built by BuildServer as the
+// server alone, on 127.0.0.1 at port.
+func ServeArgs(port int) []string {
+	return []string{"serve", "-addr", fmt.Sprintf("127.0.0.1:%d", port)}
 }
 
 // AppBinary is where an app build in mode goes. It is named after the app

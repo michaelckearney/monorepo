@@ -125,6 +125,10 @@ func (r *runner) open(ctx context.Context, key, name string, p *project.Project,
 		return nil, err
 	}
 	c.appBin = steps.AppBinary(c.paths, mode, "")
+	steps.Logf("building the desktop shell's frontend")
+	if err := steps.ViteShellBuild(ctx, p, c.paths); err != nil {
+		return nil, err
+	}
 	steps.Logf("building the backend (%s)", mode.Mode)
 	if err := steps.GoBuild(ctx, p, c.paths.AppDir, c.appBin, steps.Build{Mode: mode}); err != nil {
 		return nil, err
@@ -163,7 +167,10 @@ func (r *runner) startApp() error {
 	cmd.Dir = c.root
 	// .desktop/data/<mode> persists between restarts, so the app behaves as
 	// it would for a user, without touching the user's real data folder.
-	cmd.Env = append(os.Environ(), "FRONTEND_DEVSERVER_URL="+c.viteURL)
+	// With the Vite dev server's address, the desktop app runs its server
+	// on this computer, with the UI from Vite, hot reload and all, and
+	// shows it.
+	cmd.Env = append(os.Environ(), appstate.EnvVite+"="+c.viteURL)
 	cmd.Env = append(cmd.Env, steps.AppEnv(c.paths, r.dataDir(c))...)
 	if c.label != "" {
 		cmd.Env = append(cmd.Env, appstate.EnvRun+"="+c.label)
