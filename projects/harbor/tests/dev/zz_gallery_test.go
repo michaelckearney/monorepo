@@ -54,7 +54,7 @@ func openOpenAIForm(t *testing.T, page playwright.Page) playwright.Locator {
 // newDashboard opens the editor for a new dashboard, fills it in, and saves.
 func newDashboard(t *testing.T, page playwright.Page, name, code string) {
 	t.Helper()
-	click(t, role(page, "button", "New dashboard"))
+	click(t, newDashboardButton(page))
 	e2e.Do(t, page.GetByLabel("Dashboard name").Fill(name))
 	replaceCode(t, page, "Dashboard code", code)
 	click(t, role(page, "button", "Save"))
@@ -217,13 +217,13 @@ func TestEditor(t *testing.T) {
 	})
 	t.Run("newDashboard", func(t *testing.T) {
 		page := e2e.Open(t)
-		click(t, role(page, "button", "New dashboard"))
+		click(t, newDashboardButton(page))
 		e2e.Expect(t, heading(page, "New dashboard")).ToBeVisible()
 		e2e.Expect(t, page.GetByLabel("Dashboard name")).ToBeVisible()
 	})
 	t.Run("dashboardProblem", func(t *testing.T) {
 		page := e2e.Open(t)
-		click(t, role(page, "button", "New dashboard"))
+		click(t, newDashboardButton(page))
 		e2e.Do(t, page.GetByLabel("Dashboard name").Fill("Gallery line"))
 		replaceCode(t, page, "Dashboard code", "<template>\n  <p>{{ sunny </p>\n</template>\n")
 		click(t, role(page, "button", "Save"))
