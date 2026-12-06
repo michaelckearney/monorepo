@@ -44,6 +44,7 @@ const rows = computed(() =>
             v-for="n in s.needed"
             :key="n.tool"
             size="xs"
+            variant="outline"
             class="shrink-0"
             :title="n.heading"
             :disabled="signingIn !== ''"
