@@ -35,8 +35,8 @@ type message struct {
 var capabilities = []string{"openURL", "menu", "contextMenu", "clipboard", "pickFiles", "saveFile", "notify"}
 
 // message takes what a page posts. A page says hello when it loads, and the
-// shell gives it a new secret, by running code in it, which reaches only the
-// page itself, never an iframe in it. Every message after that must carry
+// shell gives it a secret, new for each page the shell loads, by running
+// code in it, which reaches only the page itself, never an iframe in it. Every message after that must carry
 // the secret. Only the shell's own page, and the page of the server it is
 // showing, get one.
 func (s *shell) message(w application.Window, raw string, origin *application.OriginInfo) {
@@ -81,7 +81,15 @@ func (s *shell) hello(origin string) {
 		s.mu.Unlock()
 		return
 	}
-	s.secret, s.own = server.NewToken(), own
+	// The page keeps its secret until the shell loads another: a second
+	// hello, as when the page reloads, gets the same one. On Linux, Wails
+	// gives an iframe's messages the page's own address, so an iframe's
+	// hello passes the check above; a new secret for it would cut off the
+	// page's calls in flight, though the iframe never sees it.
+	if s.secret == "" || s.own != own {
+		s.secret = server.NewToken()
+	}
+	s.own = own
 	secret := s.secret
 	name := s.shown.Name
 	update := s.update
@@ -413,14 +421,25 @@ func (s *shell) saveFile(raw json.RawMessage) error {
 
 // notify shows a notification from the system.
 func notify(app, title, body string) error {
+	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
 		script := fmt.Sprintf("display notification %s with title %s", appleString(body), appleString(title))
-		return exec.Command("osascript", "-e", script).Run()
+		cmd = exec.Command("osascript", "-e", script)
 	case "linux":
-		return exec.Command("notify-send", "--app-name="+app, title, body).Run()
+		cmd = exec.Command("notify-send", "--app-name="+app, title, body)
+	default:
+		return errors.New("notifications are not supported here yet")
 	}
-	return errors.New("notifications are not supported here yet")
+	// What the command says is why it failed, such as no notification
+	// service on a Linux desktop.
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%s: %s", filepath.Base(cmd.Path), msg)
+		}
+		return fmt.Errorf("%s: %w", filepath.Base(cmd.Path), err)
+	}
+	return nil
 }
 
 func appleString(s string) string {

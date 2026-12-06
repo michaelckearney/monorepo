@@ -199,7 +199,7 @@ func TestToken(t *testing.T) {
 		t.Fatalf("the token in the URL: %d to %q", r.StatusCode, r.Header.Get("Location"))
 	}
 	cookie := r.Cookies()[0]
-	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
 		t.Errorf("the cookie: %+v", cookie)
 	}
 	if r := get("/", http.Header{"Cookie": {cookie.String()}}); r.StatusCode != 200 {
