@@ -27,6 +27,7 @@ root.innerHTML='<style>'+
 '.spacer{flex:1}'+
 '.update{display:flex;align-items:center;gap:8px;color:inherit;opacity:.85}'+
 '.update button{background:#18181b;color:#fafafa;opacity:1}'+
+'.update[hidden]{display:none}'+
 '</style><div class="bar"><button class="picker" aria-label="Server"><span class="name"></span><span aria-hidden="true">▾</span></button><span class="spacer"></span><span class="update" hidden><span class="text"></span><button class="restart">Restart</button></span></div>';
 root.querySelector(".name").textContent=name;
 var up=root.querySelector(".update");
