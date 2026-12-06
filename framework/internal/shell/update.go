@@ -9,6 +9,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,6 +31,9 @@ const checkEvery = time.Hour
 func (s *shell) updates() {
 	if appstate.Releases == "" || appstate.Project == "" || appstate.Version == "" || strings.Contains(appstate.Version, "-") {
 		return
+	}
+	if exe, err := os.Executable(); err == nil {
+		sweepStaged(filepath.Dir(bundle(exe)), time.Now().Add(-checkEvery))
 	}
 	src := &releases{repo: appstate.Releases, project: appstate.Project, client: &http.Client{Timeout: time.Minute}}
 	if err := s.app.Updater.Init(updater.Config{CurrentVersion: appstate.Version, Providers: []updater.Provider{src}}); err != nil {
@@ -54,6 +59,27 @@ func (s *shell) updates() {
 			log.Printf("%s: updates: %v", s.o.Name, err)
 		}
 		time.Sleep(checkEvery)
+	}
+}
+
+// bundle is what an update replaces: the .app on macOS, else the binary.
+func bundle(exe string) string {
+	if i := strings.Index(exe, ".app/Contents/MacOS/"); i >= 0 {
+		return exe[:i+len(".app")]
+	}
+	return exe
+}
+
+// sweepStaged removes the versions Wails staged beside the app, in
+// wails-update-* folders, that were last changed before cutoff. Wails
+// removes one only in the process that staged it, so each version
+// downloaded but never restarted into was left there for good.
+func sweepStaged(dir string, cutoff time.Time) {
+	found, _ := filepath.Glob(filepath.Join(dir, "wails-update-*"))
+	for _, p := range found {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() && fi.ModTime().Before(cutoff) {
+			os.RemoveAll(p)
+		}
 	}
 }
 
