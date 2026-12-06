@@ -2,7 +2,7 @@
 //
 // Frontend unit tests live in __tests__/ directories under frontend/src and
 // end in .test.ts. Unit tests mock "@backend", and useQuery from "@desktop":
-// both call into the Wails runtime, which only exists inside the app. Anything that
+// both call the app's server, which a unit test has none of. Anything that
 // needs the real backend belongs in tests/<mode>/, the e2e suite.
 import vue from "@vitejs/plugin-vue";
 
@@ -10,7 +10,7 @@ export default {
   root: {{json .FrontendDir}},
   plugins: [vue()],
   resolve: {
-    alias: { "@wailsio/runtime": {{json .WailsRuntimeIndex}}, "@backend": {{json .BackendBindings}}, "@desktop": {{json .DesktopModule}}, "@ui": {{json .UI}}, "@": {{json .FrontendSrc}} },
+    alias: { "@wailsio/runtime": {{json .Runtime}}, "@backend": {{json .BackendBindings}}, "@desktop": {{json .DesktopModule}}, "@ui": {{json .UI}}, "@": {{json .FrontendSrc}} },
   },
   test: {
     include: ["src/**/__tests__/**/*.test.ts"],

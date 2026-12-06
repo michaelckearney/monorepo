@@ -28,11 +28,11 @@ func TestPack(t *testing.T) {
 	for _, a := range assets {
 		names = append(names, filepath.Base(a))
 	}
-	if got := strings.Join(names, " "); got != "harbor-dev-darwin-arm64.zip harbor-linux-amd64 SHA256SUMS" {
+	if got := strings.Join(names, " "); got != "harbor-desktop-linux-amd64 harbor-dev-desktop-darwin-arm64.zip" {
 		t.Errorf("assets: %s", got)
 	}
 
-	zr, err := zip.OpenReader(assets[0])
+	zr, err := zip.OpenReader(assets[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,7 @@ func TestPack(t *testing.T) {
 	if !found {
 		t.Error("the zip has no Harbor Dev.app/Contents/MacOS/harbor-dev")
 	}
-	if info, err := os.Stat(assets[1]); err != nil || info.Mode().Perm()&0o100 == 0 {
+	if info, err := os.Stat(assets[0]); err != nil || info.Mode().Perm()&0o100 == 0 {
 		t.Errorf("the Linux binary: %v, %v", info, err)
-	}
-	sums, _ := os.ReadFile(assets[2])
-	if !strings.Contains(string(sums), "  harbor-linux-amd64\n") {
-		t.Errorf("SHA256SUMS:\n%s", sums)
 	}
 }

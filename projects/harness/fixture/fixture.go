@@ -1,8 +1,8 @@
 // Package fixture is the harness's dev-mode world: one server with fake
 // Slack and GitHub APIs (with real git and real CI behind GitHub), a fake
-// model provider, a mock agent, and a sample monorepo. It starts the real
-// harness against them with the harness's own CLI: harness start, in a
-// folder with a harness.yaml. Its one page plays the story, a chain of
+// model provider, a mock agent, and a sample monorepo. It runs the real
+// harness against them, in this process, from a folder with a
+// harness.yaml, as harness start would. Its one page plays the story, a chain of
 // scenarios, step by step, beside the world log of everything that happens
 // outside the harness.
 //
@@ -11,13 +11,11 @@
 package fixture
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"embed"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -29,13 +27,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
 
 // The fixture's made-up credentials. The harness gets its own from secret
@@ -65,7 +63,8 @@ var attachments embed.FS
 type Fixture struct {
 	// URL is the fixture's page, and its APIs' base.
 	URL string
-	// Server is the harness's REST API.
+	// Server is where the harness serves its own routes, as containers and
+	// the fake Slack reach it.
 	Server string
 
 	dir      string
@@ -78,7 +77,9 @@ type Fixture struct {
 	player   *player
 
 	mu         sync.Mutex
-	harness    *exec.Cmd
+	harness    *server.Server
+	stop       context.CancelFunc
+	http       *http.Server
 	done       chan struct{}
 	firstStart string
 }
@@ -86,13 +87,14 @@ type Fixture struct {
 // Start resets dir and starts everything in it. The harness's output goes
 // to logs, line by line.
 func Start(dir string, logs io.Writer) (*Fixture, error) {
-	stopLeftovers(dir)
+	stopLeftovers()
 	os.RemoveAll(dir)
-	for _, d := range []string{"git", "host", "ci", "server/agents/harness", "server/agents/mock", "bin"} {
+	for _, d := range []string{"git", "host", "ci", "server/agents/harness", "server/agents/mock"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return nil, err
 		}
 	}
+	agent.EnableMock()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -177,27 +179,15 @@ storage: %[9]s
 		f.srv.Close()
 		return nil, err
 	}
-	s, _ := f.state()
-	f.firstStart = s.Started
+	f.firstStart = f.Harness().State().Started
 	w.add("harness", "harness", "harness start: serving alex/sample", nil, "")
 	log.Printf("fixture: %s, harness on %s", base, server)
 	return f, nil
 }
 
-// stopLeftovers stops what a fixture that was killed left running in dir:
-// its harness, and CI's containers. The harness removes its own sessions'
-// containers when it starts.
-func stopLeftovers(dir string) {
-	if raw, err := os.ReadFile(dir + ".pid"); err == nil {
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
-			signalGroup(pid, syscall.SIGTERM)
-			for i := 0; i < 50 && signalGroup(pid, 0) == nil; i++ {
-				time.Sleep(100 * time.Millisecond)
-			}
-			signalGroup(pid, syscall.SIGKILL)
-		}
-		os.Remove(dir + ".pid")
-	}
+// stopLeftovers stops CI's containers that a fixture that was killed left
+// running. The harness removes its own sessions' containers when it starts.
+func stopLeftovers() {
 	if out, err := exec.Command("docker", "ps", "-aq", "--filter", "label="+ciLabel).Output(); err == nil {
 		if ids := strings.Fields(string(out)); len(ids) > 0 {
 			exec.Command("docker", append([]string{"rm", "-f"}, ids...)...).Run()
@@ -205,62 +195,58 @@ func stopLeftovers(dir string) {
 	}
 }
 
-// startHarness runs harness start in the host folder, in a process group of
-// its own, and waits until it answers.
+// startHarness starts the harness in the host folder, as harness start
+// would, serving its own routes on its port.
 func (f *Fixture) startHarness() error {
-	cmd := exec.Command(filepath.Join(f.dir, "bin", "harness"), "start")
-	cmd.Dir = filepath.Join(f.dir, "host")
-	ownGroup(cmd)
-	out, _ := cmd.StdoutPipe()
-	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
+	ctx, stop := context.WithCancel(context.Background())
+	h, err := server.New(ctx, filepath.Join(f.dir, "host"))
+	if err != nil {
+		stop()
 		return err
 	}
-	os.WriteFile(f.dir+".pid", []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	lns, err := h.Listen()
+	if err != nil {
+		stop()
+		return err
+	}
+	mux := http.NewServeMux()
+	h.Routes(mux)
+	hs := &http.Server{Handler: mux}
+	for _, ln := range lns {
+		go hs.Serve(ln)
+	}
 	done := make(chan struct{})
-	f.mu.Lock()
-	f.harness, f.done = cmd, done
-	f.mu.Unlock()
 	go func() {
-		sc := bufio.NewScanner(out)
-		for sc.Scan() {
-			fmt.Fprintln(f.logs, "[harness]", sc.Text())
-		}
-		cmd.Wait()
+		h.Run(ctx)
 		close(done)
 	}()
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case <-done:
-			return fmt.Errorf("harness start exited; its output is above")
-		default:
-		}
-		if _, err := f.state(); err == nil {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return fmt.Errorf("harness start did not answer within a minute")
+	f.mu.Lock()
+	f.harness, f.stop, f.http, f.done = h, stop, hs, done
+	f.mu.Unlock()
+	return nil
 }
 
-// stopHarness stops the harness the way a host would: SIGTERM, then
-// SIGKILL if it takes too long.
+// stopHarness stops the harness the way a host would, and waits for it.
 func (f *Fixture) stopHarness() {
 	f.mu.Lock()
-	cmd, done := f.harness, f.done
+	stop, hs, done := f.stop, f.http, f.done
+	f.stop = nil
 	f.mu.Unlock()
-	if cmd == nil || cmd.Process == nil {
+	if stop == nil {
 		return
 	}
-	signalGroup(cmd.Process.Pid, syscall.SIGTERM)
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		signalGroup(cmd.Process.Pid, syscall.SIGKILL)
-		<-done
-	}
-	os.Remove(f.dir + ".pid")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hs.Shutdown(ctx)
+	stop()
+	<-done
+}
+
+// Harness is the harness the fixture runs, which a restart replaces.
+func (f *Fixture) Harness() *server.Server {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.harness
 }
 
 // RestartHarness stops the harness and starts it again on the same
@@ -306,17 +292,11 @@ func (f *Fixture) play(st Step, d time.Duration) error {
 }
 
 func (f *Fixture) state() (api.State, error) {
-	var s api.State
-	c := http.Client{Timeout: 5 * time.Second}
-	resp, err := c.Get(f.Server + "/api/state")
-	if err != nil {
-		return s, err
+	h := f.Harness()
+	if h == nil {
+		return api.State{}, fmt.Errorf("the harness is not running")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return s, fmt.Errorf("the harness answered %s", resp.Status)
-	}
-	return s, json.NewDecoder(resp.Body).Decode(&s)
+	return h.State(), nil
 }
 
 // waitState waits until ok holds for the harness's state.
@@ -412,23 +392,18 @@ func root() string {
 	return filepath.Dir(filepath.Dir(file))
 }
 
-// build makes the dev harness for the host, and for the containers its
-// client and the mock agent, for Linux on this machine's architecture.
+// build makes, for the containers, the harness client and the mock agent,
+// for Linux on this machine's architecture.
 func build(dir string) error {
 	for _, b := range []struct {
 		out, pkg string
-		linux    bool
 	}{
-		{filepath.Join(dir, "bin", "harness"), "./cli", false},
-		{filepath.Join(dir, "server", "agents", "harness", "harness"), "./cli", true},
-		{filepath.Join(dir, "server", "agents", "mock", "dev", "agent"), "./fixture/mockagent", true},
+		{filepath.Join(dir, "server", "agents", "harness", "harness"), "./cli"},
+		{filepath.Join(dir, "server", "agents", "mock", "dev", "agent"), "./fixture/mockagent"},
 	} {
-		cmd := exec.Command("go", "build", "-tags", "dev", "-o", b.out, b.pkg)
+		cmd := exec.Command("go", "build", "-o", b.out, b.pkg)
 		cmd.Dir = root()
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if b.linux {
-			cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH="+runtime.GOARCH)
-		}
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("building %s: %v: %s", b.pkg, err, out)
 		}

@@ -8,6 +8,9 @@ package appstate
 import (
 	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -26,6 +29,10 @@ const (
 	// EnvRun is what `harness run` runs, for the window's title: the pull
 	// request, such as "#18 Fix the sidebar · harness/17", or the branch.
 	EnvRun = "DESKTOP_RUN"
+	// EnvVite is the Vite dev server's address under harness run. The
+	// desktop app then runs its server on this computer, and shows it, and
+	// the server sends the UI's requests to Vite, hot reload and all.
+	EnvVite = "DESKTOP_VITE_URL"
 )
 
 // The environment harness test sets for the e2e tests, which package
@@ -53,7 +60,35 @@ var (
 	DataDefault string
 	// Mode is the mode the app was built in, such as dev.
 	Mode string
+	// Version is the build's version, such as 0.5.0, or 0.5.0-dev.abc1234
+	// between releases. It is empty under harness run.
+	Version string
+	// Releases is where the desktop app looks for a newer version of
+	// itself: the GitHub repository, such as owner/monorepo, whose releases
+	// are tagged <Project>/v<version>. Empty, it never looks.
+	Releases string
+	// Project is the project's name in the repository, such as harbor: the
+	// first part of its release tags and of its assets' names.
+	Project string
 )
+
+// UseServeData makes the data folder, unless the environment names one,
+// the headless server's: serve/<mode> beside the desktop app's data/<mode>,
+// so a server in the desktop app and a headless one on the same machine
+// never share a database.
+func UseServeData() {
+	if os.Getenv(EnvData) != "" || DataDefault == "" {
+		return
+	}
+	d := filepath.ToSlash(DataDefault)
+	dir := path.Join(path.Dir(path.Dir(d)), "serve", path.Base(d))
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, rest)
+		}
+	}
+	os.Setenv(EnvData, dir)
+}
 
 var (
 	mu         sync.Mutex

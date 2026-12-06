@@ -8,13 +8,17 @@ import (
 	"log"
 
 	"github.com/michaelckearney/monorepo/framework/generated"
-	"github.com/wailsapp/wails/v3/pkg/application"
 
 	backend {{printf "%q" .Backend}}
 )
 
 //go:embed all:dist
 var assets embed.FS
+
+// The desktop shell's own frontend.
+//
+//go:embed all:shell
+var shellAssets embed.FS
 
 // Empty except in harness build, which puts each dependency's download here.
 //
@@ -35,40 +39,41 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	generated.Start(m, deps)
-	app := application.New(application.Options{
-		Name:     mode.name,
-		Icon:     appIcon,
-		Services: append(backend.Services(), generated.Services()...),
-		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
-		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},
-		Linux: application.LinuxOptions{
-			ApplicationID: mode.id,
-		},
-	})
-
-	app.Menu.SetApplicationMenu(generated.Menu(mode.name, {{printf "%q" .Config.Menu.Settings}}, []generated.Submenu{
-{{- range .Config.Menu.Menus}}
-		{Title: {{printf "%q" .Title}}, Items: []generated.MenuItem{
-{{- range .Items}}
-			{Label: {{printf "%q" .Label}}, Key: {{printf "%q" .Key}}, Event: {{printf "%q" .Event}}},
-{{- end}}
-		}},
-{{- end}}
-	}))
-
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  generated.Title(mode.title),
-		Width:  {{.Config.Window.Width}},
-		Height: {{.Config.Window.Height}},
-		URL:    "/",
-	})
-
-	if err := app.Run(); err != nil {
+	ui, err := fs.Sub(assets, "dist")
+	if err != nil {
 		log.Fatal(err)
 	}
+	shell, err := fs.Sub(shellAssets, "shell")
+	if err != nil {
+		log.Fatal(err)
+	}
+	generated.Start(m, deps)
+	generated.Main(generated.App{
+		Name:     mode.name,
+		ID:       mode.id,
+		Title:    mode.title,
+		Width:    {{.Config.Window.Width}},
+		Height:   {{.Config.Window.Height}},
+		Icon:     appIcon,
+		Settings: {{printf "%q" .Config.Menu.Settings}},
+		Menus: []generated.Submenu{
+{{- range .Config.Menu.Menus}}
+			{Title: {{printf "%q" .Title}}, Items: []generated.MenuItem{
+{{- range .Items}}
+				{Label: {{printf "%q" .Label}}, Key: {{printf "%q" .Key}}, Event: {{printf "%q" .Event}}},
+{{- end}}
+			}},
+{{- end}}
+		},
+		UI:       ui,
+		ShellUI:  shell,
+		Local:    {{.Local}},
+		Services: backend.Services,
+{{- if .Routes}}
+		Routes:   backend.Routes,
+{{- end}}
+{{- if .Command}}
+		Command:  backend.Command,
+{{- end}}
+	})
 }

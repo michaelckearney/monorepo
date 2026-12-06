@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"net/http"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,11 +11,10 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
 
-// item is GET /api/items/{n}: the item's issue and pull request, read from
-// the platforms now, the files its branch changes, from the mirror, and its
-// timeline: the issue's comments with what the audit log says happened.
-func (s *Server) item(w http.ResponseWriter, r *http.Request) {
-	n, _ := strconv.Atoi(r.PathValue("n"))
+// Item is a work item's issue and pull request, read from the platforms
+// now, the files its branch changes, from the mirror, and its timeline: the
+// issue's comments with what the audit log says happened.
+func (s *Server) Item(ctx context.Context, n int) (api.Item, error) {
 	s.mu.Lock()
 	var it Item
 	found := false
@@ -27,14 +26,11 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if !found {
-		http.Error(w, "no such item", http.StatusNotFound)
-		return
+		return api.Item{}, fmt.Errorf("no item #%d", n)
 	}
-	ctx := r.Context()
 	is, err := s.issues.GetIssue(ctx, n)
 	if err != nil {
-		http.Error(w, "the issue: "+err.Error(), http.StatusBadGateway)
-		return
+		return api.Item{}, fmt.Errorf("the issue: %w", err)
 	}
 	out := api.Item{
 		Issue: api.Issue{Number: is.Number, URL: is.URL, Title: is.Title, Body: is.Body, State: is.State,
@@ -63,12 +59,11 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	if it.PR != 0 {
 		pr, err := s.prView(ctx, it)
 		if err != nil {
-			http.Error(w, "the pull request: "+err.Error(), http.StatusBadGateway)
-			return
+			return api.Item{}, fmt.Errorf("the pull request: %w", err)
 		}
 		out.PR = pr
 	}
-	writeJSON(w, out)
+	return out, nil
 }
 
 func rfc(t time.Time) string {

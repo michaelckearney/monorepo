@@ -57,7 +57,15 @@ type Config struct {
 	// IconSize pixels on a side. Load makes it an absolute path. With none,
 	// the app has the operating system's default icon.
 	Icon string `yaml:"icon"`
+	// Local, false, leaves "this computer" out of the desktop app: it then
+	// only connects to servers. With none, the desktop app can run its
+	// server on the computer it is on.
+	Local *bool `yaml:"local"`
 }
+
+// LocalServer is whether the desktop app may run the server on the
+// computer it is on.
+func (c Config) LocalServer() bool { return c.Local == nil || *c.Local }
 
 // ModeConfig is what a mode changes. Each field defaults to the top-level
 // one. Two modes with the same id would be one app to macOS, sharing its

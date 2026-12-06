@@ -1,14 +1,10 @@
-package generated
+package shell
 
 import (
 	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
-
-// MenuEvent is the Wails event a menu item sends, with the item's event name
-// as its data. onMenu in the frontend's @desktop module listens for it.
-const MenuEvent = "desktop:menu"
 
 // Submenu is one of the app's own menus from project.yaml.
 type Submenu struct {
@@ -23,13 +19,17 @@ type MenuItem struct {
 	Event string
 }
 
-// Menu is the application menu: the standard menus, with the app's own
+// menu is the application menu: the standard menus, with the app's own
 // added. A File or Help menu in project.yaml fills that standard place;
 // any other goes between View and Window, where macOS apps put theirs.
 //
 // Wails has a default menu of its own, but its Help menu opens wails.io in
 // the app's window.
-func Menu(name, settings string, menus []Submenu) *application.Menu {
+//
+// Choosing an item of the app's calls event with its event name, which the
+// shell sends to the server's page, where onMenu in @desktop hears it.
+// Servers… opens the shell's settings, where the servers are.
+func menu(name, settings string, menus []Submenu, event func(string), servers func()) *application.Menu {
 	mac := runtime.GOOS == "darwin"
 	var file, help []MenuItem
 	var others []Submenu
@@ -50,9 +50,10 @@ func Menu(name, settings string, menus []Submenu) *application.Menu {
 		app.AddRole(application.About)
 		app.AddSeparator()
 		if settings != "" {
-			addItem(app, MenuItem{Label: "Settings…", Key: "CmdOrCtrl+,", Event: settings})
-			app.AddSeparator()
+			addItem(app, MenuItem{Label: "Settings…", Key: "CmdOrCtrl+,", Event: settings}, event)
 		}
+		app.Add("Servers…").OnClick(func(*application.Context) { servers() })
+		app.AddSeparator()
 		app.AddRole(application.ServicesMenu)
 		app.AddSeparator()
 		app.AddRole(application.Hide)
@@ -63,7 +64,7 @@ func Menu(name, settings string, menus []Submenu) *application.Menu {
 	}
 
 	f := m.AddSubmenu("File")
-	addItems(f, file)
+	addItems(f, file, event)
 	if len(file) > 0 {
 		f.AddSeparator()
 	}
@@ -71,9 +72,10 @@ func Menu(name, settings string, menus []Submenu) *application.Menu {
 		f.AddRole(application.CloseWindow)
 	} else {
 		if settings != "" {
-			addItem(f, MenuItem{Label: "Settings…", Key: "CmdOrCtrl+,", Event: settings})
-			f.AddSeparator()
+			addItem(f, MenuItem{Label: "Settings…", Key: "CmdOrCtrl+,", Event: settings}, event)
 		}
+		f.Add("Servers…").OnClick(func(*application.Context) { servers() })
+		f.AddSeparator()
 		f.AddRole(application.Quit)
 	}
 
@@ -82,22 +84,22 @@ func Menu(name, settings string, menus []Submenu) *application.Menu {
 	m.AddRole(application.EditMenu)
 	m.AddRole(application.ViewMenu)
 	for _, s := range others {
-		addItems(m.AddSubmenu(s.Title), s.Items)
+		addItems(m.AddSubmenu(s.Title), s.Items, event)
 	}
 	m.AddRole(application.WindowMenu)
 	if len(help) > 0 {
-		addItems(m.AddSubmenu("Help"), help)
+		addItems(m.AddSubmenu("Help"), help, event)
 	}
 	return m
 }
 
-func addItems(m *application.Menu, items []MenuItem) {
+func addItems(m *application.Menu, items []MenuItem, event func(string)) {
 	for _, it := range items {
-		addItem(m, it)
+		addItem(m, it, event)
 	}
 }
 
-func addItem(m *application.Menu, it MenuItem) {
+func addItem(m *application.Menu, it MenuItem, event func(string)) {
 	if it.Label == "" {
 		m.AddSeparator()
 		return
@@ -106,8 +108,6 @@ func addItem(m *application.Menu, it MenuItem) {
 	if it.Key != "" {
 		item.SetAccelerator(it.Key)
 	}
-	event := it.Event
-	item.OnClick(func(*application.Context) {
-		application.Get().Event.Emit(MenuEvent, event)
-	})
+	name := it.Event
+	item.OnClick(func(*application.Context) { event(name) })
 }

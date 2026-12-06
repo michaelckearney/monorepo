@@ -12,7 +12,7 @@
     "noEmit": true,
     "types": ["vite/client"],
     "paths": {
-      "@wailsio/runtime": [{{json .WailsRuntimeIndex}}],
+      "@wailsio/runtime": ["./runtime.ts"],
       "@backend": [{{json .BackendBindingsIndex}}],
       "@desktop": ["./desktop.ts"],
       "@ui/*": ["./ui/*"],
@@ -24,7 +24,9 @@
     {{json .FrontendSrcGlobVue}},
     "./ui/**/*.ts",
     "./ui/**/*.vue",
-    "./env.d.ts",
-    {{json .WailsRuntimeGlobals}}
+    "./shell/**/*.ts",
+    "./shell/**/*.vue",
+    "./runtime.ts",
+    "./env.d.ts"
   ]
 }

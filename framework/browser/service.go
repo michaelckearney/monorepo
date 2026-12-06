@@ -8,16 +8,22 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/michaelckearney/monorepo/framework/browser/securitykey"
+	"github.com/michaelckearney/monorepo/framework/internal/server"
 	"github.com/michaelckearney/monorepo/framework/internal/services"
 )
 
 // The backend of useTab and LiveView, in the frontend's @desktop module. The
 // frontend calls Tabs by name, so its package path, type, and method names
 // are part of the contract with that module. Frames and changes to a tab go
-// to the frontend as Wails events, so no call stays open: WebKit lets the
-// app's window have only about six calls to Go open at once.
+// to the frontend as the server's events, so no call stays open.
 
-func init() { services.Add(application.NewService(live)) }
+func init() {
+	services.Add(application.NewService(live))
+	// The security keys the desktop app relays from the computer you use a
+	// remote server from.
+	server.Handle("GET /desktop/keys", securitykey.Relay())
+}
 
 // live is the service.
 var live = &Tabs{}
@@ -28,10 +34,8 @@ const (
 	frameEvent  = "desktop:browser:frame"
 	cursorEvent = "desktop:browser:cursor"
 	menuEvent   = "desktop:browser:menu"
+	copyEvent   = "desktop:browser:copy"
 )
-
-// menuName names the native menu a right-click on the page opens.
-const menuName = "desktop:browser:page-menu"
 
 // The largest scale LiveView draws a page at: a Retina screen's. More would
 // only make each frame bigger.
@@ -134,7 +138,7 @@ func (s *Tabs) Watch(id string) TabState {
 				return
 			}
 			changed = t.Changed()
-			application.Get().Event.Emit(tabEvent, stateOf(t))
+			server.Emit(tabEvent, stateOf(t))
 			select {
 			case <-t.Done():
 				return
@@ -183,7 +187,9 @@ func (s *Tabs) Show(id string, width, height, scale float64) error {
 	go func() {
 		defer close(done)
 		_ = t.screencast(ctx, width, height, scale, func(f Frame) {
-			application.Get().Event.Emit(frameEvent, FrameEvent{Tab: id, Frame: f})
+			// Only the newest frame a page has not been sent yet goes: a
+			// slow connection skips frames rather than falls behind.
+			server.EmitLatest(frameEvent+":"+id, frameEvent, FrameEvent{Tab: id, Frame: f})
 		})
 	}()
 	return nil
@@ -224,11 +230,18 @@ type CursorEvent struct {
 	Cursor string `json:"cursor"`
 }
 
-// heard takes what the shown tab's script says (live.go): a cursor goes to
-// LiveView, a copy to your clipboard, and a right-click to LiveView, which
-// opens the menu where you clicked. A tab not shown is not yours to use, so
-// what it says goes nowhere: a page the app drives does not write to your
+// CopyEvent is text the shown tab copied, for the page to put on your
 // clipboard.
+type CopyEvent struct {
+	Tab  string `json:"tab"`
+	Text string `json:"text"`
+}
+
+// heard takes what the shown tab's script says (live.go): a cursor, a copy,
+// or a right-click goes to LiveView, which shows the cursor, puts the text
+// on your clipboard, or opens the menu where you clicked. A tab not shown
+// is not yours to use, so what it says goes nowhere: a page the app drives
+// does not write to your clipboard.
 func (s *Tabs) heard(t *Tab, c liveCall) {
 	s.mu.Lock()
 	if s.shown != t.ID() {
@@ -243,14 +256,13 @@ func (s *Tabs) heard(t *Tab, c liveCall) {
 		s.menu = c.Menu
 	}
 	s.mu.Unlock()
-	app := application.Get()
 	switch {
 	case cursorChanged:
-		app.Event.Emit(cursorEvent, CursorEvent{Tab: t.ID(), Cursor: *c.Cursor})
+		server.Emit(cursorEvent, CursorEvent{Tab: t.ID(), Cursor: *c.Cursor})
 	case c.Copy != nil:
-		app.Clipboard.SetText(*c.Copy)
+		server.Emit(copyEvent, CopyEvent{Tab: t.ID(), Text: *c.Copy})
 	case c.Menu != nil:
-		app.Event.Emit(menuEvent, t.ID())
+		server.Emit(menuEvent, t.ID())
 	}
 }
 
@@ -264,65 +276,78 @@ func (s *Tabs) Focus(ctx context.Context, id string, focused bool) error {
 	return t.setFocused(ctx, focused)
 }
 
-// OpenMenu opens the browser's menu for the tab's last right-click, at x, y
-// in the window that called: what a browser offers there, for a link,
-// selected text, a field, or the page.
-func (s *Tabs) OpenMenu(ctx context.Context, id string, x, y int) error {
+// MenuItem is one item of the menu for a right-click on a tab: what a
+// browser offers there. An empty Label is a separator. Text is what Copy
+// puts on your clipboard; Paste is the page's to read from it.
+type MenuItem struct {
+	Label   string `json:"label"`
+	Action  string `json:"action"`
+	Enabled bool   `json:"enabled"`
+	Text    string `json:"text,omitempty"`
+}
+
+// Menu is the menu for the tab's last right-click: for a link, selected
+// text, a field, or the page. LiveView opens it, natively, where you
+// clicked, and the item you choose is the page's to do: a copy or a paste
+// itself, with your clipboard, and anything else with MenuAction.
+func (s *Tabs) Menu(id string) ([]MenuItem, error) {
+	t, err := lookup(id)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	m := s.menu
+	s.mu.Unlock()
+	if m == nil {
+		return []MenuItem{}, nil
+	}
+	var items []MenuItem
+	if m.Link != "" {
+		items = append(items, MenuItem{Label: "Copy Link Address", Action: "copy", Enabled: true, Text: m.Link}, MenuItem{})
+	}
+	switch {
+	case m.Editable:
+		items = append(items,
+			MenuItem{Label: "Cut", Action: "cut", Enabled: m.Selection != "", Text: m.Selection},
+			MenuItem{Label: "Copy", Action: "copy", Enabled: m.Selection != "", Text: m.Selection},
+			MenuItem{Label: "Paste", Action: "paste", Enabled: true},
+			MenuItem{},
+			MenuItem{Label: "Select All", Action: "selectAll", Enabled: true})
+	case m.Selection != "":
+		items = append(items, MenuItem{Label: "Copy", Action: "copy", Enabled: true, Text: m.Selection})
+	case m.Link == "":
+		state := t.State()
+		items = append(items,
+			MenuItem{Label: "Back", Action: "back", Enabled: state.CanGoBack},
+			MenuItem{Label: "Forward", Action: "forward", Enabled: state.CanGoForward},
+			MenuItem{Label: "Reload", Action: "reload", Enabled: true})
+	}
+	return items, nil
+}
+
+// MenuAction does what a menu item chose, other than a copy or a paste:
+// cut deletes the selection the page copied, selectAll, back, forward, and
+// reload.
+func (s *Tabs) MenuAction(ctx context.Context, id, action string) error {
 	t, err := lookup(id)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	m := s.menu
-	s.menu = nil
-	s.mu.Unlock()
-	window, ok := ctx.Value(application.WindowKey).(application.Window)
-	if m == nil || !ok {
-		return nil
+	ctx, cancel := context.WithTimeout(ctx, inputPatience)
+	defer cancel()
+	switch action {
+	case "cut":
+		return t.send(ctx, keyPress("Backspace", "Backspace", 8, 0, nil)...)
+	case "selectAll":
+		return t.send(ctx, keyPress("a", "KeyA", 65, metaKey, []string{"selectAll"})...)
+	case "back":
+		return t.Back(ctx)
+	case "forward":
+		return t.Forward(ctx)
+	case "reload":
+		return t.Reload(ctx)
 	}
-	app := application.Get()
-	do := func(fn func(context.Context) error) func(*application.Context) {
-		return func(*application.Context) {
-			ctx, cancel := context.WithTimeout(t.ctx, inputPatience)
-			defer cancel()
-			_ = fn(ctx)
-		}
-	}
-	copyText := func(text string) func(context.Context) error {
-		return func(context.Context) error { app.Clipboard.SetText(text); return nil }
-	}
-	menu := application.NewContextMenu(menuName)
-	if m.Link != "" {
-		menu.Add("Copy Link Address").OnClick(do(copyText(m.Link)))
-		menu.AddSeparator()
-	}
-	switch {
-	case m.Editable:
-		menu.Add("Cut").SetEnabled(m.Selection != "").OnClick(do(func(ctx context.Context) error {
-			app.Clipboard.SetText(m.Selection)
-			return t.send(ctx, keyPress("Backspace", "Backspace", 8, 0, nil)...)
-		}))
-		menu.Add("Copy").SetEnabled(m.Selection != "").OnClick(do(copyText(m.Selection)))
-		text, _ := app.Clipboard.Text()
-		menu.Add("Paste").SetEnabled(text != "").OnClick(do(func(ctx context.Context) error {
-			text, _ := app.Clipboard.Text()
-			return t.send(ctx, InputEvent{Kind: "text", Text: text})
-		}))
-		menu.AddSeparator()
-		menu.Add("Select All").OnClick(do(func(ctx context.Context) error {
-			return t.send(ctx, keyPress("a", "KeyA", 65, metaKey, []string{"selectAll"})...)
-		}))
-	case m.Selection != "":
-		menu.Add("Copy").OnClick(do(copyText(m.Selection)))
-	case m.Link == "":
-		state := t.State()
-		menu.Add("Back").SetEnabled(state.CanGoBack).OnClick(do(t.Back))
-		menu.Add("Forward").SetEnabled(state.CanGoForward).OnClick(do(t.Forward))
-		menu.Add("Reload").OnClick(do(t.Reload))
-	}
-	menu.Update()
-	window.OpenContextMenu(&application.ContextMenuData{Id: menuName, X: x, Y: y})
-	return nil
+	return errors.New("there is no menu action " + action)
 }
 
 // metaKey is Command's bit in InputEvent.Modifiers.

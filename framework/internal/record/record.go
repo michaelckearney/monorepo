@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -378,10 +377,9 @@ func startServer(p *project.Project, bin string, port int, dataDir string) (int,
 		return 0, err
 	}
 	defer logf.Close()
-	cmd := exec.Command(bin)
+	cmd := exec.Command(bin, steps.ServeArgs(port)...)
 	cmd.Dir = p.Root
-	cmd.Env = append(os.Environ(), "WAILS_SERVER_HOST=127.0.0.1", "WAILS_SERVER_PORT="+strconv.Itoa(port))
-	cmd.Env = append(cmd.Env, steps.AppEnv(generate.PathsFor(p), dataDir)...)
+	cmd.Env = append(os.Environ(), steps.AppEnv(generate.PathsFor(p), dataDir)...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

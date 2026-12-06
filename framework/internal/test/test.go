@@ -664,10 +664,9 @@ func (t *tester) e2eMode(ctx context.Context, mode project.Mode, browsers []stri
 		return "data folder", 0, false
 	}
 	defer os.RemoveAll(dataDir)
-	server := exec.Command(bin)
+	server := exec.Command(bin, steps.ServeArgs(port)...)
 	server.Dir = t.p.Root
-	server.Env = append(os.Environ(), "WAILS_SERVER_HOST=127.0.0.1", "WAILS_SERVER_PORT="+strconv.Itoa(port))
-	server.Env = append(server.Env, steps.AppEnv(t.paths, dataDir)...)
+	server.Env = append(os.Environ(), steps.AppEnv(t.paths, dataDir)...)
 	app, err := steps.Start(server, "[app] ")
 	if err != nil {
 		steps.Logf("could not start the app: %v", err)

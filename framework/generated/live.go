@@ -9,6 +9,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
 	"github.com/michaelckearney/monorepo/framework/internal/live"
+	"github.com/michaelckearney/monorepo/framework/internal/server"
 	"github.com/michaelckearney/monorepo/framework/internal/services"
 )
 
@@ -30,9 +31,8 @@ var engine = sync.OnceValues(func() (*live.Engine, error) {
 	desktop.DB()
 	path := filepath.Join(desktop.DataDir(), appstate.DBFile)
 	return live.Start(path, func(u live.Update) {
-		// A value, not a pointer: Wails sends what it is given, and the
-		// frontend reads the fields.
-		application.Get().Event.Emit(live.Event, u)
+		// To the page that subscribed, alone.
+		server.EmitTo(u.Client, live.Event, u)
 	})
 })
 
