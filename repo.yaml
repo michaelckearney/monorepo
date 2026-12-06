@@ -25,7 +25,7 @@ bots:
   # screenshots.
   discovery:
     agents: [claude-code]
-    cap: 1
+    cap: 3
     tasks:
       design:
         prompt: |
