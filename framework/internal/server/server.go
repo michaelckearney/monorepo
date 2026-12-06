@@ -208,7 +208,11 @@ func (s *Server) Handler(token string) http.Handler {
 				return
 			}
 			if q := r.URL.Query().Get("token"); q != "" && r.Method == http.MethodGet && same(q, token) {
-				http.SetCookie(w, &http.Cookie{Name: TokenCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+				// Lax, not Strict: WebKitGTK does not send a Strict cookie
+				// on the redirect that follows, so on Linux the page never
+				// got in. Another site's requests for a page's parts, and
+				// its sockets, still go without it.
+				http.SetCookie(w, &http.Cookie{Name: TokenCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 				v := r.URL.Query()
 				v.Del("token")
 				u := *r.URL

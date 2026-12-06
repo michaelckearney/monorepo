@@ -386,3 +386,14 @@ container where it says so.
   does: Harbor's sign-in prompts read it.
 - **A relayed security key** is relayed while its server is shown, if it
   was plugged in when the server was shown.
+- **The token's cookie is `SameSite=Lax`**, not `Strict`: WebKitGTK does
+  not send a `Strict` cookie on the redirect from `/?token=…`, so on Linux
+  the page of the server on "this computer" never got in.
+- **A page keeps its secret until the shell loads another page.** A second
+  hello, as when the page reloads, gets the same secret. On Linux, Wails
+  gives an iframe's messages the page's own address, so an iframe's hello
+  passes the shell's check; with a new secret each time, it cut off the
+  page's calls in flight. The iframe never sees the secret, on any
+  platform.
+- **`notify` does nothing on Windows yet**: it fails with "not supported
+  here yet". See `TODO.md`.
