@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -71,5 +74,33 @@ func TestReleases(t *testing.T) {
 	}
 	if rel, err := r.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.2.0"}); rel != nil || err != nil {
 		t.Errorf("an app already at the newest found %v, %v", rel, err)
+	}
+}
+
+func TestBundle(t *testing.T) {
+	for exe, want := range map[string]string{
+		"/Applications/Harness.app/Contents/MacOS/harness": "/Applications/Harness.app",
+		"/usr/local/bin/harness-desktop":                   "/usr/local/bin/harness-desktop",
+	} {
+		if got := bundle(exe); got != want {
+			t.Errorf("bundle(%s) = %s, want %s", exe, got, want)
+		}
+	}
+}
+
+// TestSweepStaged removes stale staged versions and nothing else.
+func TestSweepStaged(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	for _, name := range []string{"wails-update-1", "wails-update-2", "Other.app"} {
+		os.MkdirAll(filepath.Join(dir, name, "Harness.app"), 0o755)
+	}
+	os.Chtimes(filepath.Join(dir, "wails-update-1"), old, old)
+	os.Chtimes(filepath.Join(dir, "Other.app"), old, old)
+	sweepStaged(dir, time.Now().Add(-time.Hour))
+	for name, want := range map[string]bool{"wails-update-1": false, "wails-update-2": true, "Other.app": true} {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s: there = %v, want %v", name, err == nil, want)
+		}
 	}
 }
