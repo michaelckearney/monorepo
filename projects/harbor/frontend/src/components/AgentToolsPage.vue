@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { ChevronUp } from "lucide-vue-next";
 import { AgentTools } from "@backend";
 import { Button } from "@ui/components/button";
+import IconButton from "@ui/components/IconButton.vue";
 import AgentToolRunner, { type AgentTool } from "./AgentToolRunner.vue";
 import EffectBadge from "./EffectBadge.vue";
 import PageHeader from "./PageHeader.vue";
@@ -44,15 +46,27 @@ function toggle(name: string) {
             <code class="font-mono text-body">{{ tool.name }}</code>
             <EffectBadge :tool="tool" />
             <Button
+              v-if="!opened.has(tool.name)"
               size="xs"
               variant="outline"
               class="ml-auto"
-              :aria-expanded="opened.has(tool.name)"
+              :aria-expanded="false"
               :aria-label="`Run ${tool.name}`"
               @click="toggle(tool.name)"
             >
               Run
             </Button>
+            <IconButton
+              v-else
+              :label="`Hide ${tool.name}`"
+              variant="outline"
+              size="icon-xs"
+              class="ml-auto"
+              :aria-expanded="true"
+              @click="toggle(tool.name)"
+            >
+              <ChevronUp />
+            </IconButton>
           </div>
           <p class="mt-1 text-muted-foreground">{{ tool.description }}</p>
           <AgentToolRunner v-if="opened.has(tool.name)" :tool="tool" />

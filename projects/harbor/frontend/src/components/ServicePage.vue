@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MessageSquare, Pencil } from "lucide-vue-next";
+import { ChevronUp, MessageSquare, Pencil } from "lucide-vue-next";
 import { Button } from "@ui/components/button";
 import { computed, ref } from "vue";
 import { sql, useQuery } from "@desktop";
@@ -80,15 +80,27 @@ async function remove() {
                 <span v-if="tool.title">{{ tool.title }}</span>
                 <EffectBadge :tool="tool" />
                 <Button
+                  v-if="!opened.has(tool.name)"
                   size="xs"
                   variant="outline"
                   class="ml-auto"
-                  :aria-expanded="opened.has(tool.name)"
+                  :aria-expanded="false"
                   :aria-label="`Run ${tool.name}`"
                   @click="toggle(tool.name)"
                 >
                   Run
                 </Button>
+                <IconButton
+                  v-else
+                  :label="`Hide ${tool.name}`"
+                  variant="outline"
+                  size="icon-xs"
+                  class="ml-auto"
+                  :aria-expanded="true"
+                  @click="toggle(tool.name)"
+                >
+                  <ChevronUp />
+                </IconButton>
               </div>
               <p class="mt-1 text-muted-foreground">{{ tool.description }}</p>
               <p v-if="tool.login" class="mt-1 text-muted-foreground">

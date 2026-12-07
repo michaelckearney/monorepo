@@ -240,6 +240,12 @@ const mountApp = () => mount(App, { global: { stubs: { CodeEditor } } });
 const button = (app: { findAll: ReturnType<typeof mountApp>["findAll"] }, text: string) =>
   app.findAll("button").find((b) => b.text() === text)!;
 
+// One tool's row on a service page: its <li> in the Tools section.
+const toolRow = (app: ReturnType<typeof mountApp>, name: string) =>
+  app
+    .findAll('section[aria-label="Tools"] li')
+    .find((li) => li.text().includes(name))!;
+
 // jsdom has none of these; the window has all of them.
 window.matchMedia = vi.fn(() => ({ matches: false, addEventListener() {} })) as unknown as typeof window.matchMedia;
 const colourWords = new Set(["red", "pink", "blue", "green", "grey", "navy", "white", "black", "transparent"]);
@@ -663,11 +669,31 @@ describe("running a tool", () => {
     const form = app.get('form[aria-label="Run list_issues"]');
     const input = form.get("textarea");
     expect(JSON.parse((input.element as HTMLTextAreaElement).value)).toEqual({ repo: "" });
+    // Opening the input leaves exactly one Run on this tool: the one beside
+    // the input. The row's Run becomes a collapse chevron, so it is no longer
+    // a Run.
+    const row = toolRow(app, "list_issues");
+    expect(row.findAll("button").filter((b) => b.text() === "Run")).toHaveLength(1);
+    expect(row.find('button[aria-label="Run list_issues"]').exists()).toBe(false);
+    expect(row.find('button[aria-label="Hide list_issues"]').exists()).toBe(true);
     await input.setValue('{"repo":"harbor"}');
     await form.trigger("submit");
     await flushPromises();
     expect(Tools.Call).toHaveBeenCalledWith("gitea", "list_issues", '{"repo":"harbor"}');
     expect(form.get("pre").text()).toBe(JSON.stringify({ issues: [1, 2] }, null, 2));
+  });
+
+  it("shows one Run for a tool that takes no input, open or closed", async () => {
+    open("service", 1);
+    const app = mountApp();
+    await flushPromises();
+    // Closed: the row's Run is the only one on the tool.
+    expect(toolRow(app, "close_issue").findAll("button").filter((b) => b.text() === "Run")).toHaveLength(1);
+    await app.get('[aria-label="Run close_issue"]').trigger("click");
+    // Open: still one Run, beside where its input would be, and no row Run.
+    const row = toolRow(app, "close_issue");
+    expect(row.findAll("button").filter((b) => b.text() === "Run")).toHaveLength(1);
+    expect(row.find('[aria-label="Hide close_issue"]').exists()).toBe(true);
   });
 
   it("shows the error, and does not send input that is not JSON", async () => {
@@ -1212,6 +1238,12 @@ describe("the agent's tools", () => {
     expect(AgentTools.Call).toHaveBeenCalledWith("read_dashboard", '{"name":"Nope"}');
     expect(form.get("pre").text()).toBe(JSON.stringify({ error: "there is no dashboard named Nope" }, null, 2));
     expect(form.get(".took").text()).toMatch(/^Took \d+ ms\.$/);
+    // The open tool shows exactly one Run, beside its input: the row's Run has
+    // become a collapse chevron.
+    const row = app.findAll("main li").find((li) => li.text().includes("read_dashboard"))!;
+    expect(row.findAll("button").filter((b) => b.text() === "Run")).toHaveLength(1);
+    expect(row.find('button[aria-label="Run read_dashboard"]').exists()).toBe(false);
+    expect(row.find('button[aria-label="Hide read_dashboard"]').exists()).toBe(true);
   });
 
   it("does not send input that is not JSON", async () => {
