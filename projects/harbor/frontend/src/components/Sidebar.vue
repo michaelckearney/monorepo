@@ -75,7 +75,6 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
             </button>
           </li>
         </ul>
-        <p v-if="dashboards.length === 0" class="px-2 py-1 text-muted-foreground">No dashboards yet.</p>
       </section>
 
       <section aria-label="Chats">
@@ -99,7 +98,6 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
             </button>
           </li>
         </ul>
-        <p v-if="chats.length === 0" class="px-2 py-1 text-muted-foreground">No chats yet.</p>
       </section>
     </div>
 
