@@ -287,6 +287,30 @@ without, as said:
 Only the page of the server shown may use it, not an iframe inside it: the
 app gives each page load a secret, and drops a message without it.
 
+**Features of the app's own.** A backend can add a native feature of its
+own: Go that runs in the desktop app, on the computer in front of you,
+which the page asks for as it asks for the framework's. Harness runs a
+branch on your computer this way.
+
+```go
+func init() {
+	desktop.AddFeature("hello", func(ctx context.Context, sh desktop.Shell, args json.RawMessage) (any, error) {
+		return "hello from " + runtime.GOOS, nil
+	})
+}
+```
+
+```ts
+import { feature, hasFeature } from "@desktop";
+
+if (await hasFeature("hello")) console.log(await feature<string>("hello"));
+```
+
+`hasFeature` is false in a browser, and in a desktop app too old to have
+the feature. The page may be a remote server's, so a feature that does
+anything a server should not do unasked asks you first, with the `Shell`'s
+`Confirm`. `Shell`'s `Get` fetches from the server shown, with its token.
+
 **Who called.** A service method that takes a `context.Context` first gets
 one for the call, and `desktop.Client(ctx)` is the page load it came from:
 one window or browser tab. Each sees its own live queries.
@@ -688,6 +712,14 @@ app looks for updates.
 
 The built app keeps its data in `data/<mode>` in `data` from `project.yaml` (under `framework:`),
 and its binary carries that platform's dependencies (see Dependencies).
+
+**One app.** `-out <folder> -platform <os>/<arch>`, with `-mode <mode>` or
+the default mode, builds just that app, moves it into the folder, and packs
+nothing. It never updates itself. A harness running a branch on your
+computer builds this way, in a container, for your computer: started with
+`HARNESS_DATA` and `HARNESS_RUN`, as the harness starts it, the app keeps
+its data in `HARNESS_DATA`, puts `HARNESS_RUN` in its title, and shows its
+server on this computer.
 
 ## `harness record`
 
