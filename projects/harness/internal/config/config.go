@@ -98,7 +98,7 @@ type Limit struct {
 // framework's own, and opaque to the harness.
 type Project struct {
 	Name      string    `yaml:"-"`
-	Run       *Command  `yaml:"run"`
+	Run       *Run      `yaml:"run"`
 	Test      *Command  `yaml:"test"`
 	Build     *Command  `yaml:"build"`
 	Framework yaml.Node `yaml:"framework"`
@@ -106,8 +106,19 @@ type Project struct {
 
 type Command struct {
 	Command   string     `yaml:"command"`
-	Modes     []string   `yaml:"modes"`     // run only
 	Artifacts []Artifact `yaml:"artifacts"` // build only
+}
+
+// Run is how a branch of the project runs on your computer, started from
+// the desktop app: Container runs in the environment image, to build the
+// branch or serve it, then Host runs on your computer, to open what it
+// made. Host starts once Container finishes, or answers on HARNESS_PORT,
+// and the run ends when Host does, or when you stop it. With no Host, the
+// run is Container alone.
+type Run struct {
+	Modes     []string `yaml:"modes"`
+	Container string   `yaml:"container"`
+	Host      string   `yaml:"host"`
 }
 
 type Artifact struct {
@@ -190,6 +201,9 @@ func ParseProject(name string, raw []byte) (*Project, error) {
 	p := &Project{Name: name}
 	if err := strict(raw, p, "projects/"+name+"/project.yaml"); err != nil {
 		return nil, err
+	}
+	if r := p.Run; r != nil && (len(r.Modes) == 0 || strings.TrimSpace(r.Container) == "") {
+		return nil, fmt.Errorf("projects/%s/project.yaml: run needs modes, and a container command", name)
 	}
 	return p, nil
 }

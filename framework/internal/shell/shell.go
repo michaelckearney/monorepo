@@ -26,6 +26,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/framework/browser/securitykey"
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
+	"github.com/michaelckearney/monorepo/framework/internal/feature"
 	"github.com/michaelckearney/monorepo/framework/internal/server"
 )
 
@@ -56,8 +57,9 @@ type shell struct {
 	app     *application.App
 	win     *application.WebviewWindow
 	servers *servers
-	// dev is set under harness run: the shell runs the server on this
-	// computer, with the UI from Vite, and shows nothing else.
+	// dev is set under harness run, and when a harness runs a branch on
+	// this computer: the shell runs the server on this computer, under
+	// harness run with the UI from Vite, and shows nothing else.
 	dev bool
 
 	mu sync.Mutex
@@ -83,7 +85,7 @@ func Run(o Options) {
 		fmt.Fprintf(os.Stderr, "%s: %v\n\nTo run the server alone, with no window: %s serve -addr 127.0.0.1:7400\n", o.Name, err, os.Args[0])
 		os.Exit(1)
 	}
-	s := &shell{o: o, servers: loadServers(desktop.DataDir(), o.Local), dev: os.Getenv(appstate.EnvVite) != ""}
+	s := &shell{o: o, servers: loadServers(desktop.DataDir(), o.Local), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
 	s.view = view{Page: "connecting"}
 	s.app = application.New(application.Options{
 		Name: o.Name,
@@ -108,6 +110,7 @@ func Run(o Options) {
 	})
 	go s.updates()
 	err := s.app.Run()
+	feature.Quit()
 	server.Shutdown()
 	if err != nil {
 		log.Fatal(err)
