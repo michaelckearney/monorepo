@@ -7,11 +7,13 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
+	"github.com/michaelckearney/monorepo/framework/internal/feature"
 	"github.com/michaelckearney/monorepo/framework/internal/pin"
 	"github.com/michaelckearney/monorepo/framework/internal/server"
 )
@@ -70,3 +72,26 @@ func Offer(path, name string) (File, error) {
 	f, err := server.Offer(path, name)
 	return File(f), err
 }
+
+// Feature is a native feature of the app's own: Go that runs in the desktop
+// app, on the computer in front of you, which the page of the server shown
+// asks for with feature in @desktop, as it asks for the framework's own
+// native features. Harness runs a branch on your computer with one.
+//
+// The page may be a remote server's, so a feature that does anything a
+// server should not do unasked asks first, with Shell's Confirm.
+type Feature func(ctx context.Context, sh Shell, args json.RawMessage) (any, error)
+
+// Shell is what a Feature may ask of the desktop app.
+type Shell = feature.Shell
+
+// AddFeature adds a native feature called name, which @desktop's feature
+// asks for. Call it from an init in the backend. The headless server never
+// calls it; only the desktop app does.
+func AddFeature(name string, f Feature) {
+	feature.Add(name, feature.Func(f))
+}
+
+// AtQuit runs f when the desktop app quits: for a feature that started
+// something to stop, such as a process.
+func AtQuit(f func()) { feature.AtQuit(f) }

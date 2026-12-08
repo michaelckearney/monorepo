@@ -84,7 +84,11 @@ func main() {
 		var targets []string
 		// What was built is packed even when a platform failed, so the
 		// builds that worked can be used.
-		targets, err = build.Run(ctx, c.project, strings.TrimPrefix(c.version, "v"))
+		one := buildFlags(c)
+		targets, err = build.Run(ctx, c.project, strings.TrimPrefix(c.version, "v"), one)
+		if one != nil {
+			break
+		}
 		if len(targets) > 0 {
 			assets, perr := pack.Pack(c.project, targets)
 			if err == nil {
@@ -267,6 +271,36 @@ func projectPath(c call, arg string) string {
 		return arg
 	}
 	return rel
+}
+
+// buildFlags parses build's flags. With -out, it builds one app, for
+// -platform, in -mode, into -out; with none, every mode for every platform.
+func buildFlags(c call) *build.One {
+	var one build.One
+	fs := flag.NewFlagSet(c.verb, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&one.Mode, "mode", "", "")
+	fs.StringVar(&one.Platform, "platform", "", "")
+	fs.StringVar(&one.Out, "out", "", "")
+	if err := fs.Parse(c.args); err != nil {
+		usageError("harness build: " + err.Error())
+	}
+	if fs.NArg() > 0 {
+		usageError(fmt.Sprintf("harness build: unexpected argument %q", fs.Arg(0)))
+	}
+	if one.Out == "" {
+		if one.Mode != "" || one.Platform != "" {
+			usageError("harness build: -mode and -platform build one app, into the folder -out names")
+		}
+		return nil
+	}
+	if one.Platform == "" {
+		usageError("harness build: -out builds one app, for the -platform it names, such as darwin/arm64")
+	}
+	if !filepath.IsAbs(one.Out) {
+		one.Out = filepath.Join(c.cwd, one.Out)
+	}
+	return &one
 }
 
 // modeFlag parses the -mode a verb takes, its only flag. "" is the default

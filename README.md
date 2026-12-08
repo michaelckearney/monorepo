@@ -18,5 +18,14 @@ projects/harness/       the harness: cli/, internal/, backend/, frontend/, fixtu
 projects/harbor/        Harbor: services, dashboards, and its own agent
 ```
 
-Each project's `project.yaml` has `run`, `test` and `build` commands, and
-the framework's own settings under `framework:`.
+Each project's `project.yaml` has `test` and `build` commands, `run`, and
+the framework's own settings under `framework:`. `run` is how the Harness
+app runs a branch of the project on your computer: its `container` command
+runs in the environment image, then its `host` command on your computer,
+in the mode you pick, with `HARNESS_MODE`, `HARNESS_OS`, `HARNESS_ARCH`,
+`HARNESS_OUT` (a folder for what the container makes), `HARNESS_PORT` and
+`HARNESS_DATA` (a new empty folder for its data) set. The host command
+starts once the container command finishes, or answers on
+`HARNESS_PORT`; the run ends when the host command does, or when you stop
+it. `harness open <app, file or address>` opens what the container made
+and waits until it is closed.

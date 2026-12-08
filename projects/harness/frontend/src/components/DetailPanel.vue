@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { Play, Square, X } from "lucide-vue-next";
 import { Harness } from "@backend";
-import type { Run } from "@backend";
+import { feature, hasFeature } from "@desktop";
 import type { Item, Project, Task } from "@/types";
 import IconButton from "@ui/components/IconButton.vue";
 import IssueTab from "@/components/IssueTab.vue";
@@ -50,10 +50,20 @@ watch(
 const pr = computed(() => item.value?.pr ?? null);
 
 // Running the item's branch on your computer: a project of the item's, or
-// any project when it names none, in one of its run modes. Only the dev
-// build has the sign-in to the Git platform it needs.
+// any project when it names none, in one of its run modes. The harness
+// makes the plan, and the desktop app showing this page runs it, here, on
+// the computer in front of you (runBranch, in backend/runs.go). A browser,
+// or a desktop app too old to have it, can't.
+interface Run {
+  id: string;
+  now: string;
+  output: string;
+  done: boolean;
+  result: string;
+}
+const canRun = ref(false);
+hasFeature("runBranch").then((ok) => (canRun.value = ok));
 const runnable = computed(() => {
-  if (DESKTOP_MODE !== "dev") return [];
   const mine = props.task.projects ?? [];
   return props.projects.filter((p) => (mine.length === 0 || mine.includes(p.name)) && (p.modes ?? []).length > 0);
 });
@@ -70,22 +80,28 @@ watch(
 const modes = computed(() => runnable.value.find((p) => p.name === project.value)?.modes ?? []);
 const run = ref<Run | null>(null);
 const runError = ref("");
+const starting = ref(false);
 let timer: ReturnType<typeof setInterval> | undefined;
 async function start() {
   runError.value = "";
+  starting.value = true;
   try {
-    run.value = await Harness.RunBranch(props.task.branch ?? "", project.value, mode.value);
+    const plan = await Harness.RunPlan(props.task.branch ?? "", project.value, mode.value);
+    run.value = await feature<Run>("runBranch", { plan });
     clearInterval(timer);
     timer = setInterval(async () => {
       if (!run.value) return;
-      run.value = await Harness.RunState(run.value.id);
+      run.value = await feature<Run>("runState", { id: run.value.id });
       if (run.value.done) clearInterval(timer);
     }, 700);
   } catch (e) {
-    runError.value = String(e instanceof Error ? e.message : e);
+    const msg = String(e instanceof Error ? e.message : e);
+    if (msg !== "cancelled") runError.value = msg;
+  } finally {
+    starting.value = false;
   }
 }
-const stop = () => run.value && Harness.StopRun(run.value.id);
+const stop = () => run.value && feature("stopRun", { id: run.value.id });
 watch(
   () => props.task.id,
   () => {
@@ -142,16 +158,18 @@ const toggle = (i: number) => {
           <PrTab :pr="pr" />
           <section v-if="task.band !== 'done' && task.branch && runnable.length" class="run">
             <h3>Run the branch on your computer</h3>
-            <div class="runbar">
+            <p v-if="!canRun" class="quiet">Open this in the Harness desktop app, at its latest version, to run the branch here.</p>
+            <div v-else class="runbar">
               <select v-model="project" class="sel">
                 <option v-for="p in runnable" :key="p.name" :value="p.name">{{ p.name }}</option>
               </select>
               <select v-model="mode" class="sel">
                 <option v-for="m in modes" :key="m" :value="m">{{ m }}</option>
               </select>
-              <Button size="sm" :disabled="!!run && !run.done" @click="start"><Play :size="13" /> Run</Button>
+              <Button size="sm" :disabled="starting || (!!run && !run.done)" @click="start"><Play :size="13" /> Run</Button>
               <Button v-if="run && !run.done" size="sm" variant="outline" @click="stop"><Square :size="13" /> Stop</Button>
-              <span v-if="run" class="rs">{{ run.done ? run.result : "running…" }}</span>
+              <span v-if="starting" class="rs">getting the branch ready…</span>
+              <span v-else-if="run" class="rs">{{ run.done ? run.result : run.now || "running…" }}</span>
             </div>
             <div v-if="runError" class="rerr">{{ runError }}</div>
             <pre v-if="run" class="rout">{{ run.output }}</pre>

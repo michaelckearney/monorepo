@@ -13,11 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
+	"github.com/michaelckearney/monorepo/framework/internal/feature"
 	"github.com/michaelckearney/monorepo/framework/internal/server"
 )
 
@@ -94,9 +96,9 @@ func (s *shell) hello(origin string) {
 	name := s.shown.Name
 	update := s.update
 	s.mu.Unlock()
-	caps := capabilities
+	caps := append(append([]string{}, capabilities...), appFeatures()...)
 	if own {
-		caps = append(append([]string{}, caps...), "shell")
+		caps = append(caps, "shell")
 	}
 	js := fmt.Sprintf("window.__desktopShell && window.__desktopShell.start(%s, %s);", jsonString(secret), jsonValue(map[string]any{"capabilities": caps}))
 	if !own {
@@ -170,10 +172,47 @@ func (s *shell) do(own bool, m message) (any, error) {
 	case "restart":
 		return nil, s.restart()
 	}
+	if f, ok := feature.Get(m.Cap); ok && !reserved[m.Cap] {
+		return f(context.Background(), shellAPI{s}, m.Args)
+	}
 	if own {
 		return s.doOwn(m)
 	}
 	return nil, fmt.Errorf("the shell has no capability %s", m.Cap)
+}
+
+// reserved are the names of the shell's own capabilities, which a feature
+// of the app's can't take.
+var reserved = map[string]bool{"hello": true, "shell": true, "picker": true, "restart": true, "state": true, "select": true,
+	"retry": true, "local": true, "add": true, "remove": true, "settings": true, "back": true}
+
+// appFeatures are the native features the app added, but for any that
+// would take a name of the shell's.
+func appFeatures() []string {
+	var names []string
+	for _, n := range feature.Names() {
+		if !reserved[n] && !slices.Contains(capabilities, n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// shellAPI is what the shell offers the app's features.
+type shellAPI struct{ s *shell }
+
+func (a shellAPI) Get(path string) (*http.Response, error) {
+	return a.s.request(http.MethodGet, path, nil)
+}
+
+func (a shellAPI) Confirm(title, message, button string) bool {
+	answer := make(chan bool, 1)
+	d := a.s.app.Dialog.Question().SetTitle(title).SetMessage(message).AttachToWindow(a.s.win)
+	yes := d.AddButton(button).OnClick(func() { answer <- true })
+	no := d.AddButton("Cancel").OnClick(func() { answer <- false })
+	d.SetDefaultButton(yes).SetCancelButton(no)
+	d.Show()
+	return <-answer
 }
 
 // doOwn is what only the shell's own page may ask for.

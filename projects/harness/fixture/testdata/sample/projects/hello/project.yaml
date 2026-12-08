@@ -1,6 +1,7 @@
 run:
-  command: go run .
   modes: [dev]
+  container: GOOS="$HARNESS_OS" GOARCH="$HARNESS_ARCH" go build -o "$HARNESS_OUT/hello" .
+  host: harness open "$HARNESS_OUT/hello"
 test:
   command: go test ./...
 build:
