@@ -33,3 +33,16 @@ michaelckearney/monorepo. Newest last within each section.
 - **The desktop app against the Spark.** The app only runs in dev mode, on
   the fixture. A prod mode would read the Spark's harness over the tailnet,
   which needs the REST API to listen there and say who may read it.
+
+## Items
+
+- **The coordinator and the implementer race on an item's branch.** When main
+  moves, the coordinator merges it into the branches it finds unaffected,
+  even one whose implementer is still working. The implementer's push is
+  then refused, `harness sync` merges only main and so is refused too, and
+  the session ends "ok" with nothing pushed and no `harness done`. Nothing
+  wakes it again or tells you: #91 sat with an empty draft PR (#92) that
+  way. The coordinator should leave branches with a session running or
+  queued, `sync` should bring in the branch's own new commits, and a session
+  that ends without `harness done` should run again once, then say the item
+  needs you.
