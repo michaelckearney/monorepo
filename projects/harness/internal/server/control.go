@@ -514,7 +514,10 @@ func (s *Server) coordinated(ctx context.Context, t *Task, touched map[int]bool)
 	for _, n := range t.Clean {
 		s.mu.Lock()
 		it := s.itemByNumber(n)
-		skip := it == nil || it.State != "open" || touched[it.Issue]
+		// A branch whose implementer is working, or about to, is left alone:
+		// a push under it would refuse the implementer's. Main is brought in
+		// when its session ends.
+		skip := it == nil || it.State != "open" || touched[it.Issue] || s.implementing(it)
 		s.mu.Unlock()
 		if skip {
 			continue
@@ -531,6 +534,44 @@ func (s *Server) coordinated(ctx context.Context, t *Task, touched map[int]bool)
 		s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: "merged main in: the coordinator found it unaffected, so CI runs again", Link: it.PRURL})
 		s.mu.Unlock()
 	}
+}
+
+// implementing is whether an implementer task for it is queued or
+// running. Called with the lock held.
+func (s *Server) implementing(it *Item) bool {
+	return slices.ContainsFunc(s.tasks, func(t *Task) bool { return t.Item == it && t.Bot == "implementer" })
+}
+
+// mainIn brings main into an open item's branch when nothing works on it:
+// merged and pushed when it merges cleanly, or its implementer is woken to
+// resolve the conflict.
+func (s *Server) mainIn(ctx context.Context, it *Item) {
+	s.mu.Lock()
+	skip := it.State != "open" || s.implementing(it)
+	s.mu.Unlock()
+	if skip || s.fetch(ctx) != nil || s.upToDate(ctx, it.Branch) {
+		return
+	}
+	if files, conflict := s.conflicts(ctx, it.Branch); conflict {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		it.Done = false
+		s.db.saveItem(it)
+		s.queue(&Task{Bot: "implementer", Item: it, Now: "resolving a conflict with main",
+			Reason: fmt.Sprintf("Main changed while this branch was worked on, and it now conflicts with main in %s. Run harness sync, resolve the conflict markers it leaves, and commit.", strings.Join(files, ", "))})
+		return
+	}
+	if err := s.mergeMain(ctx, it); err != nil {
+		s.mu.Lock()
+		s.log(entry{Actor: "cp", Item: it.Issue, Text: "merging main in failed: " + err.Error()})
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Lock()
+	it.CI = "pending"
+	s.db.saveItem(it)
+	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: "merged main in, which changed while it was worked on, so CI runs again", Link: it.PRURL})
+	s.mu.Unlock()
 }
 
 // discoveryOpen counts discovery's open items, which its cap limits.

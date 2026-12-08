@@ -175,28 +175,51 @@ func (s *Server) mergeMain(ctx context.Context, it *Item) error {
 	return s.fetch(ctx)
 }
 
-// syncClone merges main into a session's clone. A clean merge is pushed at
-// once; a conflict leaves its markers in the working files for the bot,
-// and harness commit finishes the merge.
+// syncClone merges main into a session's clone: first what the item's
+// branch gained on the Git platform since the clone was made, then main. A
+// clean merge is pushed at once; a conflict leaves its markers in the
+// working files for the bot, and harness commit finishes the merge.
 func (s *Server) syncClone(ctx context.Context, sess *Session) ([]string, error) {
-	if err := s.fetch(ctx); err != nil {
-		return nil, err
+	if files, err := s.catchUp(ctx, sess); err != nil || len(files) > 0 {
+		return files, err
 	}
-	if _, err := s.gitIn(ctx, sess.Clone, false, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
-		return nil, err
-	}
-	if _, err := s.gitIn(ctx, sess.Clone, false, "merge", "--no-edit", "-m", "Merge main into "+sess.Task.Item.Branch, "origin/main"); err != nil {
-		out, _ := s.gitIn(ctx, sess.Clone, false, "diff", "--name-only", "--diff-filter=U")
-		if files := strings.Fields(out); len(files) > 0 {
-			return files, nil
-		}
-		return nil, err
+	if files, err := s.mergeIn(ctx, sess, "origin/main", "Merge main into "+sess.Task.Item.Branch); err != nil || len(files) > 0 {
+		return files, err
 	}
 	_, err := s.gitIn(ctx, sess.Clone, true, "push", "--quiet", s.git.CloneURL(), "HEAD:refs/heads/"+sess.Task.Item.Branch)
 	if err == nil {
 		s.fetch(ctx)
 	}
 	return nil, err
+}
+
+// catchUp merges into a session's clone what the item's branch gained on
+// the Git platform since the clone was made, such as main merged in while
+// the bot worked, so its push is not refused. It fetches main too, for
+// syncClone.
+func (s *Server) catchUp(ctx context.Context, sess *Session) ([]string, error) {
+	if err := s.fetch(ctx); err != nil {
+		return nil, err
+	}
+	b := sess.Task.Item.Branch
+	if _, err := s.gitIn(ctx, sess.Clone, false, "fetch", "--quiet", "origin",
+		"+refs/heads/main:refs/remotes/origin/main", "+refs/heads/"+b+":refs/remotes/origin/"+b); err != nil {
+		return nil, err
+	}
+	return s.mergeIn(ctx, sess, "origin/"+b, "Merge the pushed "+b)
+}
+
+// mergeIn merges ref into a session's clone. A conflict returns its files,
+// with their markers left for the bot.
+func (s *Server) mergeIn(ctx context.Context, sess *Session, ref, msg string) ([]string, error) {
+	if _, err := s.gitIn(ctx, sess.Clone, false, "merge", "--quiet", "--no-edit", "-m", msg, ref); err != nil {
+		out, _ := s.gitIn(ctx, sess.Clone, false, "diff", "--name-only", "--diff-filter=U")
+		if files := strings.Fields(out); len(files) > 0 {
+			return files, nil
+		}
+		return nil, err
+	}
+	return nil, nil
 }
 
 // merging is whether the clone has a merge in progress, which harness
