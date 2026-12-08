@@ -32,6 +32,8 @@ type Session struct {
 	// Touched is the items this session commented on or closed, which the
 	// coordinator's end needs.
 	Touched map[int]bool
+	// Did is the commands that succeeded, by name.
+	Did map[string]bool
 
 	mu sync.Mutex // guards Record while the session runs
 }
@@ -198,13 +200,18 @@ func (s *Server) run(parent context.Context, t *Task) {
 	ctx, cancel := context.WithCancel(parent)
 	s.mu.Lock()
 	t.cancel = cancel
-	sess := &Session{ID: fmt.Sprintf("s%d", s.next()), Token: token(), Task: t, Touched: map[int]bool{}}
+	sess := &Session{ID: fmt.Sprintf("s%d", s.next()), Token: token(), Task: t, Touched: map[int]bool{}, Did: map[string]bool{}}
 	sess.Record = &api.Detail{Session: sess.ID, Bot: t.Bot, Label: label(t), Agent: t.Agent, Result: "running"}
 	s.db.saveSession(sess.Record)
 	s.mu.Unlock()
 
 	out := &bytes.Buffer{}
 	err := s.session(ctx, sess, out)
+	if err == nil && t.Bot == "implementer" && !sess.Did["done"] && !sess.Did["comment"] {
+		// It pushed nothing that review can see, and asked nothing: as
+		// good as failed, so it runs again, then waits on you.
+		err = errors.New("it ended without harness done, and asked nothing")
+	}
 	cancel()
 	os.RemoveAll(sess.Clone)
 
@@ -274,6 +281,11 @@ func (s *Server) run(parent context.Context, t *Task) {
 	}
 	if ok && t.Bot == "coordinator" {
 		s.coordinated(context.Background(), t, sess.Touched)
+	}
+	if it != nil && t.Bot == "implementer" {
+		// The coordinator left main out of this branch while its
+		// implementer worked, so it is brought in now.
+		s.mainIn(context.Background(), it)
 	}
 	if it != nil {
 		go s.gate(it)
