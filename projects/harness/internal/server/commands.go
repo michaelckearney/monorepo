@@ -303,6 +303,8 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	sess.mu.Lock()
 	if err != nil {
 		arg += " → " + err.Error()
+	} else {
+		sess.Did[name] = true
 	}
 	sess.Record.Calls[i] = [2]string{name, arg}
 	sess.mu.Unlock()
@@ -540,6 +542,14 @@ func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, err
 	}
 	if _, err := s.gitIn(ctx, sess.Clone, false, "commit", "--quiet", "-m", msg); err != nil {
 		return result{}, err
+	}
+	files, err := s.catchUp(ctx, sess)
+	if err != nil {
+		return result{}, err
+	}
+	if len(files) > 0 {
+		return result{Text: "committed, but the branch gained commits while you worked, and they conflict in:\n" + strings.Join(files, "\n") + "\nResolve the markers, then harness commit again.",
+			Data: map[string]any{"conflicts": files}}, nil
 	}
 	if _, err := s.gitIn(ctx, sess.Clone, true, "push", "--quiet", s.git.CloneURL(), "HEAD:refs/heads/"+it.Branch); err != nil {
 		return result{}, err

@@ -1,0 +1,191 @@
+package server
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+)
+
+// localGit is a Git platform that is a bare repository on disk.
+type localGit struct {
+	platform.Git
+	url string
+}
+
+func (g localGit) CloneURL() string            { return g.url }
+func (g localGit) AuthHeader() (string, error) { return "X-Test: 1", nil }
+
+// race is a harness on a local repo whose item branch, item/x, is one
+// empty commit past main, as createBranch leaves it.
+type race struct {
+	t      *testing.T
+	ctx    context.Context
+	s      *Server
+	it     *Item
+	remote string
+}
+
+func newRace(t *testing.T) *race {
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	work := filepath.Join(dir, "work")
+	run(t, dir, "git", "init", "--quiet", "--bare", "-b", "main", remote)
+	run(t, dir, "git", "clone", "--quiet", remote, work)
+	write(t, work, "README.md", "hello\n")
+	run(t, work, "git", "add", "-A")
+	run(t, work, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first")
+	run(t, work, "git", "push", "--quiet", "origin", "HEAD:main")
+	storage := filepath.Join(dir, "storage")
+	os.MkdirAll(storage, 0o755)
+	db, err := openStore(filepath.Join(storage, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{host: &config.Host{Storage: storage}, git: localGit{url: remote}, db: db, wake: make(chan struct{}, 1)}
+	ctx := context.Background()
+	if err := s.mirror(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.createBranch(ctx, "item/x", "x"); err != nil {
+		t.Fatal(err)
+	}
+	it := &Item{Issue: 1, PR: 2, Branch: "item/x", State: "open"}
+	s.items = []*Item{it}
+	return &race{t: t, ctx: ctx, s: s, it: it, remote: remote}
+}
+
+// moveMain commits a new file to main on the remote.
+func (r *race) moveMain(name string) {
+	work := filepath.Join(r.t.TempDir(), "main")
+	run(r.t, "", "git", "clone", "--quiet", "-b", "main", r.remote, work)
+	write(r.t, work, name, name+"\n")
+	run(r.t, work, "git", "add", "-A")
+	run(r.t, work, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "main: "+name)
+	run(r.t, work, "git", "push", "--quiet", "origin", "HEAD:main")
+	if err := r.s.fetch(r.ctx); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// session is an implementer session's clone of the item's branch.
+func (r *race) session() *Session {
+	dir, err := r.s.clone(r.ctx, "s1", r.it.Branch)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return &Session{Clone: dir, Task: &Task{Bot: "implementer", Item: r.it}, Did: map[string]bool{}}
+}
+
+// branchHas is whether the remote's item branch has path.
+func (r *race) branchHas(path string) bool {
+	return exec.Command("git", "-C", r.remote, "cat-file", "-e", "refs/heads/item/x:"+path).Run() == nil
+}
+
+func run(t *testing.T, dir string, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+}
+
+func write(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCommitAfterMainMergedIn is #91's race: main is merged into the branch
+// while the implementer works, and its commit is still pushed.
+func TestCommitAfterMainMergedIn(t *testing.T) {
+	r := newRace(t)
+	sess := r.session()
+	r.moveMain("other.txt")
+	if err := r.s.mergeMain(r.ctx, r.it); err != nil {
+		t.Fatal(err)
+	}
+	write(t, sess.Clone, "feature.txt", "feature\n")
+	out, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "feat: x"}})
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if out.Data != nil {
+		t.Fatalf("commit reported conflicts: %s", out.Text)
+	}
+	if !r.branchHas("feature.txt") || !r.branchHas("other.txt") {
+		t.Fatal("the branch should have both the implementer's commit and main's")
+	}
+}
+
+// TestSyncAfterMainMergedIn: sync, too, brings in what the branch gained.
+func TestSyncAfterMainMergedIn(t *testing.T) {
+	r := newRace(t)
+	sess := r.session()
+	r.moveMain("one.txt")
+	if err := r.s.mergeMain(r.ctx, r.it); err != nil {
+		t.Fatal(err)
+	}
+	r.moveMain("two.txt")
+	files, err := r.s.syncClone(r.ctx, sess)
+	if err != nil || len(files) > 0 {
+		t.Fatalf("sync: %v %v", files, err)
+	}
+	if !r.branchHas("one.txt") || !r.branchHas("two.txt") {
+		t.Fatal("the branch should have all of main")
+	}
+}
+
+// TestCommitConflictWithPushed: a conflict with what the branch gained is
+// left for the bot, and the next commit pushes the resolution.
+func TestCommitConflictWithPushed(t *testing.T) {
+	r := newRace(t)
+	sess := r.session()
+	r.moveMain("README.md")
+	if err := r.s.mergeMain(r.ctx, r.it); err != nil {
+		t.Fatal(err)
+	}
+	write(t, sess.Clone, "README.md", "mine\n")
+	out, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "docs: mine"}})
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if out.Data == nil {
+		t.Fatal("commit should report the conflict in README.md")
+	}
+	write(t, sess.Clone, "README.md", "both\n")
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "fix: keep both"}}); err != nil {
+		t.Fatalf("commit after resolving: %v", err)
+	}
+	got, _ := exec.Command("git", "-C", r.remote, "show", "refs/heads/item/x:README.md").Output()
+	if string(got) != "both\n" {
+		t.Fatalf("README.md on the branch is %q", got)
+	}
+}
+
+// TestMainIn: once nothing works on the branch, main is merged in; while
+// an implementer task is queued, it is left alone.
+func TestMainIn(t *testing.T) {
+	r := newRace(t)
+	r.moveMain("other.txt")
+	r.s.tasks = []*Task{{Bot: "implementer", Item: r.it, Band: "queued"}}
+	r.s.mainIn(r.ctx, r.it)
+	if r.branchHas("other.txt") {
+		t.Fatal("main was merged in under a queued implementer")
+	}
+	r.s.tasks = nil
+	r.s.mainIn(r.ctx, r.it)
+	if !r.branchHas("other.txt") {
+		t.Fatal("main should be merged in once nothing works on the branch")
+	}
+	if r.it.CI != "pending" {
+		t.Fatalf("CI is %q, want pending", r.it.CI)
+	}
+}
