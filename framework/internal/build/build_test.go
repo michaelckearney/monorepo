@@ -52,3 +52,20 @@ func TestBundle(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyTree(t *testing.T) {
+	from, to := filepath.Join(t.TempDir(), "A.app"), filepath.Join(t.TempDir(), "A.app")
+	os.MkdirAll(filepath.Join(from, "Contents", "MacOS"), 0o755)
+	os.WriteFile(filepath.Join(from, "Contents", "MacOS", "a"), []byte("bin"), 0o755)
+	os.Symlink("MacOS/a", filepath.Join(from, "Contents", "link"))
+	if err := copyTree(from, to); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(to, "Contents", "MacOS", "a"))
+	if err != nil || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	if l, _ := os.Readlink(filepath.Join(to, "Contents", "link")); l != "MacOS/a" {
+		t.Fatalf("link: %q", l)
+	}
+}

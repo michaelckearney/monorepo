@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
@@ -50,7 +51,15 @@ import (
 // version is the app's version, such as 0.5.0. With "", it is the one git
 // gives HEAD (gitversion.Build), such as 0.5.0-dev.abc1234: only desktop
 // release builds with a version of its own.
-func Run(ctx context.Context, dir, version string) ([]string, error) {
+// One builds one app, instead of every mode for every platform: Mode, or
+// the default mode, for Platform, such as darwin/arm64, moved into Out,
+// with nothing else there. A harness running a branch on your computer
+// builds this way, in a container, for your computer.
+type One struct {
+	Mode, Platform, Out string
+}
+
+func Run(ctx context.Context, dir, version string, one *One) ([]string, error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return nil, steps.Fail("harness build supports macOS and Linux; this is %s", runtime.GOOS)
 	}
@@ -103,8 +112,23 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 		return nil, err
 	}
 	releases := releasesRepo(ctx, root)
+	modes, platforms := p.Config.ModeNames(), project.Platforms
+	if one != nil {
+		if one.Mode == "" {
+			one.Mode = p.Config.DefaultMode
+		}
+		if !slices.Contains(modes, one.Mode) {
+			return nil, steps.Fail("%s has no mode %s; it has %s", p.Config.Name, one.Mode, strings.Join(modes, ", "))
+		}
+		if !slices.Contains(platforms, one.Platform) {
+			return nil, steps.Fail("harness build builds for %s, not %q", strings.Join(platforms, ", "), one.Platform)
+		}
+		modes, platforms = []string{one.Mode}, []string{one.Platform}
+		// A build for one computer does not update itself.
+		releases = ""
+	}
 	var targets, failed []string
-	for _, name := range p.Config.ModeNames() {
+	for _, name := range modes {
 		mode := p.Config.Mode(name)
 		steps.Logf("building the frontend (%s)", name)
 		if err := steps.ViteBuild(ctx, p, paths, mode); err != nil {
@@ -121,10 +145,10 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 			target string
 			err    error
 		}
-		results := make([]result, len(project.Platforms))
+		results := make([]result, len(platforms))
 		sem := make(chan struct{}, runtime.NumCPU())
 		var wg sync.WaitGroup
-		for i, platform := range project.Platforms {
+		for i, platform := range platforms {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -143,7 +167,7 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 		}
 		wg.Wait()
 		for i, r := range results {
-			platform := project.Platforms[i]
+			platform := platforms[i]
 			if r.err != nil {
 				if ctx.Err() != nil {
 					return targets, ctx.Err()
@@ -163,6 +187,19 @@ func Run(ctx context.Context, dir, version string) ([]string, error) {
 	if len(failed) > 0 {
 		return targets, steps.Fail("built %d of %d; these failed, for the reasons above: %s",
 			len(targets), len(targets)+len(failed), strings.Join(failed, ", "))
+	}
+	if one != nil && len(targets) == 1 {
+		if err := os.MkdirAll(one.Out, 0o755); err != nil {
+			return nil, err
+		}
+		to := filepath.Join(one.Out, filepath.Base(targets[0]))
+		if err := os.RemoveAll(to); err != nil {
+			return nil, err
+		}
+		if err := moveTree(filepath.Join(root, targets[0]), to); err != nil {
+			return nil, err
+		}
+		return []string{to}, nil
 	}
 	return targets, nil
 }
@@ -444,3 +481,55 @@ var infoPlist = template.Must(template.New("Info.plist").Funcs(template.FuncMap{
 </dict>
 </plist>
 `))
+
+// moveTree moves a file or folder, copying it when it moves to another
+// disk, as from a container's folder into one mounted from the host.
+func moveTree(from, to string) error {
+	if err := os.Rename(from, to); err == nil {
+		return nil
+	}
+	if err := copyTree(from, to); err != nil {
+		return err
+	}
+	return os.RemoveAll(from)
+}
+
+// copyTree copies a folder, keeping its files' modes and its links.
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		dst := filepath.Join(to, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(dst, info.Mode().Perm()|0o700)
+		case d.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, dst)
+		default:
+			in, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, in); err != nil {
+				out.Close()
+				return err
+			}
+			return out.Close()
+		}
+	})
+}
