@@ -397,3 +397,8 @@ container where it says so.
   platform.
 - **`notify` does nothing on Windows yet**: it fails with "not supported
   here yet". See `TODO.md`.
+- **An app can add native features of its own** (`desktop.AddFeature`),
+  which its page asks for with `feature` in `@desktop`, as it asks for the
+  bridge's. They run in the desktop app on the computer in front of you,
+  and ask you first before anything a server should not do unasked.
+  Harness runs a branch on your computer with one.
