@@ -61,7 +61,7 @@ its picker.
 **Running a branch.** An item's Pull request tab runs its branch on your
 computer: pick the project and the mode, then Run. The app asks the
 harness for the branch, so your computer needs no sign-in to GitHub, only
-Docker. It asks you before it runs anything, shows what the run prints,
+what the run command uses, such as Docker. It asks you before it runs anything, shows what the run prints,
 and Stop ends it. How the project runs is its `project.yaml`'s `run` (see
 the repo's README).
 

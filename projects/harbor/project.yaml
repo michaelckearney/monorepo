@@ -1,15 +1,23 @@
 # Harbor: services, dashboards and its own agent, on the desktop framework.
 # The framework's command runs in its own module, at this commit, on this
 # project (HARNESS_PROJECT).
-# A branch runs on your computer from the Harness app: the container builds
-# the app for your computer, in the mode you pick, and your computer opens
-# it, with its data in a new empty folder. While you work on it yourself,
-# go -C ../../framework run ./cmd/desktop run -mode=dev runs it with hot
-# reload.
+# A branch runs on your computer from the Harness app: the environment
+# image builds the app for your computer, in the mode you pick, then your
+# computer opens it, with its data in a new empty folder. While you work on
+# it yourself, go -C ../../framework run ./cmd/desktop run -mode=dev runs
+# it with hot reload.
 run:
   modes: [prod, dev]
-  container: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -mode="$HARNESS_MODE" -platform="$HARNESS_OS/$HARNESS_ARCH" -out="$HARNESS_OUT"
-  host: harness open "$HARNESS_OUT"/*
+  command: |
+    docker run --rm --init --user "$(id -u):$(id -g)" \
+      -v "$HARNESS_SRC:/work" -w /work/projects/harbor \
+      -v harness-go-mod:/home/harness/go/pkg/mod -v harness-cache:/home/harness/.cache \
+      -v harness-npm:/home/harness/.npm -v harness-deps:/home/harness/.harness \
+      -e HARNESS_PROJECT=/work/projects/harbor -e HARNESS_VERSION \
+      "$HARNESS_IMAGE" \
+      go -C ../../framework run ./cmd/desktop build -mode="$HARNESS_MODE" -platform="$HARNESS_OS/$HARNESS_ARCH" -out=out
+    set -- out/*
+    case "$1" in *.app) exec "$1"/Contents/MacOS/* ;; *) exec "$1" ;; esac
 test:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
 build:

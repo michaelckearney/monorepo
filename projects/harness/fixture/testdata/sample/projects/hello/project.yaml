@@ -1,7 +1,9 @@
 run:
   modes: [dev]
-  container: GOOS="$HARNESS_OS" GOARCH="$HARNESS_ARCH" go build -o "$HARNESS_OUT/hello" .
-  host: harness open "$HARNESS_OUT/hello"
+  command: |
+    docker run --rm --init --user "$(id -u):$(id -g)" -v "$HARNESS_SRC:/work" -w /work/projects/hello \
+      -e GOOS="$HARNESS_OS" -e GOARCH="$HARNESS_ARCH" "$HARNESS_IMAGE" go build -o out/hello .
+    exec out/hello
 test:
   command: go test ./...
 build:

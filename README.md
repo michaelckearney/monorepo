@@ -20,12 +20,12 @@ projects/harbor/        Harbor: services, dashboards, and its own agent
 
 Each project's `project.yaml` has `test` and `build` commands, `run`, and
 the framework's own settings under `framework:`. `run` is how the Harness
-app runs a branch of the project on your computer: its `container` command
-runs in the environment image, then its `host` command on your computer,
-in the mode you pick, with `HARNESS_MODE`, `HARNESS_OS`, `HARNESS_ARCH`,
-`HARNESS_OUT` (a folder for what the container makes), `HARNESS_PORT` and
-`HARNESS_DATA` (a new empty folder for its data) set. The host command
-starts once the container command finishes, or answers on
-`HARNESS_PORT`; the run ends when the host command does, or when you stop
-it. `harness open <app, file or address>` opens what the container made
-and waits until it is closed.
+app runs a branch of the project on your computer: its `command`, a shell
+script, runs in the project's folder of the branch, in the mode you pick,
+and the run ends when it exits, or when you stop it. It has
+`HARNESS_MODE`, `HARNESS_OS`, `HARNESS_ARCH`, `HARNESS_SRC` (the branch's
+code), `HARNESS_IMAGE` (the environment image, for `docker run`),
+`HARNESS_PORT` (a free port), `HARNESS_DATA` (a new empty folder for its
+data) and `HARNESS_VERSION` (a version for a build of it). Stop stops the
+command and everything it started; `docker run --rm --init` passes that on
+to its container, which then removes itself.

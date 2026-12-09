@@ -49,16 +49,6 @@ func Command(args []string) (code int, ok bool) {
 	switch args[0] {
 	case "ci":
 		return ci.Run(ctx, args[1:]), true
-	case "open":
-		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "usage: harness open <app, file or address>\n\nharness open, in a project's host command, opens what its container command made, and waits until it is closed.")
-			return 2, true
-		}
-		if err := open(ctx, args[1]); err != nil {
-			fmt.Fprintln(os.Stderr, "harness:", err)
-			return 1, true
-		}
-		return 0, true
 	case "start":
 		if len(args) != 1 {
 			fmt.Fprintln(os.Stderr, "usage: harness start\n\nharness start starts the server for the repo in harness.yaml, read from this folder.")

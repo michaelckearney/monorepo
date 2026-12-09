@@ -32,8 +32,6 @@ type Spec struct {
 	Env     []string
 	Workdir string
 	Cmd     []string
-	// Ports are published on the host's loopback, each at the same port.
-	Ports []int
 }
 
 type Runtime struct {
@@ -107,13 +105,8 @@ func (r Runtime) Inspect(ctx context.Context, image string) (Image, error) {
 func (r Runtime) Run(ctx context.Context, s Spec, out io.Writer) error {
 	// host.docker.internal is the host, where the harness listens: Docker
 	// Desktop names it, and on Linux this does.
-	args := []string{"run", "--rm", "--name", s.Name, "--label", s.Label, "--add-host", "host.docker.internal:host-gateway"}
-	if runtime.GOOS != "windows" {
-		args = append(args, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()))
-	}
-	for _, p := range s.Ports {
-		args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:%d", p, p))
-	}
+	args := []string{"run", "--rm", "--name", s.Name, "--label", s.Label, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"--add-host", "host.docker.internal:host-gateway"}
 	for _, m := range s.Mounts {
 		v := m.Host + ":" + m.Container
 		if m.ReadOnly {
