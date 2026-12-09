@@ -31,7 +31,19 @@ type Client struct {
 	login  string // the App's bot, to tell the harness's own events apart
 	tok    string // the installation token, until tokExp
 	tokExp time.Time
+	// seen is each GET's last answer, by path, with its ETag: asked again,
+	// GitHub answers "not modified" when it has not changed, which does
+	// not count against the hourly limit.
+	seen map[string]answer
 }
+
+type answer struct {
+	etag string
+	body []byte
+}
+
+// seenMax is how many answers the client keeps; past it, it starts over.
+const seenMax = 2000
 
 func New(api, remote, repo string, secret platform.Secret) *Client {
 	if api == "" {
@@ -61,13 +73,30 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
+	get := method == "GET"
+	c.mu.Lock()
+	last, ok := c.seen[path]
+	c.mu.Unlock()
+	if get && ok {
+		req.Header.Set("If-None-Match", last.etag)
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
+	switch {
+	case get && ok && resp.StatusCode == http.StatusNotModified:
+		raw = last.body
+	case get && resp.StatusCode == http.StatusOK && resp.Header.Get("ETag") != "":
+		c.mu.Lock()
+		if c.seen == nil || len(c.seen) >= seenMax {
+			c.seen = map[string]answer{}
+		}
+		c.seen[path] = answer{resp.Header.Get("ETag"), raw}
+		c.mu.Unlock()
+	case resp.StatusCode >= 300:
 		return fmt.Errorf("github %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(raw)))
 	}
 	if out != nil {
