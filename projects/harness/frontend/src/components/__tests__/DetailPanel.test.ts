@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import DetailPanel from "../DetailPanel.vue";
+import { feature, hasFeature } from "@desktop";
 import type { Project, Task } from "@/types";
 
 vi.mock("@backend", () => ({
@@ -11,13 +12,19 @@ vi.mock("@backend", () => ({
       timeline: [],
     })),
     Asset: vi.fn(async () => ""),
-    RunPlan: vi.fn(),
+    RunPlan: vi.fn(async () => ({ command: "run" })),
   },
 }));
 vi.mock("@desktop", () => ({ hasFeature: vi.fn(async () => true), feature: vi.fn() }));
 
 const task = (): Task => ({ id: "item-91", kind: "item", band: "waiting", title: "t", num: 91, pr: 92, branch: "b", projects: ["harbor"] }) as Task;
 const projects = (): Project[] => [{ name: "harbor", modes: ["prod", "dev"] }];
+const runOut = { id: "r1", now: "running…", output: "building the app", done: false, result: "" };
+
+beforeEach(() => {
+  vi.mocked(hasFeature).mockReset().mockResolvedValue(true);
+  vi.mocked(feature).mockReset();
+});
 
 describe("running a branch", () => {
   it("keeps the mode you picked as the harness's state refreshes", async () => {
@@ -36,5 +43,74 @@ describe("running a branch", () => {
     await w.setProps({ task: { ...task(), id: "item-93", num: 93 } });
     await flushPromises();
     expect(mode().value).toBe("prod");
+  });
+
+  it("sits above the tabs, not in the PR tab", async () => {
+    const w = mount(DetailPanel, { props: { task: task(), projects: projects(), tab: "issue" } });
+    await flushPromises();
+    // Visible without opening the PR tab, and between the Now line and the tabs.
+    expect(w.findAll("select")).toHaveLength(2);
+    expect(w.findAll("button").some((b) => b.text() === "Run")).toBe(true);
+    const above = [...w.element.querySelectorAll(".dnow, .runbar, .tabs")].map((n) => n.className.split(" ")[0]);
+    expect(above).toEqual(["dnow", "runbar", "tabs"]);
+
+    // The PR tab itself no longer holds them.
+    await w.setProps({ tab: "pr" });
+    await flushPromises();
+    expect(w.find(".tabbody .runbar").exists()).toBe(false);
+    expect(w.find(".tabbody .rout").exists()).toBe(false);
+    expect(w.find(".runbar").exists()).toBe(true);
+  });
+
+  it("notes the desktop app above the tabs when the app can't run branches", async () => {
+    vi.mocked(hasFeature).mockResolvedValueOnce(false);
+    const w = mount(DetailPanel, { props: { task: task(), projects: projects(), tab: "issue" } });
+    await flushPromises();
+    expect(w.find(".runbar").exists()).toBe(false);
+    expect(w.text()).toContain("Open this in the Harness desktop app");
+  });
+
+  it("opens a Logs tab on Run and shows the output there", async () => {
+    vi.mocked(feature).mockImplementation(async (name: string) => (name === "runBranch" ? { ...runOut } : { ...runOut, done: true, result: "ok" }));
+    vi.useFakeTimers();
+    const w = mount(DetailPanel, { props: { task: task(), projects: projects(), tab: "pr" } });
+    await flushPromises();
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History"]);
+
+    await w.findAll("button").find((b) => b.text() === "Run")!.trigger("click");
+    await flushPromises();
+    expect(w.emitted("update:tab")?.[0]).toEqual(["logs"]);
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History", "Logs"]);
+
+    // The parent keeps the picked tab, as App.vue's v-model does.
+    await w.setProps({ tab: "logs" });
+    await flushPromises();
+    expect(w.find(".tabbody .rout").text()).toContain("building the app");
+    expect(w.find('[role="tab"][aria-selected="true"]').text()).toBe("Logs");
+
+    // The run ends: the tab stays and keeps the output.
+    await vi.advanceTimersByTimeAsync(700);
+    await flushPromises();
+    vi.useRealTimers();
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History", "Logs"]);
+    expect(w.find(".rs").text()).toBe("ok");
+    expect(w.find(".tabbody .rout").text()).toContain("building the app");
+  });
+
+  it("closes the Logs tab on another item, opening the issue in its place", async () => {
+    vi.mocked(feature).mockImplementation(async () => ({ ...runOut }));
+    vi.useFakeTimers();
+    const w = mount(DetailPanel, { props: { task: task(), projects: projects(), tab: "logs" } });
+    await flushPromises();
+    await w.findAll("button").find((b) => b.text() === "Run")!.trigger("click");
+    await flushPromises();
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toContain("Logs");
+
+    await w.setProps({ task: { ...task(), id: "item-93", num: 93 } });
+    await flushPromises();
+    vi.useRealTimers();
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History"]);
+    // Not a blank body: the issue tab shows.
+    expect(w.find(".tabbody .state").exists()).toBe(true);
   });
 });

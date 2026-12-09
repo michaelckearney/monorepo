@@ -14,10 +14,14 @@ const props = defineProps<{ task: Task; projects: Project[] }>();
 defineEmits<{ close: [] }>();
 
 // The tab you last picked, kept as you move between items. Anything but a
-// work item has only its history.
-const tab = defineModel<"issue" | "pr" | "history">("tab", { required: true });
+// work item has only its history. Logs is there only while this item has a
+// run, so another item falls back to the issue.
+const tab = defineModel<"issue" | "pr" | "history" | "logs">("tab", { required: true });
 const isItem = computed(() => props.task.kind === "item");
-const shown = computed(() => (isItem.value ? tab.value : "history"));
+const shown = computed(() => {
+  if (!isItem.value) return "history";
+  return tab.value === "logs" && !run.value ? "issue" : tab.value;
+});
 
 // The item's issue and pull request, as the platforms have them now, read
 // through the harness while the item is open.
@@ -99,6 +103,7 @@ async function start() {
   try {
     const plan = await Harness.RunPlan(props.task.branch ?? "", project.value, mode.value);
     run.value = await feature<Run>("runBranch", { plan });
+    tab.value = "logs";
     clearInterval(timer);
     timer = setInterval(async () => {
       if (!run.value) return;
@@ -149,43 +154,43 @@ const toggle = (i: number) => {
     </div>
     <div :class="['dnow', { failed: task.failed }]">Now: {{ task.now }}</div>
 
+    <template v-if="isItem && task.band !== 'done' && task.branch && runnable.length">
+      <p v-if="!canRun" class="quiet">Open this in the Harness desktop app, at its latest version, to run the branch here.</p>
+      <div v-else class="runbar">
+        <select v-model="project" class="sel">
+          <option v-for="p in runnable" :key="p.name" :value="p.name">{{ p.name }}</option>
+        </select>
+        <select v-model="mode" class="sel">
+          <option v-for="m in modes" :key="m" :value="m">{{ m }}</option>
+        </select>
+        <Button size="sm" :disabled="starting || (!!run && !run.done)" @click="start"><Play :size="13" /> Run</Button>
+        <Button v-if="run && !run.done" size="sm" variant="outline" @click="stop"><Square :size="13" /> Stop</Button>
+        <span v-if="starting" class="rs">getting the branch ready…</span>
+        <span v-else-if="run" class="rs">{{ run.done ? run.result : run.now || "running…" }}</span>
+      </div>
+      <div v-if="runError" class="rerr">{{ runError }}</div>
+    </template>
+
     <div class="tabs" role="tablist">
       <template v-if="isItem">
         <button role="tab" :aria-selected="shown === 'issue'" :class="{ on: shown === 'issue' }" @click="tab = 'issue'">Issue</button>
         <button role="tab" :aria-selected="shown === 'pr'" :class="{ on: shown === 'pr' }" @click="tab = 'pr'">PR</button>
       </template>
-      <button role="tab" :aria-selected="shown === 'history'" :class="['end', { on: shown === 'history' }]" @click="tab = 'history'">History</button>
+      <button role="tab" :aria-selected="shown === 'history'" :class="{ on: shown === 'history' }" @click="tab = 'history'">History</button>
+      <button v-if="isItem && run" role="tab" :aria-selected="shown === 'logs'" :class="{ on: shown === 'logs' }" @click="tab = 'logs'">Logs</button>
     </div>
 
     <div :key="shown" class="tabbody">
-      <div v-if="shown !== 'history' && itemError" class="rerr">{{ itemError }}</div>
+      <pre v-if="shown === 'logs' && run" class="rout">{{ run.output }}</pre>
+
+      <div v-else-if="shown !== 'history' && itemError" class="rerr">{{ itemError }}</div>
       <div v-else-if="shown !== 'history' && !item" class="quiet">Loading…</div>
 
       <IssueTab v-else-if="shown === 'issue' && item" :item="item" />
 
       <template v-else-if="shown === 'pr' && item">
         <div v-if="!pr" class="quiet">No pull request yet.</div>
-        <template v-else>
-          <PrTab :pr="pr" />
-          <section v-if="task.band !== 'done' && task.branch && runnable.length" class="run">
-            <h3>Run the branch on your computer</h3>
-            <p v-if="!canRun" class="quiet">Open this in the Harness desktop app, at its latest version, to run the branch here.</p>
-            <div v-else class="runbar">
-              <select v-model="project" class="sel">
-                <option v-for="p in runnable" :key="p.name" :value="p.name">{{ p.name }}</option>
-              </select>
-              <select v-model="mode" class="sel">
-                <option v-for="m in modes" :key="m" :value="m">{{ m }}</option>
-              </select>
-              <Button size="sm" :disabled="starting || (!!run && !run.done)" @click="start"><Play :size="13" /> Run</Button>
-              <Button v-if="run && !run.done" size="sm" variant="outline" @click="stop"><Square :size="13" /> Stop</Button>
-              <span v-if="starting" class="rs">getting the branch ready…</span>
-              <span v-else-if="run" class="rs">{{ run.done ? run.result : run.now || "running…" }}</span>
-            </div>
-            <div v-if="runError" class="rerr">{{ runError }}</div>
-            <pre v-if="run" class="rout">{{ run.output }}</pre>
-          </section>
-        </template>
+        <PrTab v-else :pr="pr" />
       </template>
 
       <ul v-else-if="shown === 'history'" class="hist">
@@ -288,8 +293,6 @@ const toggle = (i: number) => {
   border-radius: 8px;
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
-  max-height: 220px;
-  overflow: auto;
 }
 .res {
   font-size: var(--text-small);
@@ -380,22 +383,11 @@ const toggle = (i: number) => {
   color: var(--foreground);
   border-bottom-color: var(--foreground);
 }
-.tabs .end {
-  margin-left: auto;
-}
 .tabbody {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding-top: calc(var(--spacing) * 3);
-}
-.run {
-  margin-top: calc(var(--spacing) * 5);
-}
-.run h3 {
-  margin: 0 0 calc(var(--spacing) * 1);
-  font-size: var(--text-small);
-  font-weight: 650;
 }
 .tabbody > .hist {
   border-top: 0;
