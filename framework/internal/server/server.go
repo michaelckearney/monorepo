@@ -91,11 +91,10 @@ type Server struct {
 }
 
 var (
-	once     sync.Once
-	current  *Server
-	startErr error
-	extra    = map[string]http.Handler{}
-	extraMu  sync.Mutex
+	currentMu sync.Mutex
+	current   *Server
+	extra     = map[string]http.Handler{}
+	extraMu   sync.Mutex
 )
 
 // Handle adds a route of the framework's own, behind the token, such as the
@@ -106,11 +105,22 @@ func Handle(pattern string, h http.Handler) {
 	extra[pattern] = h
 }
 
-// Start makes the server once: it calls the app's Services, starts them,
-// and builds its routes. Every later call returns the same server.
+// Start makes the server: it calls the app's Services, starts them, and
+// builds its routes. Every later call returns the same server, until
+// Shutdown stops it; the next Start then makes a new one, as the desktop
+// app does when you go back to the server on this computer.
 func Start() (*Server, error) {
-	once.Do(func() { current, startErr = start(Registered()) })
-	return current, startErr
+	currentMu.Lock()
+	defer currentMu.Unlock()
+	if current != nil {
+		return current, nil
+	}
+	s, err := start(Registered())
+	if err != nil {
+		return nil, err
+	}
+	current = s
+	return s, nil
 }
 
 func start(a App) (*Server, error) {
@@ -181,10 +191,15 @@ func (s *Server) shutdown() {
 	s.stops = nil
 }
 
-// Shutdown stops the services of the server, if it started.
+// Shutdown stops the services of the server, if it started, and forgets
+// it.
 func Shutdown() {
+	currentMu.Lock()
+	defer currentMu.Unlock()
 	if current != nil {
+		current.closeClients()
 		current.shutdown()
+		current = nil
 	}
 }
 
@@ -296,8 +311,7 @@ func Serve(ctx context.Context, token string, listeners ...net.Listener) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(sctx)
-	s.closeClients()
-	s.shutdown()
+	Shutdown()
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}

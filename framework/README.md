@@ -97,7 +97,6 @@ menu:                     # optional; see The menu
   Notes:
     - New note: { key: CmdOrCtrl+N, event: new-note }
 browser: true             # optional; see The browser
-local: false              # optional; see The server and the desktop app
 ```
 
 `id` is how the operating system tells apps apart: macOS keeps an app's
@@ -259,14 +258,15 @@ that controls who reaches it, such as a tailnet. Without `-addr` it takes
 the address in the file `address` in the data folder. A headless server
 keeps its data in `serve/<mode>` in the data folder.
 
-**The desktop app.** The first launch offers to run on this computer or
-to connect to a server. After that the window shows the selected server's
-UI, under a bar with the picker, which switches servers. Settings, in the
-menu or the picker, add and remove them. A server that can't be reached
-gets a page of its own, with its address and why. The server on this
-computer runs in the app's own process, on a port only it knows, behind a
-token. `local: false` in `project.yaml` leaves "this computer" out, as
-Harness does: its app only connects to a harness that runs on a host.
+**The desktop app.** It opens on the server on this computer, which it
+runs in its own process, on a port only it knows, behind a token. The
+window shows the selected server's UI, under a bar with the picker, which
+switches servers. Settings ▸ Servers, in the menu or the picker, lists
+them, with "This computer" always first; you add and remove the others
+there. Switching to another server stops the one on this computer, and
+keeps its data for when you come back; quitting the app stops it too. A
+server that can't be reached gets a page of its own, with its address and
+why.
 
 The bar takes the top 32 pixels of the page: fill the window with
 `height: 100%`, as `@ui`'s styles do, not with `100vh`.

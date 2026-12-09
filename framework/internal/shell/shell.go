@@ -2,9 +2,10 @@
 // a time, the servers it knows, and the native features a server's page
 // asks for through the bridge. It is a Wails app; the server is not.
 //
-// The window shows the selected server's own page, as the server serves it.
-// The shell's own pages, its welcome, its settings, and the page for a
-// server it can't reach, come from its bundled frontend. Above a server's
+// The window shows the selected server's own page, as the server serves it:
+// this computer's, which the shell runs itself, until you pick another. The
+// shell's own pages, its settings, and the page for a server it can't
+// reach, come from its bundled frontend. Above a server's
 // page, the shell draws a bar of its own with the picker.
 package shell
 
@@ -39,13 +40,11 @@ type Options struct {
 	Menus           []Submenu
 	// UI is the shell's own frontend.
 	UI fs.FS
-	// Local is whether the app may run its server on this computer.
-	Local bool
 }
 
 // view is what the shell's own page shows.
 type view struct {
-	// Page is welcome, settings, unreachable, or connecting.
+	// Page is settings, unreachable, or connecting.
 	Page string `json:"page"`
 	// Server and Error are the server that can't be reached, and why.
 	Server *Server `json:"server,omitempty"`
@@ -65,13 +64,16 @@ type shell struct {
 	mu sync.Mutex
 	// page is the page in the window, as its hello said: its secret, and
 	// whether it is the shell's own or the server's.
-	secret    string
-	own       bool
-	started   bool
-	shown     Server
-	view      view
-	localURL  string
-	localTok  string
+	secret   string
+	own      bool
+	started  bool
+	shown    Server
+	view     view
+	localURL string
+	localTok string
+	// stopLocal stops the server on this computer, which runs while it is
+	// shown.
+	stopLocal func()
 	update    string
 	updateErr string
 	// relay stops relaying this computer's security keys to the server
@@ -85,7 +87,7 @@ func Run(o Options) {
 		fmt.Fprintf(os.Stderr, "%s: %v\n\nTo run the server alone, with no window: %s serve -addr 127.0.0.1:7400\n", o.Name, err, os.Args[0])
 		os.Exit(1)
 	}
-	s := &shell{o: o, servers: loadServers(desktop.DataDir(), o.Local), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
+	s := &shell{o: o, servers: loadServers(desktop.DataDir()), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
 	s.view = view{Page: "connecting"}
 	s.app = application.New(application.Options{
 		Name: o.Name,
@@ -108,13 +110,16 @@ func Run(o Options) {
 		Height: o.Height,
 		URL:    "/",
 	})
-	// What the app's features started, such as a branch Harness runs, stops
-	// as the app quits: here, since on macOS quitting ends the process
-	// before Run returns.
-	s.app.OnShutdown(feature.Quit)
+	// What the app's features started, such as a branch Harness runs, and
+	// the server on this computer stop as the app quits: here, since on
+	// macOS quitting ends the process before Run returns.
+	s.app.OnShutdown(func() {
+		feature.Quit()
+		s.stopLocalServer()
+	})
 	go s.updates()
 	err := s.app.Run()
-	server.Shutdown()
+	s.stopLocalServer()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -134,20 +139,18 @@ func (s *shell) first() {
 		s.showLocal()
 		return
 	}
-	if sv, ok := s.servers.selected(); ok {
-		s.show(sv)
-		return
-	}
-	s.showPage(view{Page: "welcome"})
+	s.show(s.servers.selected())
 }
 
 // show loads a server's page in the window, or the shell's page for it if
-// it can't be reached.
+// it can't be reached. Showing another server stops the one on this
+// computer; its data stays, for when you come back to it.
 func (s *shell) show(sv Server) {
 	if sv.ID == Local {
 		s.showLocal()
 		return
 	}
+	s.stopLocalServer()
 	s.mu.Lock()
 	s.shown = sv
 	s.mu.Unlock()
@@ -179,23 +182,9 @@ func (s *shell) showLocal() {
 	u := s.localURL
 	s.mu.Unlock()
 	if u == "" {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err == nil {
-			tok := server.NewToken()
-			u = "http://" + ln.Addr().String()
-			go func() {
-				if err := server.Serve(context.Background(), tok, ln); err != nil {
-					log.Printf("%s: the server on this computer stopped: %v", s.o.Name, err)
-				}
-			}()
-			if _, err = server.Start(); err == nil {
-				s.mu.Lock()
-				s.localURL, s.localTok = u, tok
-				s.mu.Unlock()
-			}
-		}
-		if err != nil {
-			local := Server{ID: Local, Name: "This computer"}
+		var err error
+		if u, err = s.startLocalServer(); err != nil {
+			local := thisComputer
 			s.showPage(view{Page: "unreachable", Server: &local, Error: "the server on this computer did not start: " + err.Error()})
 			return
 		}
@@ -204,6 +193,50 @@ func (s *shell) showLocal() {
 	tok := s.localTok
 	s.mu.Unlock()
 	s.navigate(u + "/?token=" + tok)
+}
+
+// startLocalServer starts the server on this computer, on a free port with
+// a new token, and returns its address.
+func (s *shell) startLocalServer() (string, error) {
+	if _, err := server.Start(); err != nil {
+		server.Shutdown()
+		return "", err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		server.Shutdown()
+		return "", err
+	}
+	tok := server.NewToken()
+	u := "http://" + ln.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := server.Serve(ctx, tok, ln); err != nil {
+			log.Printf("%s: the server on this computer stopped: %v", s.o.Name, err)
+		}
+	}()
+	s.mu.Lock()
+	s.localURL, s.localTok = u, tok
+	s.stopLocal = func() {
+		cancel()
+		<-done
+	}
+	s.mu.Unlock()
+	return u, nil
+}
+
+// stopLocalServer stops the server on this computer, if it runs, and waits
+// for its services to stop.
+func (s *shell) stopLocalServer() {
+	s.mu.Lock()
+	stop := s.stopLocal
+	s.stopLocal, s.localURL, s.localTok = nil, "", ""
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 // navigate loads a server's page.
@@ -262,14 +295,13 @@ type state struct {
 	View    view     `json:"view"`
 	Servers []Server `json:"servers"`
 	Shown   string   `json:"shown"`
-	Local   bool     `json:"local"`
 	Update  string   `json:"update"`
 }
 
 func (s *shell) state() state {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return state{App: s.o.Name, View: s.view, Servers: s.servers.list(), Shown: s.shown.ID, Local: s.o.Local, Update: s.update}
+	return state{App: s.o.Name, View: s.view, Servers: s.servers.list(), Shown: s.shown.ID, Update: s.update}
 }
 
 // emit sends the page in the window an event of the shell's.

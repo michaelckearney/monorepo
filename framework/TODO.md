@@ -17,8 +17,3 @@ See `docs/server.md` for the design these come from.
 - **Notifications on Windows.** `notify` fails there. Wails' notifications
   service shows them, but registers the app to be started when one is
   clicked, with an argument Harness's binary would take for a command.
-- **Design Harness on "this computer".** Running a harness on a laptop needs
-  setup in the app (the Discord and GitHub tokens, the repository, the
-  Claude CLI), stops when the laptop sleeps, and must not answer on a bot
-  another harness already runs. Until then, Harness's welcome screen offers
-  only "connect to a server".

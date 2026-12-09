@@ -260,3 +260,35 @@ func TestUI(t *testing.T) {
 		t.Errorf("a missing file: %d", resp.StatusCode)
 	}
 }
+
+// The desktop app stops the server on this computer when you switch to
+// another, and starts it again when you come back: each start is a new
+// server, with its services started again.
+func TestStartAfterShutdown(t *testing.T) {
+	var made []*Greeter
+	Register(App{Name: "Test", Services: func() []application.Service {
+		g := &Greeter{}
+		made = append(made, g)
+		return []application.Service{application.NewService(g)}
+	}})
+	t.Cleanup(func() { Register(App{}) })
+	first, err := Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Start(); again != first {
+		t.Fatal("a second Start made another server while the first runs")
+	}
+	Shutdown()
+	if len(made) != 1 || !made[0].stopped {
+		t.Fatalf("Shutdown did not stop the services: %+v", made)
+	}
+	second, err := Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(Shutdown)
+	if second == first || len(made) != 2 || !made[1].started {
+		t.Fatalf("Start after Shutdown: same server %v, services %+v", second == first, made)
+	}
+}
