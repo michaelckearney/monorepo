@@ -70,15 +70,25 @@ const runnable = computed(() => {
 });
 const project = ref("");
 const mode = ref("");
+const modes = computed(() => runnable.value.find((p) => p.name === project.value)?.modes ?? []);
+// What you picked stays as the harness's state refreshes; it goes back to
+// the first project and mode for another item, or when it is gone. The
+// watches compare strings, so a refresh that changes nothing changes
+// nothing here.
+const keepPicks = () => {
+  if (!runnable.value.some((p) => p.name === project.value)) project.value = runnable.value[0]?.name ?? "";
+  if (!modes.value.includes(mode.value)) mode.value = modes.value[0] ?? "";
+};
 watch(
-  () => [props.task.id, runnable.value.map((p) => p.name).join()],
+  () => props.task.id,
   () => {
-    project.value = runnable.value[0]?.name ?? "";
-    mode.value = runnable.value[0]?.modes?.[0] ?? "";
+    project.value = "";
+    mode.value = "";
+    keepPicks();
   },
   { immediate: true },
 );
-const modes = computed(() => runnable.value.find((p) => p.name === project.value)?.modes ?? []);
+watch(() => `${runnable.value.map((p) => p.name).join()}|${project.value}|${modes.value.join()}`, keepPicks);
 const run = ref<Run | null>(null);
 const runError = ref("");
 const starting = ref(false);
