@@ -714,8 +714,8 @@ The built app keeps its data in `data/<mode>` in `data` from `project.yaml` (und
 and its binary carries that platform's dependencies (see Dependencies).
 
 **One app.** `-out <folder> -platform <os>/<arch>`, with `-mode <mode>` or
-the default mode, builds just that app, moves it into the folder, and packs
-nothing. It never updates itself. A harness running a branch on your
+the default mode, builds just that app, moves it into the folder (in the
+project's, unless it is a full path), and packs nothing. It never updates itself. A harness running a branch on your
 computer builds this way, in a container, for your computer: started with
 `HARNESS_DATA` and `HARNESS_RUN`, as the harness starts it, the app keeps
 its data in `HARNESS_DATA`, puts `HARNESS_RUN` in its title, and shows its

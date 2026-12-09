@@ -3,12 +3,13 @@ package backend
 import (
 	"archive/tar"
 	"bytes"
-	"context"
 	"errors"
-	"net"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,44 +52,67 @@ func TestUntar(t *testing.T) {
 	}
 }
 
-func TestReady(t *testing.T) {
-	// The container finishing is ready, and is passed on.
-	exited := make(chan error, 1)
-	exited <- nil
-	if err := ready(context.Background(), exited, 1); err != nil {
-		t.Fatal(err)
+func TestExecute(t *testing.T) {
+	t.Setenv("DESKTOP_DATA_DIR", t.TempDir())
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	w.WriteHeader(&tar.Header{Name: "projects/p/greeting", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2})
+	w.Write([]byte("hi"))
+	w.Close()
+	sh := tarShell(b.Bytes())
+
+	p := api.RunPlan{Project: "p", Branch: "b", Mode: "dev", SHA: "abcdef0", Source: "x", Image: "img:1",
+		Command: `echo "$(cat greeting) $HARNESS_MODE $HARNESS_IMAGE $(basename "$HARNESS_SRC")"`}
+	r := runs.add(p)
+	r.finish(execute(r, sh, p))
+	if st := runs.state(r.r.ID); st.Result != "ok" || !strings.Contains(st.Output, "hi dev img:1 src") {
+		t.Fatalf("%+v", st)
 	}
-	if err := <-exited; err != nil {
-		t.Fatal(err)
+
+	// Stop ends the command, and what it started.
+	p.Command = "sleep 60 & wait"
+	r = runs.add(p)
+	done := make(chan error, 1)
+	go func() { done <- execute(r, sh, p) }()
+	for !strings.Contains(runs.state(r.r.ID).Output, "$ sleep") {
+		time.Sleep(20 * time.Millisecond)
 	}
-	// Failing is not.
-	exited <- errors.New("exit status 1")
-	if err := ready(context.Background(), exited, 1); err == nil {
-		t.Fatal("a failed container command was ready")
+	time.Sleep(200 * time.Millisecond)
+	r.stop()
+	select {
+	case err := <-done:
+		r.finish(err)
+		if st := runs.state(r.r.ID); st.Result != "stopped" {
+			t.Fatalf("%+v", st)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop did not end the command")
 	}
-	// Answering on the port is, while it runs.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := ready(ctx, make(chan error, 1), ln.Addr().(*net.TCPAddr).Port); err != nil {
-		t.Fatal(err)
+
+	// A failing command fails the run.
+	p.Command = "exit 3"
+	r = runs.add(p)
+	if err := execute(r, sh, p); err == nil {
+		t.Fatal("exit 3 was ok")
 	}
 }
 
+type tarShell []byte
+
+func (t tarShell) Get(string) (*http.Response, error) {
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(t))}, nil
+}
+func (tarShell) Confirm(string, string, string) bool { return true }
+
 func TestRunStop(t *testing.T) {
 	r := runs.add(apiPlan("p", "b"))
-	stopped := 0
-	r.onStop(func() { stopped++ })
+	var stopped atomic.Int32
+	r.onStop(func() { stopped.Add(1) })
 	// A second run of the same branch stops the first.
 	r2 := runs.add(apiPlan("p", "b"))
 	time.Sleep(50 * time.Millisecond)
-	if stopped != 1 || r.onStop(func() {}) {
-		t.Fatalf("the first run was not stopped: %d", stopped)
+	if stopped.Load() != 1 || r.onStop(func() {}) {
+		t.Fatalf("the first run was not stopped: %d", stopped.Load())
 	}
 	r.finish(nil)
 	if st := runs.state(r.r.ID); !st.Done || st.Result != "stopped" {

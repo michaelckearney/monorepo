@@ -110,15 +110,13 @@ type Command struct {
 }
 
 // Run is how a branch of the project runs on your computer, started from
-// the desktop app: Container runs in the environment image, to build the
-// branch or serve it, then Host runs on your computer, to open what it
-// made. Host starts once Container finishes, or answers on HARNESS_PORT,
-// and the run ends when Host does, or when you stop it. With no Host, the
-// run is Container alone.
+// the desktop app: Command, a shell script, runs in the project's folder
+// of the branch, in the mode you pick, and the run ends when it exits or
+// you stop it. It may use docker, with HARNESS_IMAGE, the environment
+// image, and HARNESS_SRC, the branch's code (see the repo's README).
 type Run struct {
-	Modes     []string `yaml:"modes"`
-	Container string   `yaml:"container"`
-	Host      string   `yaml:"host"`
+	Modes   []string `yaml:"modes"`
+	Command string   `yaml:"command"`
 }
 
 type Artifact struct {
@@ -202,8 +200,8 @@ func ParseProject(name string, raw []byte) (*Project, error) {
 	if err := strict(raw, p, "projects/"+name+"/project.yaml"); err != nil {
 		return nil, err
 	}
-	if r := p.Run; r != nil && (len(r.Modes) == 0 || strings.TrimSpace(r.Container) == "") {
-		return nil, fmt.Errorf("projects/%s/project.yaml: run needs modes, and a container command", name)
+	if r := p.Run; r != nil && (len(r.Modes) == 0 || strings.TrimSpace(r.Command) == "") {
+		return nil, fmt.Errorf("projects/%s/project.yaml: run needs modes, and a command", name)
 	}
 	return p, nil
 }

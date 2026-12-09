@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,25 +16,20 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
-	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
 // Running a branch on your computer. The page asks the harness for a plan
 // (RunPlan), then asks the desktop app it is shown in for runBranch, which
-// runs here, on the computer in front of you:
-//
-//	the branch's tar, from the harness ─► unpacked into the run's folder
-//	Container, in the environment image ─► builds or serves the branch
-//	Host, on this computer              ─► opens what it made
-//
-// Host starts once Container finishes, or answers on HARNESS_PORT. The run
-// ends when Host does, or when you stop it, and the container goes with
-// it. runState and stopRun follow and stop a run.
+// runs here, on the computer in front of you: it gets the branch's code
+// from the harness, then runs the project's run command in it, which may
+// use docker with the environment image. The run ends when the command
+// exits, or when you stop it. runState and stopRun follow and stop a run.
 
 func init() {
 	desktop.AddFeature("runBranch", runBranch)
@@ -211,15 +205,10 @@ func runBranch(ctx context.Context, sh desktop.Shell, args json.RawMessage) (any
 		return nil, err
 	}
 	p := a.Plan
-	if p.Branch == "" || p.Project == "" || p.Container == "" || p.Source == "" {
+	if p.Branch == "" || p.Project == "" || p.Command == "" || p.Source == "" {
 		return nil, errors.New("the run's plan is missing parts: ask the harness for it again")
 	}
-	host := p.Host
-	if host == "" {
-		host = "(nothing)"
-	}
-	msg := fmt.Sprintf("This runs %s's own commands, as %s has them, on this computer.\n\nIn a container:\n%s\n\nThen on this computer:\n%s",
-		p.Project, p.Branch, p.Container, host)
+	msg := fmt.Sprintf("This runs %s's run command, as %s has it, on this computer:\n\n%s", p.Project, p.Branch, p.Command)
 	if !sh.Confirm(fmt.Sprintf("Run %s from %s, in %s?", p.Project, p.Branch, p.Mode), msg, "Run") {
 		return nil, errors.New("cancelled")
 	}
@@ -237,8 +226,8 @@ func slug(s string) string {
 // execute runs a plan to its end.
 func execute(r *run, sh desktop.Shell, p api.RunPlan) error {
 	dir := filepath.Join(desktop.DataDir(), "runs", slug(p.Project+"-"+p.Branch))
-	src, out, data := filepath.Join(dir, "src"), filepath.Join(dir, "out"), filepath.Join(dir, "data")
-	for _, d := range []string{src, out, data} {
+	src, data := filepath.Join(dir, "src"), filepath.Join(dir, "data")
+	for _, d := range []string{src, data} {
 		if err := os.RemoveAll(d); err != nil {
 			return err
 		}
@@ -257,153 +246,76 @@ func execute(r *run, sh desktop.Shell, p api.RunPlan) error {
 	if err != nil {
 		return fmt.Errorf("unpacking the branch: %w", err)
 	}
-
-	bin, err := findDocker()
-	if err != nil {
-		return err
-	}
-	rt := workspace.Runtime{Bin: bin}
-	image := p.Image
-	r.now("getting the environment image " + image)
-	if err := rt.Pull(context.Background(), image); image == "" || err != nil {
-		if p.MainImage == "" || p.MainImage == image {
-			return pullErr(image, err)
-		}
-		r.logf("%s is not there yet, so this uses main's, %s", image, p.MainImage)
-		image = p.MainImage
-		if err := rt.Pull(context.Background(), image); err != nil {
-			return pullErr(image, err)
-		}
-	}
-	img, err := rt.Inspect(context.Background(), image)
-	if err != nil {
-		return err
-	}
 	port, err := freePort()
 	if err != nil {
 		return err
 	}
-	title := fmt.Sprintf("%s · %s", p.Branch, p.Mode)
-	env := func(out, data string) []string {
-		return []string{"HARNESS_MODE=" + p.Mode, "HARNESS_OS=" + runtime.GOOS, "HARNESS_ARCH=" + runtime.GOARCH,
-			"HARNESS_OUT=" + out, "HARNESS_DATA=" + data, fmt.Sprintf("HARNESS_PORT=%d", port), "HARNESS_RUN=" + title}
-	}
-	// The image's caches are volumes of their own, kept between runs, so
-	// the second run of a project downloads nothing.
-	mounts := []workspace.Mount{{Host: src, Container: "/work"}, {Host: out, Container: "/harness/out"}}
-	for _, v := range img.Volumes {
-		mounts = append(mounts, workspace.Mount{Host: "harness-run" + slug(v), Container: v})
-	}
-	name := "harness-run-" + slug(r.r.ID)
-	spec := workspace.Spec{Name: name, Label: "harness-run", Image: image, Mounts: mounts,
-		Env:     append(env("/harness/out", "/harness/data"), "HARNESS_VERSION="+p.Version, "PATH="+img.Path),
-		Workdir: "/work/projects/" + p.Project, Cmd: []string{"sh", "-c", p.Container}, Ports: []int{port}}
+	path := hostPath()
 
-	r.now("running " + p.Project + "'s container command")
-	ctx, cancel := context.WithCancel(context.Background())
-	if !r.onStop(func() { cancel(); rt.Stop(name) }) {
-		cancel()
-		return nil
-	}
-	fmt.Fprintf(r, "$ %s\n", p.Container)
-	exited := make(chan error, 1)
-	go func() { exited <- rt.Run(ctx, spec, r) }()
-	if err := ready(ctx, exited, port); err != nil {
-		return err
-	}
-	if p.Host == "" {
-		// The run is the container alone.
-		select {
-		case err := <-exited:
-			return containerErr(err)
-		case <-ctx.Done():
-			return nil
-		}
-	}
-
-	r.now("running " + p.Project + "'s host command on this computer")
-	fmt.Fprintf(r, "$ %s\n", p.Host)
-	cmd := hostShell(p.Host)
+	r.now("running " + p.Project + "'s run command")
+	fmt.Fprintf(r, "$ %s\n", p.Command)
+	cmd := shell(p.Command)
 	cmd.Dir = filepath.Join(src, "projects", p.Project)
-	cmd.Env = append(append(os.Environ(), "PATH="+hostPath()), env(out, data)...)
+	cmd.Env = append(os.Environ(), "PATH="+path,
+		"HARNESS_MODE="+p.Mode, "HARNESS_OS="+runtime.GOOS, "HARNESS_ARCH="+runtime.GOARCH,
+		"HARNESS_SRC="+src, "HARNESS_IMAGE="+image(r, path, p), "HARNESS_DATA="+data,
+		fmt.Sprintf("HARNESS_PORT=%d", port), "HARNESS_VERSION="+p.Version,
+		fmt.Sprintf("HARNESS_RUN=%s · %s", p.Branch, p.Mode))
 	cmd.Stdout, cmd.Stderr = r, r
 	ownGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	r.onStop(func() { signalGroup(cmd.Process.Pid, syscall.SIGTERM) })
+	exited := make(chan struct{})
+	var stopped atomic.Bool
+	r.onStop(func() {
+		stopped.Store(true)
+		// Everything the command started, docker run included, which
+		// passes it on to its container.
+		signalGroup(cmd.Process.Pid, syscall.SIGTERM)
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			signalGroup(cmd.Process.Pid, syscall.SIGKILL)
+		}
+	})
 	err = cmd.Wait()
-	if ctx.Err() != nil {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("the host command: %v", err)
+	close(exited)
+	if err != nil && !stopped.Load() {
+		return fmt.Errorf("the run command: %v", err)
 	}
 	return nil
 }
 
-// pullErr says why an image could not be had. The image is public: a 403
-// is Docker sending a sign-in to the registry that no longer works, which
-// it does even for public images.
-func pullErr(image string, err error) error {
-	if err == nil {
-		return fmt.Errorf("the plan names no environment image")
+// image is the environment image for HARNESS_IMAGE: the branch's, or main's
+// while the branch's is not built yet.
+func image(r *run, path string, p api.RunPlan) string {
+	if p.Image == "" || p.Image == p.MainImage || p.MainImage == "" {
+		return p.Image
 	}
-	if strings.Contains(err.Error(), "403") {
-		host, _, _ := strings.Cut(image, "/")
-		return fmt.Errorf("Docker could not get %s: it sends a sign-in to %s that the registry refuses. Sign out of it (docker logout %s), or sign in again, then run again: %v", image, host, host, err)
+	docker := lookPath("docker", path)
+	if docker == "" {
+		return p.Image
 	}
-	return err
+	if exec.Command(docker, "image", "inspect", p.Image).Run() == nil || exec.Command(docker, "pull", "-q", p.Image).Run() == nil {
+		return p.Image
+	}
+	r.logf("%s is not built yet, so HARNESS_IMAGE is main's, %s", p.Image, p.MainImage)
+	return p.MainImage
 }
 
-// ready waits until the container command finishes, or answers on port:
-// what the host command needs, whichever kind the project is.
-func ready(ctx context.Context, exited chan error, port int) error {
-	client := &http.Client{Timeout: time.Second}
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case err := <-exited:
-			if err != nil {
-				return containerErr(err)
-			}
-			exited <- nil
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-tick.C:
-			if resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", port)); err == nil {
-				resp.Body.Close()
-				return nil
-			}
-		}
-	}
-}
-
-func containerErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("the container command: %v", err)
-}
-
-func hostShell(command string) *exec.Cmd {
+func shell(command string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		return exec.Command("cmd", "/C", command)
 	}
 	return exec.Command("/bin/sh", "-c", command)
 }
 
-// hostPath is the host command's PATH: this app's own folder first, so
-// harness is this binary (harness open), then the places programs are
-// installed, which an app started from the Dock or Finder is not told.
+// hostPath is the run command's PATH: the places programs such as docker
+// are installed, which an app started from the Dock or Finder is not told,
+// then its own.
 func hostPath() string {
-	var dirs []string
-	if exe, err := os.Executable(); err == nil {
-		dirs = append(dirs, filepath.Dir(exe))
-	}
-	dirs = append(dirs, toolDirs()...)
+	dirs := toolDirs()
 	dirs = append(dirs, filepath.SplitList(os.Getenv("PATH"))...)
 	return strings.Join(dirs, string(os.PathListSeparator))
 }
@@ -419,20 +331,15 @@ func toolDirs() []string {
 	return nil
 }
 
-// findDocker is the docker command, or podman's, wherever it is installed.
-func findDocker() (string, error) {
-	for _, name := range []string{"docker", "podman"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p, nil
-		}
-		for _, d := range toolDirs() {
-			p := filepath.Join(d, name)
-			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-				return p, nil
-			}
+// lookPath finds a program in path, as the run command will.
+func lookPath(name, path string) string {
+	for _, d := range filepath.SplitList(path) {
+		p := filepath.Join(d, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p
 		}
 	}
-	return "", errors.New("running a branch needs Docker on this computer: install Docker Desktop, start it, and run again")
+	return ""
 }
 
 func freePort() (int, error) {
