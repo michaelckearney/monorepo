@@ -43,7 +43,8 @@ watch(
     itemError.value = "";
     if (!n) return;
     void loadItem(n);
-    itemTimer = setInterval(() => loadItem(n), 3000);
+    // Each load reads the issue and PR from GitHub, so not too often.
+    itemTimer = setInterval(() => loadItem(n), 30_000);
   },
   { immediate: true },
 );
