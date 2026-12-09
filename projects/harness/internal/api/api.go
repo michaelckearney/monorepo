@@ -46,8 +46,8 @@ type Project struct {
 
 // RunPlan is how the desktop app runs a branch of a project on your
 // computer: Source, a tar of the branch the server offers, unpacked; then
-// Container in Image (or MainImage, when the branch's is not built yet);
-// then Host on your computer.
+// Command, in the project's folder, with HARNESS_IMAGE set to Image (or
+// MainImage, when the branch's is not built yet).
 type RunPlan struct {
 	Branch    string `json:"branch"`
 	Project   string `json:"project"`
@@ -55,10 +55,9 @@ type RunPlan struct {
 	SHA       string `json:"sha"`
 	Image     string `json:"image"`
 	MainImage string `json:"mainImage"`
-	Container string `json:"container"`
-	Host      string `json:"host"`
-	// Version is the app's version, for a build: no release's, so it
-	// never updates itself.
+	Command   string `json:"command"`
+	// Version is the version for a build of the branch: no release's, so
+	// it never updates itself.
 	Version string `json:"version"`
 	// Source is the file ID of the branch's tar on the server.
 	Source string `json:"source"`

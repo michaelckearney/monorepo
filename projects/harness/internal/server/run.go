@@ -15,7 +15,7 @@ import (
 )
 
 // RunPlan is what the desktop app needs to run a branch of a project on
-// your computer, in a mode: the project's run commands and the image as
+// your computer, in a mode: the project's run command and the image as
 // the branch has them, and the path of a tar of the branch, which the
 // caller offers the app to download.
 func (s *Server) RunPlan(ctx context.Context, branch, project, mode string) (api.RunPlan, string, error) {
@@ -57,7 +57,7 @@ func (s *Server) RunPlan(ctx context.Context, branch, project, mode string) (api
 	return api.RunPlan{
 		Branch: branch, Project: project, Mode: mode, SHA: sha,
 		Image: image(sha), MainImage: image("main"),
-		Container: p.Run.Container, Host: p.Run.Host,
+		Command: p.Run.Command,
 		Version: "0.0.0-run." + sha[:7],
 	}, tar, nil
 }

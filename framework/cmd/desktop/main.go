@@ -297,8 +297,9 @@ func buildFlags(c call) *build.One {
 	if one.Platform == "" {
 		usageError("harness build: -out builds one app, for the -platform it names, such as darwin/arm64")
 	}
+	// A folder in the project, as -out=out says, wherever go -C runs this.
 	if !filepath.IsAbs(one.Out) {
-		one.Out = filepath.Join(c.cwd, one.Out)
+		one.Out = filepath.Join(c.project, one.Out)
 	}
 	return &one
 }
