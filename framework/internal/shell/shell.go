@@ -108,9 +108,12 @@ func Run(o Options) {
 		Height: o.Height,
 		URL:    "/",
 	})
+	// What the app's features started, such as a branch Harness runs, stops
+	// as the app quits: here, since on macOS quitting ends the process
+	// before Run returns.
+	s.app.OnShutdown(feature.Quit)
 	go s.updates()
 	err := s.app.Run()
-	feature.Quit()
 	server.Shutdown()
 	if err != nil {
 		log.Fatal(err)
