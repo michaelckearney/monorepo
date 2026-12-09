@@ -63,6 +63,18 @@ From the Agent Harness Architecture doc, checked against the code on
   runs in Docker, and bot containers have no Docker, so a bot can't record a
   change to Harness's UI.
 
+- **Desktop app: your own sign-ins and setup checks.** Designed on
+  2026-11-27: the app signs in to GitHub and Discord as you, separately
+  from the server's credentials, to configure the repo and the Discord bot,
+  and checks that the GitHub App and the Discord bot are set up correctly.
+  Not built.
+- **Discovery's fallback agent.** Discovery runs on Claude Code alone. On
+  2026-12-05 you asked whether it could fall back to OpenCode when Claude's
+  usage runs out; that was never answered or built. The design doc has
+  discovery on OpenCode.
+- **The Done band.** The design caps Done at its last few rows and folds
+  older ones into a count. The app lists every done task.
+
 ## The built-in platform
 
 Agreed on 2026-12-09.

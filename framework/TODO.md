@@ -22,3 +22,9 @@ See `docs/server.md` for the design these come from.
   Claude CLI), stops when the laptop sleeps, and must not answer on a bot
   another harness already runs. Until then, Harness's welcome screen offers
   only "connect to a server".
+- **Shut the server down on quit on macOS.** Quitting ends the process
+  inside `app.Run`, so the `server.Shutdown()` after it never runs there.
+  Quit work belongs in `OnShutdown`, as `feature.Quit` now is.
+- **Harbor tests that differ by machine.** `TestDashboard/full` failed once
+  on main and passed on a rerun. The two tests of signing in through the
+  live view fail on a Mac and pass in CI.
