@@ -45,7 +45,7 @@ func TestChat(t *testing.T) {
 		click(t, role(t, page, "button", "New chat"))
 		agent := role(t, page, "complementary", "Agent panel")
 		e2e.Expect(t, agent.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "New chat"})).ToBeVisible()
-		e2e.Expect(t, role(t, page, "region", "Chats").GetByText("No chats yet.")).ToBeVisible()
+		e2e.Expect(t, role(t, page, "region", "Chats").GetByText("No chats yet")).ToBeVisible()
 	})
 	t.Run("noProvider", func(t *testing.T) {
 		page := e2e.Open(t)
