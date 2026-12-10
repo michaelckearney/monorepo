@@ -513,7 +513,8 @@ var markers = `^(<<<<<<<|>>>>>>>)( |$)`
 
 // commit commits everything in the session's clone and pushes it. The PR
 // updates with it. It refuses while conflict markers remain, or when the
-// change reaches into a project the item is not for.
+// change reaches into a project the item is not for; in a merge of main,
+// the change is what differs from main.
 func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, error) {
 	msg := strings.TrimSpace(c.Flags["message"])
 	if msg == "" {
@@ -527,11 +528,19 @@ func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, err
 	}
 	it := sess.Task.Item
 	if len(it.Projects) > 0 {
-		out, _ := s.gitIn(ctx, sess.Clone, false, "diff", "--cached", "--name-only")
+		// In a merge of main, what main brought in is not the item's
+		// change: compare with main, so only what differs from it counts.
+		diff := []string{"diff", "--cached", "--name-only"}
+		if merging(sess.Clone) {
+			diff = append(diff, "MERGE_HEAD")
+		}
+		out, _ := s.gitIn(ctx, sess.Clone, false, diff...)
 		for _, f := range strings.Fields(out) {
 			if p, ok := strings.CutPrefix(f, "projects/"); ok {
 				if name, _, _ := strings.Cut(p, "/"); !slices.Contains(it.Projects, name) {
-					s.gitIn(ctx, sess.Clone, false, "reset", "--quiet")
+					// Staged is left as it is: a reset would end a
+					// merge in progress, and commit stages everything
+					// again anyway.
 					return result{}, fmt.Errorf("%s is in the %s project, and this item is for %s; leave it out or ask for another item", f, name, strings.Join(it.Projects, ", "))
 				}
 			}
