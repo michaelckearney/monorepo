@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,16 +17,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/builtin"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/discord"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/github"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/slack"
@@ -38,6 +40,8 @@ type Server struct {
 	msg     platform.Messaging
 	issues  platform.Issues
 	git     platform.Git
+	// builtin is the built-in platform, when any part is on it.
+	builtin *builtin.Platform
 	rt      workspace.Runtime
 	secret  platform.Secret
 	db      *store
@@ -58,6 +62,12 @@ type Server struct {
 	tasks    []*Task
 	sessions map[string]*Session // by token
 	usage    map[string]int      // percent left, by agent, as the proxy last saw it
+	// ready is what sessions need that this machine has: "docker", the
+	// container runtime, and each agent whose credential the harness has.
+	// needs is what queued tasks wait for that it lacks, for the app to
+	// ask for.
+	ready map[string]bool
+	needs []string
 	seq      int
 	wake     chan struct{}
 }
@@ -75,12 +85,24 @@ func New(ctx context.Context, dir string) (*Server, error) {
 		secret:   secrets(h.Secrets),
 		sessions: map[string]*Session{},
 		usage:    map[string]int{},
+		ready:    map[string]bool{},
 		wake:     make(chan struct{}, 1),
 		started:  time.Now().Format(time.RFC3339),
 	}
 	sum := sha256.Sum256([]byte(h.Storage))
 	s.label = "harness.storage=" + hex.EncodeToString(sum[:6])
+	if h.Messaging.Platform == config.Builtin || h.Git.Platform == config.Builtin {
+		if s.builtin, err = OpenBuiltin(h); err != nil {
+			return nil, err
+		}
+		if h.Git.Platform == config.Builtin && !s.builtin.Ready() {
+			s.builtin.Close()
+			return nil, ErrNoRepo
+		}
+	}
 	switch h.Messaging.Platform {
+	case config.Builtin:
+		s.msg = s.builtin.Messaging()
 	case "slack":
 		s.msg = slack.New(h.Messaging.API, s.secret)
 	case "discord":
@@ -89,15 +111,19 @@ func New(ctx context.Context, dir string) (*Server, error) {
 		}
 		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, s.secret)
 	default:
-		return nil, fmt.Errorf("harness.yaml: messaging platform %q is not supported; use discord or slack", h.Messaging.Platform)
+		return nil, fmt.Errorf("harness.yaml: messaging platform %q is not supported; use builtin, discord or slack", h.Messaging.Platform)
 	}
-	if h.Issues.Platform != "github" || h.Git.Platform != "github" {
-		return nil, fmt.Errorf("harness.yaml: the issues and git platforms must be github for now")
-	}
-	gh := github.New(h.Git.API, h.Git.Remote, h.Repo, s.secret)
-	s.issues, s.git = gh, gh
-	if h.Issues.API != "" && h.Issues.API != h.Git.API {
-		s.issues = github.New(h.Issues.API, h.Git.Remote, h.Repo, s.secret)
+	switch h.Git.Platform {
+	case config.Builtin:
+		s.issues, s.git = s.builtin, s.builtin
+	case "github":
+		gh := github.New(h.Git.API, h.Git.Remote, h.Repo, s.secret)
+		s.issues, s.git = gh, gh
+		if h.Issues.API != "" && h.Issues.API != h.Git.API {
+			s.issues = github.New(h.Issues.API, h.Git.Remote, h.Repo, s.secret)
+		}
+	default:
+		return nil, fmt.Errorf("harness.yaml: git platform %q is not supported; use builtin or github", h.Git.Platform)
 	}
 
 	for _, d := range []string{"clones", "agents/harness", "caches", "sessions"} {
@@ -109,6 +135,7 @@ func New(ctx context.Context, dir string) (*Server, error) {
 		return nil, err
 	}
 	if s.db, err = openStore(filepath.Join(h.Storage, "state.db")); err != nil {
+		s.closeBuiltin()
 		return nil, err
 	}
 	// A harness that was killed leaves its containers and clones behind.
@@ -119,13 +146,60 @@ func New(ctx context.Context, dir string) (*Server, error) {
 
 	if err := s.mirror(ctx); err != nil {
 		s.db.db.Close()
+		s.closeBuiltin()
 		return nil, err
 	}
 	if err := s.loadRepo(ctx); err != nil {
 		s.db.db.Close()
+		s.closeBuiltin()
 		return nil, err
 	}
 	return s, nil
+}
+
+// ErrNoRepo is New's answer when the built-in platform has no repository
+// yet: make one with OpenBuiltin's Create or Import first.
+var ErrNoRepo = errors.New("the built-in platform has no repository yet")
+
+// OpenBuiltin opens the built-in platform harness.yaml's storage keeps.
+func OpenBuiltin(h *config.Host) (*builtin.Platform, error) {
+	return builtin.Open(filepath.Join(h.Storage, "platform"), strings.TrimPrefix(h.Repo, "you/"))
+}
+
+// platforms is where each part is, for the app's pages.
+func (s *Server) platforms() map[string]api.Platform {
+	h := s.host
+	place := func(name, url string) api.Platform {
+		if name == config.Builtin {
+			return api.Platform{Name: name, Builtin: true}
+		}
+		return api.Platform{Name: name, URL: url}
+	}
+	remote := strings.TrimRight(h.Git.Remote, "/")
+	if remote == "" {
+		remote = "https://github.com"
+	}
+	msg := ""
+	switch h.Messaging.Platform {
+	case "discord":
+		msg = "https://discord.com/channels/" + h.Messaging.Server
+	case "slack":
+		msg = "https://app.slack.com/client"
+	}
+	return map[string]api.Platform{
+		"messaging": place(h.Messaging.Platform, msg),
+		"issues":    place(h.Issues.Platform, remote+"/"+h.Repo+"/issues"),
+		"git":       place(h.Git.Platform, remote+"/"+h.Repo),
+	}
+}
+
+// Builtin is the built-in platform, or nil when no part is on it.
+func (s *Server) Builtin() *builtin.Platform { return s.builtin }
+
+func (s *Server) closeBuiltin() {
+	if s.builtin != nil {
+		s.builtin.Close()
+	}
 }
 
 // Listen opens the harness's port, from harness.yaml, on 127.0.0.1, and
@@ -167,6 +241,7 @@ func (s *Server) Run(ctx context.Context) {
 		go func() { defer wg.Done(); l.Listen(ctx, s.handle, s.press) }()
 	}
 	go s.reconcile(ctx)
+	s.checkReady(ctx)
 	s.poke()
 	log.Printf("harness: serving %s on http://127.0.0.1:%d, storage %s", s.host.Repo, s.port, s.host.Storage)
 	<-ctx.Done()
@@ -240,6 +315,7 @@ func (s *Server) shutdown() {
 	case <-time.After(5 * time.Second):
 	}
 	s.db.db.Close()
+	s.closeBuiltin()
 }
 
 // secrets runs each secret's command on the host every time it is asked
@@ -264,7 +340,11 @@ func secrets(cmds map[string]string) platform.Secret {
 func (s *Server) loadRepo(ctx context.Context) error {
 	raw, err := s.mirrorGit(ctx, "show", "main:repo.yaml")
 	if err != nil {
-		return fmt.Errorf("the repo has no repo.yaml at its root on main")
+		if s.host.Git.Platform != config.Builtin {
+			return fmt.Errorf("the repo has no repo.yaml at its root on main")
+		}
+		// A repository brought in from elsewhere may have none yet.
+		raw = string(config.DefaultRepo)
 	}
 	r, err := config.ParseRepo([]byte(raw))
 	if err != nil {
@@ -313,6 +393,17 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /cmd", s.listCommands)
 	mux.HandleFunc("POST /cmd/{name}", s.command)
 	mux.HandleFunc("/provider/{agent}/{path...}", s.proxy)
+	if s.builtin != nil && s.host.Git.Platform == config.Builtin {
+		// The built-in repository, to clone and push to, for whoever the
+		// server lets in.
+		mux.HandleFunc("/git/", func(w http.ResponseWriter, r *http.Request) {
+			if !desktop.Authorized(r) {
+				http.Error(w, "this server needs its token", http.StatusUnauthorized)
+				return
+			}
+			s.builtin.Serve(w, r)
+		})
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -359,35 +450,12 @@ func (s *Server) timers(ctx context.Context) {
 		s.discoveryDue()
 		if n%5 == 0 {
 			s.readUsage(ctx)
+			s.checkReady(ctx)
 		}
 		if n%30 == 0 {
 			s.reconcile(ctx)
 		}
 	}
-}
-
-// InstallClient puts this binary where containers find the harness client,
-// on Linux, where the containers run the same build: harness start calls
-// it. Elsewhere the client is built for Linux and put there by whoever
-// starts the harness: the fixture.
-func (s *Server) InstallClient() error {
-	if runtime.GOOS != "linux" {
-		return nil
-	}
-	path := filepath.Join(s.host.Storage, "agents", "harness", "harness")
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(self)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, data, 0o755); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // writeGitWrapper is the git bots find first on their PATH. Reads pass

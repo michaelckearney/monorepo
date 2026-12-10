@@ -19,6 +19,8 @@ import (
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
@@ -178,6 +180,8 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 	return c
 }
 
+// owner is who owns the repo: on GitHub its owner, and on the built-in
+// platform you.
 func (s *Server) owner() string { return strings.Split(s.host.Repo, "/")[0] }
 
 func (s *Server) repoBot(bot string) (b struct {
@@ -424,9 +428,20 @@ func (s *Server) image(ctx context.Context, ref string) (string, error) {
 	name := func(ref string) (string, error) {
 		df, err := s.mirrorGit(ctx, "show", ref+":Dockerfile")
 		if err != nil {
-			return "", fmt.Errorf("the repo has no Dockerfile at its root on %s", ref)
+			if s.builtin == nil || s.git != platform.Git(s.builtin) {
+				return "", fmt.Errorf("the repo has no Dockerfile at its root on %s", ref)
+			}
+			df = string(workspace.DefaultDockerfile)
 		}
-		return s.git.Image() + ":" + workspace.Tag([]byte(df)), nil
+		image := s.git.Image() + ":" + workspace.Tag([]byte(df))
+		// The built-in platform's CI builds its images here, and pushes
+		// none: one it has not built yet is built now.
+		if s.builtin != nil && s.git == platform.Git(s.builtin) {
+			if err := ci.BuildImage(ctx, image, []byte(df), io.Discard); err != nil {
+				return "", err
+			}
+		}
+		return image, nil
 	}
 	image, err := name(ref)
 	if err != nil {
@@ -447,7 +462,7 @@ func (s *Server) image(ctx context.Context, ref string) (string, error) {
 func (s *Server) State() api.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := api.State{Repo: s.host.Repo, Projects: s.projects, Started: s.started, Feeds: map[string][]api.Feed{}}
+	st := api.State{Repo: s.host.Repo, Projects: s.projects, Started: s.started, Feeds: map[string][]api.Feed{}, Platforms: s.platforms(), Needs: append([]string{}, s.needs...)}
 	for _, p := range []string{"messaging", "issues", "git"} {
 		st.Feeds[p] = s.db.feed(p, 20)
 	}

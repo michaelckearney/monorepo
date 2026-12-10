@@ -80,6 +80,8 @@ const TokenCookie = "desktop-token"
 
 // Server is the process's one server.
 type Server struct {
+	// token is what Serve serves it with; "" for none.
+	token   string
 	methods *methods
 	app     *http.ServeMux
 	own     *http.ServeMux
@@ -208,6 +210,9 @@ func Shutdown() {
 // localhost is refused, so a web page can't reach the server through DNS
 // rebinding. With none, the server is open to whoever reaches it.
 func (s *Server) Handler(token string) http.Handler {
+	s.mu.Lock()
+	s.token = token
+	s.mu.Unlock()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/desktop/hello" {
 			hello(w)
@@ -242,6 +247,25 @@ func (s *Server) Handler(token string) http.Handler {
 		}
 		s.own.ServeHTTP(w, r)
 	})
+}
+
+// Authorized is whether a request to one of the app's own routes may do
+// what the server's UI may: the server has no token, as a headless one on
+// a tailnet has none, or the request carries it, from a page's cookie or
+// as Authorization: Bearer. An app's route that acts for the person whose
+// server it is, rather than with auth of its own, checks it.
+func Authorized(r *http.Request) bool {
+	s := running()
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	token := s.token
+	s.mu.Unlock()
+	if token == "" {
+		return true
+	}
+	return localHost(r.Host) && authorized(r, token)
 }
 
 func authorized(r *http.Request, token string) bool {

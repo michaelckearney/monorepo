@@ -2,10 +2,12 @@
 // itself: the released runtime is this app's binary. harness start runs
 // the control plane and serves it, with the app, at harness.yaml's port.
 // The app shows the harness it is served by, through services that read
-// the control plane directly. On your computer, the desktop app also runs
-// a project's branch, with its runBranch feature (runs.go). A dev build
-// starts the fixture, which runs the real harness against a fake world, in
-// this process.
+// the control plane directly. On "This computer", the app runs a harness
+// of its own, on the built-in platform (local.go). On your computer, the
+// desktop app also runs a project's branch, with its runBranch feature
+// (runs.go). A dev build starts the fixture, which runs the real harness
+// against the built-in platform and a fake model provider, in this
+// process.
 package backend
 
 import (
@@ -73,7 +75,7 @@ func start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.InstallClient(); err != nil {
+	if err := s.InstallClient(ctx); err != nil {
 		return err
 	}
 	lns, err := s.Listen()
@@ -93,12 +95,20 @@ func start(ctx context.Context) error {
 	return err
 }
 
-// Routes are the harness's own routes, which harness start serves.
+// Routes are the harness's own routes, which harness start serves; on
+// your computer, the built-in repository's.
 func Routes(mux *http.ServeMux) {
 	if started != nil {
 		started.Routes(mux)
+		return
+	}
+	if h := current; h != nil {
+		mux.HandleFunc("/git/", gitRoute(h.plane))
 	}
 }
+
+// current is the Harness the app's server serves now.
+var current *Harness
 
 // Services lists what the frontend can call, each an import from "@backend".
 func Services() []desktop.Service {
@@ -113,14 +123,17 @@ func Services() []desktop.Service {
 		}
 		h.fixture, h.plane = f, f.Harness
 	default:
-		h.plane = func() *server.Server { return nil }
+		h.local = newLocal(filepath.Join(desktop.DataDir(), "harness"))
+		h.plane = h.local.server
 	}
+	current = h
 	return []desktop.Service{desktop.NewService(h)}
 }
 
 // Harness is the harness this app is served by.
 type Harness struct {
 	fixture *fixture.Fixture
+	local   *local
 	plane   func() *server.Server
 }
 
@@ -128,7 +141,43 @@ func (h *Harness) server() (*server.Server, error) {
 	if s := h.plane(); s != nil {
 		return s, nil
 	}
+	if h.local != nil {
+		return nil, errSetup
+	}
 	return nil, fmt.Errorf("no harness runs here: harness start serves the app with one")
+}
+
+// errSetup is the answer while the harness on this computer has no
+// repository yet: the app asks for one.
+var errSetup = errors.New("the harness on this computer needs a repository first")
+
+// Setup is whether the harness on this computer is set up: Local is false
+// for a harness on a server.
+func (h *Harness) Setup() Setup {
+	if h.local == nil {
+		return Setup{Ready: true}
+	}
+	return h.local.setup()
+}
+
+// Create makes the repository of the harness on this computer, and starts
+// it: a new one, named name, when source is empty; otherwise one brought
+// in from source, a folder with a git repository or an address git clones
+// from, such as a GitHub URL.
+func (h *Harness) Create(ctx context.Context, name, source string) error {
+	if h.local == nil {
+		return errors.New("this harness runs on a server; its repository is set there")
+	}
+	return h.local.create(ctx, name, source)
+}
+
+// SignIn keeps an agent's credential on this computer, for the harness
+// here: for Claude Code, what claude setup-token prints.
+func (h *Harness) SignIn(agent, token string) error {
+	if h.local == nil {
+		return errors.New("this harness runs on a server; its sign-ins are set there")
+	}
+	return h.local.signIn(agent, token)
 }
 
 // State is everything the harness is doing.
@@ -200,11 +249,14 @@ func (h *Harness) RunPlan(ctx context.Context, branch, project, mode string) (ap
 	return plan, nil
 }
 
-// ServiceShutdown stops the fixture and the harness it started, when the
-// app quits.
+// ServiceShutdown stops the fixture and the harness it started, or the
+// harness on this computer, when the app quits or you switch servers.
 func (h *Harness) ServiceShutdown() error {
 	if h.fixture != nil {
 		h.fixture.Stop()
+	}
+	if h.local != nil {
+		h.local.stop()
 	}
 	return nil
 }

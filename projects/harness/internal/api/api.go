@@ -11,6 +11,19 @@ type State struct {
 	Projects []Project         `json:"projects"`
 	// Started is when this harness process started, so a restart shows.
 	Started string `json:"started"`
+	// Platforms is where each part is: messaging, issues, git.
+	Platforms map[string]Platform `json:"platforms"`
+	// Needs is what queued work waits for that this machine lacks: docker,
+	// or an agent to sign in to, such as claude-code.
+	Needs []string `json:"needs"`
+}
+
+// Platform is where one part is: on the built-in platform, which the app's
+// page for it shows, or on a third party's, at URL, which it links to.
+type Platform struct {
+	Name    string `json:"name"` // builtin, discord, slack, github
+	Builtin bool   `json:"builtin"`
+	URL     string `json:"url,omitempty"`
 }
 
 // Feed is one event on a platform, newest last.
