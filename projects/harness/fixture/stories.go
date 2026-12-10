@@ -75,12 +75,12 @@ type Step struct {
 var story = []Chapter{
 	{
 		Title: "From an ask to a merge",
-		Intro: "The whole life of one request: you ask in Slack, chat opens a work item, the implementer builds it, CI runs, you approve, and the merge gate merges.",
+		Intro: "The whole life of one request: you ask in Messaging, chat opens a work item, the implementer builds it, CI runs, you approve, and the merge gate merges.",
 		Steps: []Step{
 			{
 				Title: "You ask for a change in #general",
 				Text:  "Chat searches for an item that already covers it, finds none, opens one (an issue and a draft PR, together) and replies with its link.",
-				Do:    func(f *Fixture) error { f.slack.say(askGreeting, ""); return nil },
+				Do:    func(f *Fixture) error { _, err := f.say(askGreeting, ""); return err },
 				Wait:  "chat to open the item and reply in the thread",
 				Done: func(f *Fixture, s api.State) bool {
 					return item(s, tGreeting) != nil && f.repliedTo(askGreeting, "Opened")
@@ -110,7 +110,7 @@ var story = []Chapter{
 			{
 				Title: "You ask for something vague",
 				Text:  "Chat replies with a question and opens nothing.",
-				Do:    func(f *Fixture) error { f.slack.say(askVague, ""); return nil },
+				Do:    func(f *Fixture) error { _, err := f.say(askVague, ""); return err },
 				Wait:  "chat to ask what you mean",
 				Done: func(f *Fixture, s api.State) bool {
 					return f.repliedTo(askVague, "What should change") && item(s, tByName) == nil
@@ -120,8 +120,8 @@ var story = []Chapter{
 				Title: "You answer in the thread",
 				Text:  "Chat reads the whole thread, so it now opens the item, for the hello project.",
 				Do: func(f *Fixture) error {
-					f.slack.say(askAnswer, f.threadOf(askVague))
-					return nil
+					_, err := f.say(askAnswer, f.threadOf(askVague))
+					return err
 				},
 				Wait: "chat to open the item",
 				Done: func(f *Fixture, s api.State) bool { return item(s, tByName) != nil && f.repliedTo(askVague, "Opened") },
@@ -143,7 +143,7 @@ var story = []Chapter{
 			},
 			{
 				Title: "You comment, and request changes",
-				Text:  "Your comment attaches a sketch, as dropping an image into a comment on GitHub does. Both reach the implementer in one turn. It changes the greeting, takes a screenshot with the project's tool, answers your comment, and links the screenshot in the PR, which the harness attaches.",
+				Text:  "Your comment attaches a sketch, as dropping an image into a comment does. Both reach the implementer in one turn. It changes the greeting, takes a screenshot with the project's tool, answers your comment, and links the screenshot in the PR, which the harness attaches.",
 				Do: func(f *Fixture) error {
 					n, err := f.pr(tByName)
 					if err != nil {
@@ -153,8 +153,14 @@ var story = []Chapter{
 					if err != nil {
 						return err
 					}
-					f.github.comment(n, "Please say Hi instead of Hello, like this:\n\n![A sketch: NAME=Ada go run . printing Hi, Ada]("+f.github.attach(sketch)+")")
-					return f.github.review(n, "CHANGES_REQUESTED")
+					link, err := f.attach("hi-sketch.png", sketch)
+					if err != nil {
+						return err
+					}
+					if err := f.comment(n, "Please say Hi instead of Hello, like this:\n\n![A sketch: NAME=Ada go run . printing Hi, Ada]("+link+")"); err != nil {
+						return err
+					}
+					return f.review(n, "changes_requested", "Say Hi, as in the sketch.")
 				},
 				Wait: "the implementer to push the change and mark it done again",
 				Done: func(f *Fixture, s api.State) bool {
@@ -178,7 +184,9 @@ var story = []Chapter{
 				Text:  "Chat opens four items. The implementers run two at a time; the rest queue.",
 				Do: func(f *Fixture) error {
 					for _, t := range []string{tContrib, tUsage, tVersion, tIntro} {
-						f.slack.say(ask(t), "")
+						if _, err := f.say(ask(t), ""); err != nil {
+							return err
+						}
 						time.Sleep(300 * time.Millisecond)
 					}
 					return nil
@@ -231,18 +239,18 @@ var story = []Chapter{
 	},
 	{
 		Title: "Talking to items through chat",
-		Intro: "Chat finds the item you mean and comments on it, or closes it when you ask. You can also close an item on GitHub yourself.",
+		Intro: "Chat finds the item you mean and comments on it, or closes it when you ask. You can also close an item's PR yourself.",
 		Steps: []Step{
 			{
 				Title: "You ask for a changelog",
-				Do:    func(f *Fixture) error { f.slack.say(ask(tChangelog), ""); return nil },
+				Do:    func(f *Fixture) error { _, err := f.say(ask(tChangelog), ""); return err },
 				Wait:  "the item to wait on you",
 				Done:  waitingOnYou(tChangelog),
 			},
 			{
 				Title: "You tell chat about it, in a new thread",
 				Text:  "Chat searches, finds the open item, and comments on it instead of opening another. The comment wakes the implementer.",
-				Do:    func(f *Fixture) error { f.slack.say(askNote, ""); return nil },
+				Do:    func(f *Fixture) error { _, err := f.say(askNote, ""); return err },
 				Wait:  "chat's comment, and the implementer's change",
 				Done: func(f *Fixture, s api.State) bool {
 					it := item(s, tChangelog)
@@ -252,7 +260,7 @@ var story = []Chapter{
 			{
 				Title: "You ask chat to drop it",
 				Text:  "Chat closes the item: the issue and the PR together, with the reason on it.",
-				Do:    func(f *Fixture) error { f.slack.say(askDrop, ""); return nil },
+				Do:    func(f *Fixture) error { _, err := f.say(askDrop, ""); return err },
 				Wait:  "chat to close the item",
 				Done: func(f *Fixture, s api.State) bool {
 					it := item(s, tChangelog)
@@ -260,10 +268,12 @@ var story = []Chapter{
 				},
 			},
 			{
-				Title: "You ask for a license, then close its PR on GitHub",
+				Title: "You ask for a license, then close its PR yourself",
 				Text:  "The harness sees the PR close and closes the issue with it.",
 				Do: func(f *Fixture) error {
-					f.slack.say(ask(tLicense), "")
+					if _, err := f.say(ask(tLicense), ""); err != nil {
+						return err
+					}
 					if err := f.waitState(time.Minute, func(s api.State) bool { return waitingOnYou(tLicense)(f, s) }); err != nil {
 						return err
 					}
@@ -271,7 +281,7 @@ var story = []Chapter{
 					if err != nil {
 						return err
 					}
-					return f.github.closeAsYou(n)
+					return f.closeAsYou(n)
 				},
 				Wait: "the item to close, issue and all",
 				Done: func(f *Fixture, s api.State) bool {
@@ -289,7 +299,7 @@ var story = []Chapter{
 				Title: "You turn discovery on, with a push to main",
 				Text:  "The harness reloads repo.yaml from main. Discovery has never scanned, so a scan runs at once, opens one item (its cap is 1), and the implementer builds it.",
 				Do: func(f *Fixture) error {
-					return f.github.pushMain(map[string]string{"repo.yaml": repoWithDiscovery}, "chore: turn on discovery")
+					return f.pushMain(map[string]string{"repo.yaml": repoWithDiscovery}, "chore: turn on discovery")
 				},
 				Wait: "discovery's item to wait on you",
 				Done: func(f *Fixture, s api.State) bool {
@@ -305,7 +315,7 @@ var story = []Chapter{
 					if err != nil {
 						return err
 					}
-					return f.github.closeAsYou(n)
+					return f.closeAsYou(n)
 				},
 				Wait: "a second scan that opens nothing",
 				Done: func(f *Fixture, s api.State) bool {
@@ -333,8 +343,8 @@ var story = []Chapter{
 					if err := f.waitState(30*time.Second, func(s api.State) bool { return left(s) == 10 }); err != nil {
 						return err
 					}
-					f.slack.say(ask(tSecurity), "")
-					return nil
+					_, err := f.say(ask(tSecurity), "")
+					return err
 				},
 				Wait: "chat's task to queue under the limit",
 				Done: func(f *Fixture, s api.State) bool {
@@ -368,7 +378,7 @@ var story = []Chapter{
 			{
 				Title: "A session crashes",
 				Text:  "The implementer's first session crashes. The harness retries it, and the second one finishes.",
-				Do:    func(f *Fixture) error { f.slack.say(ask(tFAQ), ""); return nil },
+				Do:    func(f *Fixture) error { _, err := f.say(ask(tFAQ), ""); return err },
 				Wait:  "a failed session, then the item waiting on you",
 				Done: func(f *Fixture, s api.State) bool {
 					return hist(item(s, tFAQ), "failed") && waitingOnYou(tFAQ)(f, s)
@@ -382,7 +392,7 @@ var story = []Chapter{
 					if err != nil {
 						return err
 					}
-					f.github.comment(it.Num, "Add a question about where the code is.")
+					f.comment(it.Num, "Add a question about where the code is.")
 					if err := f.waitState(time.Minute, func(s api.State) bool { i := item(s, tFAQ); return i != nil && i.Band == "running" }); err != nil {
 						return err
 					}
@@ -503,7 +513,7 @@ func approve(title string) func(*Fixture) error {
 		if err != nil {
 			return err
 		}
-		return f.github.review(n, "APPROVED")
+		return f.review(n, "approved", "")
 	}
 }
 

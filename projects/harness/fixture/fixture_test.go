@@ -33,13 +33,13 @@ func TestStory(t *testing.T) {
 		}
 		t.Fatalf("%v\n\nthe world log:\n%s\nthe harness's tasks:\n%s", err, log.String(), b)
 	}
-	readme, _ := f.github.git("show", "main:README.md")
+	readme, _ := f.git("show", "main:README.md")
 	for _, want := range []string{"Hello, and welcome!", "## Contributing", "## Usage", "Its one project, hello", "## Security", "Where is the code?"} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("main's README lacks %q:\n%s", want, readme)
 		}
 	}
-	if greet, _ := f.github.git("show", "main:projects/hello/greet.go"); !strings.Contains(greet, `"Hi, "`) {
+	if greet, _ := f.git("show", "main:projects/hello/greet.go"); !strings.Contains(greet, `"Hi, "`) {
 		t.Errorf("main's greet.go does not say Hi:\n%s", greet)
 	}
 }

@@ -1,8 +1,10 @@
 # The harness: its launcher (launcher/), its runtime, which is the desktop
 # app's binary (backend/, frontend/), and its client and CI tool (cli/).
-# On a host, harness start runs the harness and serves the app with it; the
-# desktop app shows the harness it connects to. In dev it starts the
-# fixture (fixture/), which runs the real harness against fake platforms.
+# On a host, harness start runs the harness and serves the app with it. The
+# desktop app runs a harness of its own on "This computer", on the
+# built-in platform, or shows one on a server. In dev it starts the
+# fixture (fixture/), which runs the real harness on the built-in platform
+# with a fake model provider.
 # The framework's command runs in its own module, at this commit, on this
 # project (HARNESS_PROJECT).
 # A branch runs on your computer from the Harness app: the environment
@@ -48,9 +50,6 @@ build:
     - { source: build/darwin-arm64/Harness.app/Contents/MacOS/harness, target: harness-runtime-darwin-arm64 }
 framework:
   name: Harness
-  # The app shows a harness on a host; it never runs one on your computer,
-  # except in dev, where the fixture runs one against a fake world.
-  local: false
   id: com.michaelckearney.harness
   # Apart from ~/.harness, where a harness started with no storage keeps its own.
   data: ~/.harness-app

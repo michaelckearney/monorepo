@@ -1,0 +1,4 @@
+#!/bin/sh
+# harness tool cli: the desktop framework's cli, on this project: the project's own command-line program: -mode=<mode> first picks a mode.
+# The framework's README says what each takes.
+cd "$(dirname "$0")/../.." && HARNESS_PROJECT="$PWD" exec go -C ../../framework run ./cmd/desktop cli "$@"

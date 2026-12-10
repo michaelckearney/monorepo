@@ -49,8 +49,8 @@ the framework:  │ calls · live queries · events · token    │
 - **The server describes itself.** It serves its UI, and a command-line
   client asks it which commands there are, as Harness's agents do. A client
   of any version then works with a server of any version.
-- **The shell is the framework's.** The window, the welcome screen, the list
-  of servers, self-update and native features are the same in every app.
+- **The shell is the framework's.** The window, the list of servers,
+  self-update and native features are the same in every app.
 - **Wails stays where it is good: the native side.** The shell is a Wails
   app. The server is plain Go with `net/http`, and does not depend on Wails
   at run time.
@@ -157,12 +157,14 @@ headless one on the same machine have different data folders.
 
 ### What you see
 
-- **The first launch** shows a welcome screen: run on this computer, or
-  connect to a server. An app can leave out "this computer", as Harness does
-  for now.
-- **After that**, the window shows the selected server's UI, and only that.
-  A picker in the header switches servers, which loads that server's UI in
-  the same view. Settings add and remove servers.
+- **Every app starts its own server,** on this computer, and opens on it.
+  There is no welcome screen.
+- **The window shows the selected server's UI,** and only that. A picker in
+  the header switches servers, which loads that server's UI in the same
+  view. Settings ▸ Servers lists them, with "This computer" fixed at the
+  top, and adds and removes the others.
+- **Switching to a remote server** stops the server on this computer and
+  keeps its data. Closing the app stops it too.
 - **A server that can't be reached** shows the shell's own page for it, with
   its address and the error, and the picker.
 
@@ -263,10 +265,9 @@ so its pin and URL template change together.
   unchanged.
 - **dgx-spark** serves the whole server on the tailnet, not only `/api`, so
   the shell can load its UI.
-- **"This computer"** comes later. A harness on a laptop needs a design for
-  setting it up (the Discord and GitHub tokens, the repository, the Claude
-  CLI), stops when the laptop sleeps, and must not answer on a bot another
-  harness already runs.
+- **"This computer"** runs a harness on its built-in platform: messaging,
+  issues, git hosting and CI of its own, for one person. See Harness's
+  README.
 
 ## Harbor
 
@@ -297,7 +298,7 @@ It is one effort, but each step is tested before the next:
 
 1. Agree on this design.
 2. The server: calls, the socket, events, the token, routes, `serve`.
-3. The shell: welcome screen, servers, picker, the bridge, updates, signing.
+3. The shell: servers, picker, the bridge, updates, signing.
 4. Harness onto it.
 5. Harbor onto it, with its tests and recordings.
 6. The assets renamed, a release, and dgx-spark's pin bumped.
@@ -330,8 +331,6 @@ It is one effort, but each step is tested before the next:
 ## Not now
 
 - **A phone shell.** The design keeps it possible, but none of it is built.
-- **Harness on "this computer".** Harness's welcome screen leaves that choice
-  out until running a harness on a laptop has a design. See `TODO.md`.
 
 ## What the spikes showed
 

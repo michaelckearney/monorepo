@@ -6,6 +6,8 @@ package agent
 import (
 	"net/http"
 	"sort"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
 
 // Session is what an adapter needs to start an agent in a container. The
@@ -21,6 +23,9 @@ type Session struct {
 	Model string
 	// Program is the agent's CLI, its pinned build, in the container.
 	Program string
+	// Continue is whether to continue the last session kept in State,
+	// rather than start a new one.
+	Continue bool
 }
 
 type Runtime interface {
@@ -44,6 +49,12 @@ type Runtime interface {
 	// UsagePath is a cheap GET on the provider whose reply carries the
 	// usage, so the harness can read it while no session runs; "" if none.
 	UsagePath() string
+	// Transcript reads the sessions the agent kept in state, the host's
+	// folder mounted at State, as turns, oldest first.
+	Transcript(state string) ([]api.Turn, error)
+	// Seed writes turns, from another agent, as a session in this agent's
+	// own format in state, so that its next run continues it.
+	Seed(state, from string, turns []api.Turn) error
 }
 
 var runtimes = map[string]Runtime{}

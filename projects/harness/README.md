@@ -7,41 +7,43 @@ backend/, frontend/  the desktop app, whose binary is the runtime: harness
 cli/                 the bots' client in containers, and harness ci
 internal/server/     control plane, command API, provider proxy, webhooks,
                      merge gate, state.db
-internal/platform/   Discord, Slack and GitHub adapters
+internal/platform/   the built-in platform (messaging, issues, git hosting
+                     and CI), and the Discord, Slack and GitHub adapters
 internal/agent/      agent runtimes: Claude Code, opencode, and the mock
-                     (the fixture's only)
+                     (the fixture's only); their transcripts and resume
 internal/workspace/  session containers (docker or podman)
 internal/ci/         harness ci: CI's tests and releases, in the image
-fixture/             dev only: the fake world, its story, the mock agent,
-                     and a sample repo
+fixture/             dev only: the story, a fake model provider, the mock
+                     agent, and a sample repo
 ```
 
-Run the app in dev mode (needs Docker):
+Run the app in dev mode:
 
 ```bash
 HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode=dev
 ```
 
-The app starts the fixture, which runs this harness against it, in the
-app's own process, as `harness start` would. The fixture is one server: fake Slack and
-GitHub APIs (real git, and CI that really runs each project's test and
-build), a fake model provider, and one page. Open it from the app's header.
-The page plays the story, chapter by chapter, one step per **Next**, beside
-the world log of everything that happens outside the harness. The app shows
-what the harness made of it.
+The app starts the fixture, which runs this harness on the built-in
+platform, in the app's own process, as `harness start` would, with a
+sample repo, a fake model provider and a mock agent. Its page, open from the
+app's header, plays the story, chapter by chapter, one step per **Next**,
+beside the world log of what you did and what the bots asked the provider.
+The app's pages show the rest: the messages, issues, pull requests and CI.
 
 ```
  fixture page ── Next ──► your action (a message, a review, a push)
       ▲                        │
       │ world log              ▼
- fake Slack · fake GitHub · CI · fake provider ◄──► harness ◄── desktop app
-                                                      │
-                                           mock agent in Docker
-                                  (asks the fake provider, through the
-                                   harness's provider proxy, what to do)
+ fake provider ◄──► harness on the built-in platform ◄── desktop app
+                        │            (Messaging, Issues, Repository)
+               mock agent and CI in Docker
+     (the agent asks the fake provider, through the
+      harness's provider proxy, what to do)
 ```
 
-`go test ./fixture` plays the same story headless, in about two minutes.
+The app starts without Docker; the bots and CI wait for it, and the app
+says so. `go test ./fixture` plays the same story headless, in a few
+minutes, with Docker.
 
 ## The app
 
@@ -52,11 +54,36 @@ Applications, and open it with right-click, Open: it is signed ad hoc, not
 by a developer Apple knows, so macOS asks the first time. After that it
 updates itself.
 
-The app shows a running harness, served by the harness itself: the first
-time, connect to its address. For the Spark that is its name on the
-tailnet, where Tailscale serves the harness (the dgx-spark repo's
-`harness` role sets that up). Its servers are in the app's settings and
-its picker.
+The app runs a harness of its own on **This computer**, on the built-in
+platform, with its data in the app's data folder. The first time, it asks
+for the repository: start a new one, or bring one in from a folder or an
+address git clones from, such as a GitHub URL, with every branch and tag.
+It asks for Docker, which sessions and CI run in, and for a Claude sign-in
+(what `claude setup-token` prints) only once a bot needs them. Settings ▸
+Servers adds a harness on a server, such as the Spark, by its address: for
+the Spark its name on the tailnet, where Tailscale serves the harness (the
+dgx-spark repo's `harness` role sets that up). The picker switches between
+them; switching to a server stops the harness on this computer, and keeps
+its data.
+
+The app has four pages:
+
+- **Home**: what the bots are doing and what needs you. Its item panel has
+  the item's Issue and PR, in summary, with links to the full pages; the
+  Prompt the implementer would get on the item's next turn, with repo.yaml
+  from main or any branch you name; and the History, where each session
+  shows its prompt, the harness commands it called, and every turn of its
+  conversation.
+- **Messaging**: channels and their threads. A new request starts a
+  thread; the harness answers in it, and keeps each PR's card in
+  #pull-requests.
+- **Issues**: open, search, comment on, label, close and reopen issues.
+- **Repository**: the code on each branch, commits and their changes,
+  pull requests with their checks, files, review and merge, CI's runs and
+  what they printed, and releases with their files. A clone address is at
+  the top.
+
+For a part on GitHub, Discord or Slack, its page links there instead.
 
 **Running a branch.** An item's Pull request tab runs its branch on your
 computer: pick the project and the mode, then Run. The app asks the
@@ -68,11 +95,46 @@ the repo's README).
 The release's `harness-launcher-*` files are the launcher, for a host that
 runs the harness, and `harness-runtime-*` what the launcher runs.
 
+## The built-in platform
+
+Messaging, issues, pull requests, git hosting and CI, for one person, with
+no accounts: you are the owner, and the bots are `harness`. Each part is on
+it unless `harness.yaml` names a third party's platform for that part, as
+the Spark's does. Issues and git are on the same platform. It lives in
+`<storage>/platform`: a bare repository that git clones from, by its folder
+on this computer or at `/git/<name>.git` on a server, and `platform.db`.
+
+CI is the same `harness ci` steps that GitHub Actions runs: on each push to
+a pull request's branch, the tests of the projects it changes; on main,
+every project's tests, then a release of each project whose build changed,
+kept with its files under Releases. Session images are built on this
+computer from the repository's `Dockerfile`, or a plain Debian image when
+it has none. Moving to GitHub later brings the git history, not the issues,
+pull requests or messages.
+
+## Sessions
+
+Each agent keeps its sessions in a folder of the harness's,
+`<storage>/transcripts`, mounted into its container. The implementer has
+one per item, so each of its turns continues the last, with the agent's own
+resume. When an item moves to another agent, by its `agent:` label or
+repo.yaml, the last agent's turns are written into the new agent's own
+format, and it continues from them. The harness reads each session's turns
+into one format, the same for every agent, which History shows. The resume
+tests in `internal/agent` run each agent's pinned version: a pin moves only
+when they pass on the new one.
+
+A bot runs a project's harness tools, the scripts in its `harness/tools/`,
+with `harness tool <name>`. In this monorepo, each app project's tools are
+the desktop framework's verbs: `test`, `record`, `build`, `cli` and
+`modes`.
+
 ## Running it for real
 
 `harness start` runs the harness for one monorepo, from a folder with a
-`harness.yaml`. The Spark runs it for michaelckearney/monorepo; the
-dgx-spark repo's `harness` role installs the launcher and sets it up.
+`harness.yaml`. The Spark runs it for michaelckearney/monorepo, on GitHub
+and Discord; the dgx-spark repo's `harness` role installs the launcher and
+sets it up.
 
 ```
 merge to main that changes projects/harness or framework

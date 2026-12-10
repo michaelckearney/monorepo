@@ -36,28 +36,37 @@ type saved struct {
 }
 
 // servers are the servers the shell knows, and the one selected, kept in
-// the shell's data folder.
+// the shell's data folder. This computer is always the first, and can't be
+// removed; it is selected until you pick another.
 type servers struct {
-	path  string
-	local bool
+	path string
 
 	mu sync.Mutex
 	s  saved
 }
 
-func loadServers(dir string, local bool) *servers {
-	l := &servers{path: filepath.Join(dir, "servers.json"), local: local}
+// thisComputer is the server the desktop app runs itself.
+var thisComputer = Server{ID: Local, Name: "This computer"}
+
+func loadServers(dir string) *servers {
+	l := &servers{path: filepath.Join(dir, "servers.json")}
 	if b, err := os.ReadFile(l.path); err == nil {
 		json.Unmarshal(b, &l.s)
 	}
-	// An app that no longer runs its server on this computer forgets it.
-	if !local {
-		l.s.Servers = without(l.s.Servers, Local)
-		if l.s.Selected == Local {
-			l.s.Selected = ""
-		}
+	l.s.Servers = append([]Server{thisComputer}, without(l.s.Servers, Local)...)
+	if _, ok := l.find(l.s.Selected); !ok {
+		l.s.Selected = Local
 	}
 	return l
+}
+
+func (l *servers) find(id string) (Server, bool) {
+	for _, s := range l.s.Servers {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return Server{}, false
 }
 
 func without(list []Server, id string) []Server {
@@ -91,27 +100,20 @@ func (l *servers) list() []Server {
 	return append([]Server{}, l.s.Servers...)
 }
 
-// selected is the selected server, if any.
-func (l *servers) selected() (Server, bool) {
+// selected is the selected server: this computer, until you pick another.
+func (l *servers) selected() Server {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, s := range l.s.Servers {
-		if s.ID == l.s.Selected {
-			return s, true
-		}
+	if s, ok := l.find(l.s.Selected); ok {
+		return s
 	}
-	return Server{}, false
+	return thisComputer
 }
 
 func (l *servers) get(id string) (Server, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, s := range l.s.Servers {
-		if s.ID == id {
-			return s, true
-		}
-	}
-	return Server{}, false
+	return l.find(id)
 }
 
 func (l *servers) selectID(id string) error {
@@ -124,20 +126,6 @@ func (l *servers) selectID(id string) error {
 		}
 	}
 	return fmt.Errorf("there is no server %s", id)
-}
-
-// addLocal adds this computer, if it is not there yet, and selects it.
-func (l *servers) addLocal() error {
-	if !l.local {
-		return errors.New("this app runs only on a server")
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(without(l.s.Servers, Local)) == len(l.s.Servers) {
-		l.s.Servers = append([]Server{{ID: Local, Name: "This computer"}}, l.s.Servers...)
-	}
-	l.s.Selected = Local
-	return l.save()
 }
 
 // add adds a server at an address, and selects it.
@@ -156,15 +144,17 @@ func (l *servers) add(s Server) error {
 	return l.save()
 }
 
+// remove removes a server, other than this computer. If it was selected,
+// this computer is.
 func (l *servers) remove(id string) error {
+	if id == Local {
+		return errors.New("this computer is always in the list")
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.s.Servers = without(l.s.Servers, id)
 	if l.s.Selected == id {
-		l.s.Selected = ""
-		if len(l.s.Servers) > 0 {
-			l.s.Selected = l.s.Servers[0].ID
-		}
+		l.s.Selected = Local
 	}
 	return l.save()
 }

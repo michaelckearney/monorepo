@@ -7,7 +7,7 @@
 
 # COMMANDS
 
-- `harness <verb>` in these docs and in Harbor's messages (`harness run`, `harness test`, `harness build`, `harness cli`) is the desktop framework's verb. Run it from `projects/harbor` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
+- `harness <verb>` in these docs and in Harbor's messages (`harness run`, `harness test`, `harness build`, `harness cli`) is the desktop framework's verb. As a bot, run it as a harness tool: `harness tool test`, `harness tool cli`, and so on. On your own computer, run it from `projects/harbor` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
 
 # BENCHMARKS
 

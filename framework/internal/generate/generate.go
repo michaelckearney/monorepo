@@ -175,7 +175,6 @@ func Write(p *project.Project, runtime, desktop string) (Paths, error) {
 		"ShellDistDir":         paths.ShellDistDir,
 		"Routes":               routes,
 		"Command":              command,
-		"Local":                p.Config.LocalServer(),
 	}
 
 	files := []struct{ tmpl, path string }{

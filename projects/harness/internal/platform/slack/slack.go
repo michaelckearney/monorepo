@@ -118,8 +118,8 @@ func (c *Client) Search(ctx context.Context, query string) ([]platform.Message, 
 
 func (c *Client) base() string { return strings.TrimSuffix(c.API, "/api") }
 
-// Permalink is a message's link. The fake and Slack both take its ts with
-// the dot removed, after a p.
+// Permalink is a message's link: Slack takes its ts with the dot removed,
+// after a p.
 func (c *Client) Permalink(channel, ts string) string {
 	return fmt.Sprintf("%s/archives/%s/p%s", c.base(), url.PathEscape(channel), strings.ReplaceAll(ts, ".", ""))
 }

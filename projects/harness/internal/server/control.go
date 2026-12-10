@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"regexp"
 	"slices"
 	"sort"
@@ -659,6 +660,12 @@ func (s *Server) schedule(ctx context.Context) {
 			}
 			return a.Seq - b.Seq
 		})
+		var needs []string
+		need := func(what string) {
+			if !slices.Contains(needs, what) {
+				needs = append(needs, what)
+			}
+		}
 		for _, t := range queued {
 			// One session per item at a time: a wake waits for the turn.
 			if t.Item != nil && slices.ContainsFunc(s.tasks, func(o *Task) bool { return o.Item == t.Item && o.Band == "running" }) {
@@ -670,7 +677,17 @@ func (s *Server) schedule(ctx context.Context) {
 			if t.Item != nil && t.Item.Agent != "" {
 				agents = []string{t.Item.Agent}
 			}
+			if !s.ready["docker"] {
+				t.Why = "waiting for " + s.host.Containers + ", which sessions run in"
+				need(s.host.Containers)
+				continue
+			}
 			for _, a := range agents {
+				if !s.ready[a] {
+					why = append(why, a+" needs signing in")
+					need(a)
+					continue
+				}
 				if s.running(a) >= s.max(a) {
 					why = append(why, a+" full")
 					continue
@@ -694,6 +711,7 @@ func (s *Server) schedule(ctx context.Context) {
 				t.Why = strings.Join(why, " · ")
 			}
 		}
+		s.needs = needs
 		s.mu.Unlock()
 	}
 }
@@ -809,4 +827,25 @@ func (s *Server) requestReview(it *Item) {
 	s.db.saveItem(it)
 	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("CI passed on #%d, so review is requested from you", it.PR), Link: it.PRURL})
 	s.mu.Unlock()
+}
+
+// checkReady checks what sessions need: the container runtime, and each
+// agent's credential. A machine that gains one wakes the queue.
+func (s *Server) checkReady(ctx context.Context) {
+	ready := map[string]bool{"docker": s.rt.Ready(ctx)}
+	for _, name := range agent.Names() {
+		rt, _ := agent.Get(name)
+		req, _ := http.NewRequest("GET", "http://localhost/", nil)
+		ready[name] = rt.Credential(req, s.secret) == nil
+	}
+	s.mu.Lock()
+	gained := false
+	for k, v := range ready {
+		gained = gained || (v && !s.ready[k])
+	}
+	s.ready = ready
+	s.mu.Unlock()
+	if gained {
+		s.poke()
+	}
 }

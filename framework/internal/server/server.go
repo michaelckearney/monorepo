@@ -80,6 +80,8 @@ const TokenCookie = "desktop-token"
 
 // Server is the process's one server.
 type Server struct {
+	// token is what Serve serves it with; "" for none.
+	token   string
 	methods *methods
 	app     *http.ServeMux
 	own     *http.ServeMux
@@ -91,11 +93,10 @@ type Server struct {
 }
 
 var (
-	once     sync.Once
-	current  *Server
-	startErr error
-	extra    = map[string]http.Handler{}
-	extraMu  sync.Mutex
+	currentMu sync.Mutex
+	current   *Server
+	extra     = map[string]http.Handler{}
+	extraMu   sync.Mutex
 )
 
 // Handle adds a route of the framework's own, behind the token, such as the
@@ -106,11 +107,22 @@ func Handle(pattern string, h http.Handler) {
 	extra[pattern] = h
 }
 
-// Start makes the server once: it calls the app's Services, starts them,
-// and builds its routes. Every later call returns the same server.
+// Start makes the server: it calls the app's Services, starts them, and
+// builds its routes. Every later call returns the same server, until
+// Shutdown stops it; the next Start then makes a new one, as the desktop
+// app does when you go back to the server on this computer.
 func Start() (*Server, error) {
-	once.Do(func() { current, startErr = start(Registered()) })
-	return current, startErr
+	currentMu.Lock()
+	defer currentMu.Unlock()
+	if current != nil {
+		return current, nil
+	}
+	s, err := start(Registered())
+	if err != nil {
+		return nil, err
+	}
+	current = s
+	return s, nil
 }
 
 func start(a App) (*Server, error) {
@@ -181,10 +193,15 @@ func (s *Server) shutdown() {
 	s.stops = nil
 }
 
-// Shutdown stops the services of the server, if it started.
+// Shutdown stops the services of the server, if it started, and forgets
+// it.
 func Shutdown() {
+	currentMu.Lock()
+	defer currentMu.Unlock()
 	if current != nil {
+		current.closeClients()
 		current.shutdown()
+		current = nil
 	}
 }
 
@@ -193,6 +210,9 @@ func Shutdown() {
 // localhost is refused, so a web page can't reach the server through DNS
 // rebinding. With none, the server is open to whoever reaches it.
 func (s *Server) Handler(token string) http.Handler {
+	s.mu.Lock()
+	s.token = token
+	s.mu.Unlock()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/desktop/hello" {
 			hello(w)
@@ -227,6 +247,25 @@ func (s *Server) Handler(token string) http.Handler {
 		}
 		s.own.ServeHTTP(w, r)
 	})
+}
+
+// Authorized is whether a request to one of the app's own routes may do
+// what the server's UI may: the server has no token, as a headless one on
+// a tailnet has none, or the request carries it, from a page's cookie or
+// as Authorization: Bearer. An app's route that acts for the person whose
+// server it is, rather than with auth of its own, checks it.
+func Authorized(r *http.Request) bool {
+	s := running()
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	token := s.token
+	s.mu.Unlock()
+	if token == "" {
+		return true
+	}
+	return localHost(r.Host) && authorized(r, token)
 }
 
 func authorized(r *http.Request, token string) bool {
@@ -296,8 +335,7 @@ func Serve(ctx context.Context, token string, listeners ...net.Listener) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(sctx)
-	s.closeClients()
-	s.shutdown()
+	Shutdown()
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}
