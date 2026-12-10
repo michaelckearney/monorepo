@@ -14,9 +14,11 @@ import type { Item } from "@/types";
 import { when } from "@/assets";
 import Post from "@/components/Post.vue";
 
-// The pull request as GitHub shows it: its state, the description, the
-// checks, each reviewer's decision, and the files it changes.
+// A summary of the pull request: its state, description, checks, each
+// reviewer's decision and how much it changes, and a link to the whole of
+// it, on the Repository page or on GitHub.
 const props = defineProps<{ pr: NonNullable<Item["pr"]> }>();
+const here = computed(() => props.pr.url.startsWith("#/"));
 
 const state = computed(() => {
   const p = props.pr;
@@ -47,7 +49,7 @@ const deleted = computed(() => files.value.reduce((n, f) => n + Math.max(f.delet
     <span class="mut"><b>{{ pr.user }}</b> wants to merge <code>{{ pr.branch }}</code> into <code>main</code></span>
   </div>
   <div class="links">
-    <a class="chip" :href="pr.url"><ExternalLink :size="12" /> #{{ pr.number }} on GitHub</a>
+    <a class="chip" :href="pr.url"><ExternalLink v-if="!here" :size="12" /> #{{ pr.number }} {{ here ? "in Repository" : "on GitHub" }}</a>
   </div>
 
   <div class="prt">{{ pr.title }}</div>
@@ -73,15 +75,7 @@ const deleted = computed(() => files.value.reduce((n, f) => n + Math.max(f.delet
       Files changed <span class="mut">{{ files.length }}</span>
       <span class="adds">+{{ added }}</span> <span class="dels">−{{ deleted }}</span>
     </h3>
-    <ul class="files">
-      <li v-for="f in files" :key="f.path">
-        <b :class="'fs-' + f.status" :title="{ A: 'added', M: 'modified', D: 'deleted', R: 'renamed' }[f.status] ?? f.status">{{ f.status }}</b>
-        <span class="path">{{ f.path }}</span>
-        <span v-if="f.added < 0" class="mut">binary</span>
-        <span v-else><span class="adds">+{{ f.added }}</span> <span class="dels">−{{ f.deleted }}</span></span>
-      </li>
-      <li v-if="!files.length" class="mut">None.</li>
-    </ul>
+    <a :href="pr.url">See the files and the whole conversation</a>
   </section>
 </template>
 
@@ -156,33 +150,10 @@ h3 {
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-.files {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.files li {
-  display: grid;
-  grid-template-columns: 1.5em 1fr auto;
-  gap: calc(var(--spacing) * 2);
-  align-items: baseline;
-  font: var(--text-small) / 1.7 ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.files li.mut {
-  display: block;
-  font-family: inherit;
-}
-.path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.adds,
-.fs-A {
+.adds {
   color: var(--ci);
 }
-.dels,
-.fs-D {
+.dels {
   color: var(--destructive);
 }
 </style>

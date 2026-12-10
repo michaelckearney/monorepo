@@ -1,10 +1,10 @@
-// Package fixture is the harness's dev-mode world: one server with fake
-// Slack and GitHub APIs (with real git and real CI behind GitHub), a fake
-// model provider, a mock agent, and a sample monorepo. It runs the real
-// harness against them, in this process, from a folder with a
-// harness.yaml, as harness start would. Its one page plays the story, a chain of
-// scenarios, step by step, beside the world log of everything that happens
-// outside the harness.
+// Package fixture is the harness's dev-mode world: the built-in platform,
+// with a sample monorepo, a fake model provider and a mock agent. It runs
+// the real harness on them, in this process, from a folder with a
+// harness.yaml, as harness start would; CI is the built-in platform's own.
+// Its one page plays the story, a chain of scenarios, step by step,
+// beside the world log of what you and the provider did. The app's pages
+// show the platform.
 //
 // It exists only in dev builds and tests, never in prod. Every start resets
 // it to the seed data.
@@ -12,11 +12,7 @@ package fixture
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"embed"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"io/fs"
@@ -33,19 +29,13 @@ import (
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/builtin"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
 
-// The fixture's made-up credentials. The harness gets its own from secret
-// commands in harness.yaml, as it would from a secret manager; youToken is
-// yours, for the desktop app's own git.
-const (
-	githubToken        = "fixture-github-token"
-	youToken           = "fixture-alex-token"
-	slackToken         = "fixture-slack-token"
-	slackSigningSecret = "fixture-signing-secret"
-	providerKey        = "fixture-provider-key"
-)
+// providerKey is the fake provider's made-up key. The harness gets it from
+// a secret command in harness.yaml, as it would from a secret manager.
+const providerKey = "fixture-provider-key"
 
 // seed is the sample monorepo. It lives in testdata, which the go tool
 // ignores, so its Go files are not this module's; its go.mod is stored as
@@ -63,16 +53,14 @@ var attachments embed.FS
 type Fixture struct {
 	// URL is the fixture's page, and its APIs' base.
 	URL string
-	// Server is where the harness serves its own routes, as containers and
-	// the fake Slack reach it.
+	// Server is where the harness serves its own routes, as containers
+	// reach it.
 	Server string
 
 	dir      string
 	logs     io.Writer
 	srv      *http.Server
 	world    *world
-	slack    *slack
-	github   *gitHub
 	provider *provider
 	player   *player
 
@@ -87,9 +75,8 @@ type Fixture struct {
 // Start resets dir and starts everything in it. The harness's output goes
 // to logs, line by line.
 func Start(dir string, logs io.Writer) (*Fixture, error) {
-	stopLeftovers()
 	os.RemoveAll(dir)
-	for _, d := range []string{"git", "host", "ci", "server/agents/harness", "server/agents/mock"} {
+	for _, d := range []string{"host", "server/agents/harness", "server/agents/mock"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return nil, err
 		}
@@ -106,20 +93,7 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 	}
 	server := fmt.Sprintf("http://127.0.0.1:%d", harnessPort)
 
-	w := &world{}
-	// The App's key, which the harness signs its JWTs with, as a GitHub
-	// App's private key.
-	appKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, err
-	}
-	keyFile := filepath.Join(dir, "app.pem")
-	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(appKey)}), 0o600); err != nil {
-		return nil, err
-	}
-	gh := &gitHub{base: base + "/github", gitRoot: filepath.Join(dir, "git"), appKey: appKey, world: w,
-		owner: "alex", repo: "sample", issues: map[int]*ghIssue{}, pulls: map[int]*ghPull{}, comments: map[int][]ghComment{}, statuses: map[string]*ciRun{}, attachments: map[string][]byte{}}
-	gh.ci = &ci{g: gh, world: w, dir: filepath.Join(dir, "ci")}
+	// The sample, as the built-in repository's first commit.
 	files := map[string][]byte{}
 	fs.WalkDir(seed, "testdata/sample", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -127,21 +101,21 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 		}
 		return nil
 	})
-	if err := gh.seedRepo(files); err != nil {
+	storage := filepath.Join(dir, "server")
+	p, err := builtin.Open(filepath.Join(storage, "platform"), "sample")
+	if err != nil {
 		return nil, err
 	}
-	// CI has run on main before the story starts, so main's image is there.
-	if _, err := gh.ci.image("main"); err != nil {
+	err = p.Create(context.Background(), files)
+	p.Close()
+	if err != nil {
 		return nil, err
 	}
-	f := &Fixture{URL: base, Server: server, dir: dir, logs: logs, world: w, github: gh,
-		slack:    &slack{base: base + "/slack", webhook: server + "/webhooks/slack", world: w},
-		provider: &provider{world: w, left: 80}}
-	f.player = &player{f: f, status: "ready"}
 
+	w := &world{}
+	f := &Fixture{URL: base, Server: server, dir: dir, logs: logs, world: w, provider: &provider{world: w, left: 80}}
+	f.player = &player{f: f, status: "ready"}
 	mux := http.NewServeMux()
-	gh.routes(mux)
-	f.slack.routes(mux)
 	f.provider.routes(mux)
 	f.pageRoutes(mux)
 	f.srv = &http.Server{Handler: mux}
@@ -151,27 +125,17 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 		f.srv.Close()
 		return nil, err
 	}
-	host := fmt.Sprintf(`# Written by the fixture: the dev harness, against the fake world.
-repo: alex/sample
-messaging:
-  platform: slack
-  api: %[1]s/slack/api
-issues: { platform: github, api: %[1]s/github/api }
-git:    { platform: github, api: %[1]s/github/api, remote: %[1]s/github/git }
+	host := fmt.Sprintf(`# Written by the fixture: the dev harness, on the built-in platform.
+repo: sample
 agents:
   mock: { api: %[1]s/provider }
 secrets:
-  github_app_id: echo 1
-  github_app_private_key: cat %[3]s
-  slack_token: echo %[5]s
-  slack_signing_secret: echo %[6]s
-  mock_key: echo %[7]s
+  mock_key: echo %[2]s
 containers: docker
-# The fake GitHub answers at once, so the story need not wait on a poll.
 poll: 1s
-port: %[8]d
-storage: %[9]s
-`, base, "", keyFile, "", slackToken, slackSigningSecret, providerKey, harnessPort, filepath.Join(dir, "server"))
+port: %[3]d
+storage: %[4]s
+`, base, providerKey, harnessPort, storage)
 	if err := os.WriteFile(filepath.Join(dir, "host", "harness.yaml"), []byte(host), 0o644); err != nil {
 		return nil, err
 	}
@@ -180,19 +144,9 @@ storage: %[9]s
 		return nil, err
 	}
 	f.firstStart = f.Harness().State().Started
-	w.add("harness", "harness", "harness start: serving alex/sample", nil, "")
+	w.add("harness", "harness", "harness start: serving sample", nil, "")
 	log.Printf("fixture: %s, harness on %s", base, server)
 	return f, nil
-}
-
-// stopLeftovers stops CI's containers that a fixture that was killed left
-// running. The harness removes its own sessions' containers when it starts.
-func stopLeftovers() {
-	if out, err := exec.Command("docker", "ps", "-aq", "--filter", "label="+ciLabel).Output(); err == nil {
-		if ids := strings.Fields(string(out)); len(ids) > 0 {
-			exec.Command("docker", append([]string{"rm", "-f"}, ids...)...).Run()
-		}
-	}
 }
 
 // startHarness starts the harness in the host folder, as harness start
@@ -330,59 +284,6 @@ func (f *Fixture) pr(title string) (int, error) {
 		return 0, err
 	}
 	return t.PR, nil
-}
-
-// threadOf is the ts of the thread that a message of yours started.
-func (f *Fixture) threadOf(text string) string {
-	for _, t := range f.slack.threads() {
-		if t.Text == text && !t.Bot {
-			return t.TS
-		}
-	}
-	return ""
-}
-
-// repliedTo is whether the harness replied in the thread of your message
-// with something that has want in it.
-func (f *Fixture) repliedTo(text, want string) bool {
-	ts := f.threadOf(text)
-	if ts == "" {
-		return false
-	}
-	for _, r := range f.slack.replied(ts) {
-		if strings.Contains(r, want) {
-			return true
-		}
-	}
-	return false
-}
-
-func (f *Fixture) ciOf(pr int) string {
-	f.github.mu.Lock()
-	defer f.github.mu.Unlock()
-	p := f.github.pulls[pr]
-	if p == nil {
-		return ""
-	}
-	if run := f.github.statuses[f.github.sha("refs/heads/"+p.Head)]; run != nil {
-		return run.State
-	}
-	return "pending"
-}
-
-func (f *Fixture) issueState(n int) string {
-	f.github.mu.Lock()
-	defer f.github.mu.Unlock()
-	if i := f.github.issues[n]; i != nil {
-		return i.State
-	}
-	return ""
-}
-
-// Git is what the desktop app needs to run a branch on your computer: the
-// fake GitHub's clone URL for the repo, and your credential for it.
-func (f *Fixture) Git() (url, authHeader string) {
-	return f.github.base + "/git/alex/sample.git", "Authorization: Basic " + basic("x-access-token:"+youToken)
 }
 
 // root is the harness project's folder: the fixture runs only where the

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -40,6 +41,12 @@ func NewService[T any](service *T) Service {
 // window or browser tab. A service method that takes a context.Context as
 // its first argument gets one that carries it. It is "" outside a call.
 func Client(ctx context.Context) string { return server.Client(ctx) }
+
+// Authorized is whether a request to one of the app's own routes may do
+// what the app's UI may: the server runs with no token, as a headless one
+// does, or the request carries it, as a page's cookie or as
+// Authorization: Bearer.
+func Authorized(r *http.Request) bool { return server.Authorized(r) }
 
 // Serve serves the app headless, with no token, on each listener until ctx
 // ends, then stops its services: what `<app> serve` does. It is for a
