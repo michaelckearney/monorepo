@@ -241,12 +241,6 @@ func (s *shell) doOwn(m message) (any, error) {
 		}
 		s.show(sv)
 		return nil, nil
-	case "local":
-		if err := s.servers.addLocal(); err != nil {
-			return nil, err
-		}
-		s.showLocal()
-		return nil, nil
 	case "add":
 		address, err := normalize(a.URL)
 		if err != nil {
@@ -267,8 +261,7 @@ func (s *shell) doOwn(m message) (any, error) {
 		if err := s.servers.add(Server{Name: name, URL: address}); err != nil {
 			return nil, err
 		}
-		sv, _ := s.servers.selected()
-		s.show(sv)
+		s.show(s.servers.selected())
 		return nil, nil
 	case "remove":
 		if err := s.servers.remove(a.ID); err != nil {
@@ -279,7 +272,7 @@ func (s *shell) doOwn(m message) (any, error) {
 		s.mu.Unlock()
 		if shown == a.ID {
 			s.mu.Lock()
-			s.shown = Server{}
+			s.shown = thisComputer
 			s.mu.Unlock()
 		}
 		s.showPage(view{Page: "settings"})
@@ -288,11 +281,7 @@ func (s *shell) doOwn(m message) (any, error) {
 		s.openSettings()
 		return nil, nil
 	case "back":
-		if sv, ok := s.servers.selected(); ok {
-			s.show(sv)
-			return nil, nil
-		}
-		s.showPage(view{Page: "welcome"})
+		s.show(s.servers.selected())
 		return nil, nil
 	}
 	return nil, fmt.Errorf("the shell has no capability %s", m.Cap)

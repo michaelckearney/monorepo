@@ -1,7 +1,6 @@
 package fixture
 
 import (
-	"encoding/base64"
 	"net/http"
 	"strconv"
 	"sync"
@@ -9,8 +8,6 @@ import (
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
-
-func basic(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 // player plays the story on the page, one step per Next. Next is enabled
 // only once the harness has done what the current step expects.
@@ -111,8 +108,6 @@ func (f *Fixture) pageRoutes(mux *http.ServeMux) {
 		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
 		writeJSON(w, map[string]any{
 			"story":   f.player.view(),
-			"slack":   f.slack.threads(),
-			"github":  f.github.view(),
 			"log":     f.world.since(since),
 			"harness": f.Server,
 		})
@@ -135,7 +130,7 @@ const pageHTML = `<!doctype html>
 body{margin:0;font:14px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg)}
 header{display:flex;align-items:baseline;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--card)}
 header h1{font-size:17px;margin:0} header .muted{font-size:12px}
-main{display:grid;grid-template-columns:380px minmax(0,1fr) 420px;gap:14px;padding:14px;height:calc(100vh - 50px)}
+main{display:grid;grid-template-columns:420px minmax(0,1fr);gap:14px;padding:14px;height:calc(100vh - 50px)}
 @media (max-width:1100px){main{grid-template-columns:1fr;height:auto}}
 .col{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
@@ -155,35 +150,20 @@ button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:7px 16px;
 button:disabled{opacity:.4;cursor:default}
 .spin{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--muted);border-top-color:transparent;animation:s 1s linear infinite;margin-right:6px}
 @keyframes s{to{transform:rotate(360deg)}}
-.thread{padding:6px 0;border-bottom:1px solid var(--line)} .thread:last-child{border:0}
-.msg{font-size:13px} .msg b{font-weight:650} .rep{margin:3px 0 0 18px;font-size:13px;color:var(--muted)} .rep b{color:var(--fg)}
-.gh{padding:7px 0;border-bottom:1px solid var(--line);font-size:13px} .gh:last-child{border:0}
-.gh .h{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
-.tag{font-size:11px;border-radius:8px;padding:0 7px;background:var(--soft);white-space:nowrap}
-.tag.open,.tag.success{background:color-mix(in srgb,var(--you) 22%,transparent)}
-.tag.merged{background:color-mix(in srgb,var(--provider) 22%,transparent)}
-.tag.failure{background:color-mix(in srgb,var(--warn) 22%,transparent)}
-.tag.draft,.tag.closed,.tag.pending{background:var(--soft)}
-.sub{font-size:12px;color:var(--muted);margin-top:2px}
 details summary{cursor:pointer;color:var(--muted);font-size:12px}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--soft);border-radius:8px;padding:7px 9px;font:12px/1.4 ui-monospace,Menlo,monospace;margin:4px 0}
-.hl{outline:2px solid var(--story);outline-offset:3px;border-radius:6px}
 .log{font-size:12.5px}
 .le{display:grid;grid-template-columns:56px 66px 1fr;gap:6px;padding:4px 0;border-bottom:1px solid var(--line)}
 .le .tm{color:var(--muted);font-variant-numeric:tabular-nums}
 .le .site{font-weight:650}
-.site.you{color:var(--you)} .site.slack,.site.github,.site.git{color:var(--accent)} .site.ci{color:var(--ci)}
+.site.you{color:var(--you)}
 .site.provider{color:var(--provider)} .site.harness{color:var(--harness)} .site.story{color:var(--story)}
 .le.story{background:color-mix(in srgb,var(--story) 10%,transparent)}
 .le details{grid-column:3}
 </style></head><body>
-<header><h1>Harness fixture</h1><span class="muted">The fake world the dev harness works in. Reset on every start.</span><span class="muted" id="h"></span></header>
+<header><h1>Harness fixture</h1><span class="muted">The story the dev harness plays, on the built-in platform: the app's Messaging, Issues and Repository pages show it. Reset on every start.</span><span class="muted" id="h"></span></header>
 <main>
 <section class="col"><div class="card now" id="now"></div><div class="card"><h2>The story</h2><div id="story"></div></div></section>
-<section class="col"><div class="card"><h2>Slack · #general</h2><div id="slack"></div></div>
-<div class="card"><h2>GitHub · alex/sample</h2><div id="gh"></div></div>
-<div class="card"><h2>main</h2><div id="main"></div></div>
-<div class="card"><h2>CI</h2><div id="ci"></div></div></section>
 <section class="col"><div class="card log"><h2>World log</h2><div id="log"></div></div></section>
 </main>
 <script>
@@ -208,24 +188,13 @@ function render(d) {
       '<button id="next" '+(running?"disabled":"")+'>'+(s.status === "stuck" ? "Wait again" : "Next")+'</button>';
     $("next")?.addEventListener("click", () => fetch("/fixture/next", {method: "POST"}).then(load));
   }
-  $("slack").innerHTML = d.slack.length ? d.slack.map((t) => '<div class="thread" id="thread-'+t.id+'"><div class="msg"><b>'+esc(t.user)+'</b> '+esc(t.text)+'</div>'+
-    t.replies.map((r) => '<div class="rep"><b>'+esc(r.user)+'</b> '+esc(r.text)+'</div>').join("")+'</div>').join("") : '<div class="muted">No messages yet.</div>';
-  const g = d.github;
-  $("gh").innerHTML = g.items.length ? g.items.map((i) => '<div class="gh" id="'+(i.kind==="pr"?"gh-":"gh-")+i.number+'"><div class="h"><span class="tag">'+i.kind+'</span><b>#'+i.number+' '+esc(i.title)+'</b><span class="tag '+i.state+'">'+i.state+'</span>'+
-    (i.kind==="pr" ? '<span class="tag '+i.ci+'">CI '+i.ci+'</span>' : '')+i.labels.map((l) => '<span class="tag">'+esc(l)+'</span>').join("")+'</div>'+
-    (i.branch ? '<div class="sub">'+esc(i.branch)+(i.reviews.length ? ' · '+i.reviews.map((r) => esc(r.user)+': '+r.state.toLowerCase().replace("_"," ")).join(", ") : '')+'</div>' : '')+
-    i.comments.map((c) => '<div class="rep"><b>'+esc(c.user)+'</b> '+esc(c.body)+'</div>').join("")+det("diff"+i.number, "diff", i.diff)+'</div>').join("") : '<div class="muted">No issues or PRs yet.</div>';
-  $("main").innerHTML = '<pre>'+esc(g.main.join("\n"))+'</pre>'+det("readme", "README.md", g.readme);
-  $("ci").innerHTML = g.ci.length ? g.ci.map((r) => '<div class="gh"><div class="h"><b>'+r.sha.slice(0,7)+'</b><span class="muted">PR #'+r.pr+'</span><span class="tag '+r.state+'">'+r.state+'</span>'+(r.took?'<span class="muted">'+r.took+'</span>':'')+'</div>'+det("ci"+r.sha, "log", r.log)+'</div>').join("") : '<div class="muted">No runs yet.</div>';
   if (d.log.length) {
     since += d.log.length;
     $("log").insertAdjacentHTML("afterbegin", d.log.reverse().map((e) => '<div class="le '+e.site+'"><span class="tm">'+e.time+'</span><span class="site '+e.site+'">'+e.site+'</span><span>'+
-      (e.ref ? '<a href="#'+e.ref+'">'+esc(e.text)+'</a>' : esc(e.text))+'</span>'+det("log"+e.id, "payload", e.raw)+'</div>').join(""));
+      esc(e.text)+'</span>'+det("log"+e.id, "payload", e.raw)+'</div>').join(""));
   }
   keep(document);
-  if (location.hash) { const el = document.querySelector(location.hash); if (el && !el.classList.contains("hl")) { document.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl")); el.classList.add("hl"); el.scrollIntoView({block: "nearest"}); } }
 }
 async function load() { try { render(await (await fetch("/fixture/state?since=" + since)).json()); } catch (e) {} }
-window.addEventListener("hashchange", () => { document.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl")); load(); });
 load(); setInterval(load, 1000);
 </script></body></html>`

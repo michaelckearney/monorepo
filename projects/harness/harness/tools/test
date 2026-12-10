@@ -1,0 +1,4 @@
+#!/bin/sh
+# harness tool test: the desktop framework's test, on this project: lint, unit tests, then e2e tests: -lint, -unit or -e2e runs only those.
+# The framework's README says what each takes.
+cd "$(dirname "$0")/../.." && HARNESS_PROJECT="$PWD" exec go -C ../../framework run ./cmd/desktop test "$@"

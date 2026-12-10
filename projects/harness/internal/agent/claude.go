@@ -34,6 +34,9 @@ func (claude) Command(s Session) []string {
 	if s.Model != "" {
 		model = " --model " + s.Model
 	}
+	if s.Continue {
+		model += " --continue"
+	}
 	return []string{"sh", "-c", fmt.Sprintf("exec %s -p --dangerously-skip-permissions%s < %s", s.Program, model, s.Prompt)}
 }
 
@@ -41,6 +44,8 @@ func (claude) Env(s Session) []string {
 	return []string{
 		"ANTHROPIC_BASE_URL=" + s.Proxy,
 		"ANTHROPIC_API_KEY=" + s.Token,
+		// Its sessions, in the folder the harness keeps.
+		"CLAUDE_CONFIG_DIR=" + State,
 		"DISABLE_AUTOUPDATER=1",
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		// The container is the sandbox: this lets it skip permissions.

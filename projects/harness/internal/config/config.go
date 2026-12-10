@@ -17,8 +17,14 @@ import (
 
 // Host is harness.yaml, read from the folder harness start runs in. Only
 // whoever runs the host can change it. Secrets are commands, never values.
+//
+// Each part, messaging and issues and git, is on the harness's built-in
+// platform unless it names another: discord or slack for messaging, github
+// for issues and git, which go together.
 type Host struct {
-	Repo      string            `yaml:"repo"` // owner/name: the one monorepo this server works on
+	// Repo is the one monorepo this server works on: owner/name on GitHub,
+	// or its name on the built-in platform, where it is you/<name>.
+	Repo      string            `yaml:"repo"`
 	Messaging Messaging         `yaml:"messaging"`
 	Issues    Integration       `yaml:"issues"`
 	Git       GitConfig         `yaml:"git"`
@@ -34,8 +40,11 @@ type Host struct {
 	Poll time.Duration `yaml:"poll"`
 }
 
-// Integration names a platform. API overrides the platform's own address,
-// which is how a dev build points the harness at the fixture's fake sites.
+// Builtin is the built-in platform's name.
+const Builtin = "builtin"
+
+// Integration names a platform: builtin, the default, or a third party's.
+// API overrides a third party's own address.
 type Integration struct {
 	Platform string `yaml:"platform"`
 	API      string `yaml:"api"`
@@ -124,6 +133,23 @@ type Artifact struct {
 	Target string `yaml:"target"`
 }
 
+// DefaultRepo is repo.yaml for a repository that has none, and the one a
+// new repository starts with: every bot on Claude Code, one session at a
+// time, and no discovery, which needs tasks of its own.
+var DefaultRepo = []byte(`# The harness's settings for this repo: which agent each bot runs on, in
+# fallback order, and what the bots add to their built-in prompts.
+version: 1
+bots:
+  chat:
+    agents: [claude-code]
+  implementer:
+    agents: [claude-code]
+  coordinator:
+    agents: [claude-code]
+limits:
+  claude-code: { max_running: 1, min_left: 20 }
+`)
+
 // Bots are the four built-in bots, in the order they are shown.
 var Bots = []string{"chat", "implementer", "discovery", "coordinator"}
 
@@ -146,7 +172,24 @@ func LoadHost(dir string) (*Host, error) {
 	if err := strict(raw, h, "harness.yaml"); err != nil {
 		return nil, err
 	}
-	if !strings.Contains(h.Repo, "/") {
+	for _, p := range []*string{&h.Messaging.Platform, &h.Issues.Platform, &h.Git.Platform} {
+		if *p == "" {
+			*p = Builtin
+		}
+	}
+	if (h.Issues.Platform == Builtin) != (h.Git.Platform == Builtin) {
+		return nil, fmt.Errorf("harness.yaml: issues and git go together: both on the built-in platform, or both on github")
+	}
+	if h.Git.Platform == Builtin {
+		name := strings.TrimPrefix(h.Repo, "you/")
+		if name == "" {
+			name = "repo"
+		}
+		if strings.ContainsAny(name, "/\\ ") {
+			return nil, fmt.Errorf("harness.yaml: on the built-in platform, repo is a name, like repo: monorepo")
+		}
+		h.Repo = "you/" + name
+	} else if !strings.Contains(h.Repo, "/") {
 		return nil, fmt.Errorf("harness.yaml: repo must be owner/name, like repo: alex/monorepo")
 	}
 	if h.Containers != "docker" && h.Containers != "podman" {
