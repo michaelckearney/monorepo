@@ -131,11 +131,10 @@ func TestResume(t *testing.T) {
 	if exec.Command("docker", "info").Run() != nil {
 		t.Skip("needs docker")
 	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	agents := filepath.Join(cache, "harness-test", "agents")
+	// The agents are kept between runs in the temp folder, which Docker can
+	// mount: in CI, the tests run in a container that shares only the
+	// temp folder and the checkout with the Docker that runs the agents.
+	agents := filepath.Join(os.TempDir(), "harness-test-agents")
 	for _, name := range []string{"claude-code", "opencode"} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := Get(name)
