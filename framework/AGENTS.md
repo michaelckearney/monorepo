@@ -17,6 +17,15 @@ before any change to UI, in `ui/` or in a project's frontend.
   system, themes, and components. A change to it changes every app, so
   check each one that uses what you changed.
 
+## Commands
+
+In a project's folder, each of the framework's verbs is a harness tool:
+`harness tool test`, `harness tool record`, `harness tool build`,
+`harness tool cli` and `harness tool modes`. They take what the README says
+`harness <verb>` takes. On your own computer, run a verb as
+`HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`,
+from the project's folder.
+
 ## Tests
 
 - `harness test` here runs the framework's own Go tests, then each project's
@@ -35,18 +44,18 @@ before any change to UI, in `ui/` or in a project's frontend.
 
 ## Evidence
 
-Record every change a person can see in an app with `harness record` before
-`harness done`, and check the recording yourself. For a change nobody can
+Record every change a person can see in an app with `harness tool record`,
+from the project's folder, before `harness done`, and check the recording yourself. For a change nobody can
 see, such as the backend alone or tests, record nothing and say so in the
 pull request's description. The README's `harness record` section has every
-command.
+command; each is `harness tool record` here.
 
-- `harness record start` builds and starts the app and lists what is on
+- `harness tool record start` builds and starts the app and lists what is on
   screen. Act on it with the names from that list.
-- `harness record see "<text>"` for each thing the change should put on
-  screen, and `harness record shot "<what it shows>"` at each state that
-  matters.
-- `harness record stop` replays the steps on a fresh app and prints the path
+- `harness tool record see "<text>"` for each thing the change should put
+  on screen, and `harness tool record shot "<what it shows>"` at each state
+  that matters.
+- `harness tool record stop` replays the steps on a fresh app and prints the path
   of the video, of each screenshot with its caption, and of the report. If
   the replay stops early, the report says at which step: fix the change or
   the steps, and record again.

@@ -199,6 +199,16 @@ func (h *Harness) Item(ctx context.Context, n int) (api.Item, error) {
 	return s.Item(ctx, n)
 }
 
+// Preview is the prompt the implementer would get on item n's next turn,
+// with repo.yaml as it is on branch.
+func (h *Harness) Preview(ctx context.Context, n int, branch string) (string, error) {
+	s, err := h.server()
+	if err != nil {
+		return "", err
+	}
+	return s.Preview(ctx, n, branch)
+}
+
 // Asset is a file the Git platform hosts, such as an image in an issue,
 // as a data: URL the page can show, read by the harness, which holds the
 // platform's token. It is empty for a link the platform does not host,

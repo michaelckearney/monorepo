@@ -1,0 +1,186 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
+)
+
+// The resume tests run each agent's pinned build, in a container, against
+// a fake provider that answers every request with "noted" and keeps what
+// it was sent. They check that the agent's sessions land in the harness's
+// folder, that Transcript reads them, that the next run continues the
+// last, and that a session Seed writes from another agent's turns is one
+// the agent continues. Pinning a new version means these pass on it.
+//
+// They need Docker, and download each pinned build once, into the user's
+// cache folder. -short skips them.
+
+type fakeProvider struct {
+	URL  string
+	mu   sync.Mutex
+	sent []string
+}
+
+func newFakeProvider(t *testing.T) *fakeProvider {
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeProvider{URL: fmt.Sprintf("http://host.docker.internal:%d", ln.Addr().(*net.TCPAddr).Port)}
+	srv := &http.Server{Handler: http.HandlerFunc(f.serve)}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return f
+}
+
+func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	f.sent = append(f.sent, string(b))
+	f.mu.Unlock()
+	var in struct{ Stream bool }
+	json.Unmarshal(b, &in)
+	fl, _ := w.(http.Flusher)
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/messages") && in.Stream:
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range [][2]string{
+			{"message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}}`},
+			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"noted"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		} {
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e[0], e[1])
+			fl.Flush()
+		}
+	case strings.HasSuffix(r.URL.Path, "/messages"):
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"noted"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}`))
+	case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\n", `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"noted"},"finish_reason":null}]}`)
+		fmt.Fprintf(w, "data: %s\n\n", `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{}`))
+	}
+}
+
+// sentWith is whether the agent's last request to the model had want in it.
+func (f *fakeProvider) lastHas(want string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.sent) - 1; i >= 0; i-- {
+		if strings.Contains(f.sent[i], `"messages"`) {
+			return strings.Contains(f.sent[i], want)
+		}
+	}
+	return false
+}
+
+// run runs the agent once in a container on prompt, with state mounted.
+func run(t *testing.T, r Runtime, agents, state, proxy, prompt string, cont bool) {
+	t.Helper()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644)
+	work := t.TempDir()
+	s := Session{Bot: "implementer", Prompt: "/session/prompt.md", Proxy: proxy, Token: "test", Model: "m",
+		Program: "/agents/" + filepath.ToSlash(Path(r)), Continue: cont}
+	args := []string{"run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"--add-host", "host.docker.internal:host-gateway",
+		"-v", agents + ":/agents:ro", "-v", dir + ":/session:ro", "-v", state + ":" + State, "-v", work + ":" + workdir,
+		"-w", workdir, "-e", "HOME=/tmp"}
+	for _, e := range r.Env(s) {
+		args = append(args, "-e", e)
+	}
+	args = append(append(args, "debian:12-slim"), r.Command(s)...)
+	out, err := exec.Command("docker", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", r.Name(), err, out)
+	}
+}
+
+func has(turns []api.Turn, role, text string) bool {
+	for _, t := range turns {
+		if t.Role == role && strings.Contains(t.Text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestResume(t *testing.T) {
+	if testing.Short() {
+		t.Skip("downloads each agent and runs it in Docker")
+	}
+	if exec.Command("docker", "info").Run() != nil {
+		t.Skip("needs docker")
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := filepath.Join(cache, "harness-test", "agents")
+	for _, name := range []string{"claude-code", "opencode"} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := Get(name)
+			if err := Install(context.Background(), agents, r); err != nil {
+				t.Fatal(err)
+			}
+			fake := newFakeProvider(t)
+			proxy := fake.URL
+			if name == "opencode" {
+				proxy += "/v1"
+			}
+
+			// Its own session, kept and continued.
+			state := t.TempDir()
+			run(t, r, agents, state, proxy, "Remember the word pelican.", false)
+			turns, err := r.Transcript(state)
+			if err != nil || !has(turns, "user", "pelican") || !has(turns, "agent", "noted") {
+				t.Fatalf("transcript after one run: %+v %v", turns, err)
+			}
+			run(t, r, agents, state, proxy, "Which word?", true)
+			if !fake.lastHas("pelican") {
+				t.Fatal("the second run did not continue the first")
+			}
+			if turns, _ = r.Transcript(state); !has(turns, "user", "Which word?") {
+				t.Fatalf("transcript after two runs: %+v", turns)
+			}
+
+			// Another agent's session, moved in.
+			moved := t.TempDir()
+			from := []api.Turn{
+				{Role: "user", Text: "Remember the word albatross."},
+				{Role: "agent", Tool: "bash", Input: `{"command":"ls"}`},
+				{Role: "tool", Output: "README.md"},
+				{Role: "agent", Text: "I will remember albatross."},
+			}
+			if err := r.Seed(moved, "another agent", from); err != nil {
+				t.Fatal(err)
+			}
+			run(t, r, agents, moved, proxy, "Which word?", true)
+			if !fake.lastHas("albatross") || !fake.lastHas("README.md") {
+				t.Fatal("the run did not continue the moved session")
+			}
+			if turns, _ = r.Transcript(moved); !has(turns, "user", "albatross") || !has(turns, "user", "Which word?") {
+				t.Fatalf("transcript of the moved session: %+v", turns)
+			}
+		})
+	}
+}

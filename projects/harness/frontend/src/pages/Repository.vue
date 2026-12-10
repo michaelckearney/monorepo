@@ -392,6 +392,7 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
   text-decoration: none;
 }
 .rows .t {
+  grid-column: 2;
   font-weight: 600;
 }
 .rows .meta {

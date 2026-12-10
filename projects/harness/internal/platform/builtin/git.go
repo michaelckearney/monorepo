@@ -307,6 +307,15 @@ func (p *Platform) FileURL(branch, file string) string {
 
 // Download reads a file FileURL links to.
 func (p *Platform) Download(ctx context.Context, link string) ([]byte, string, error) {
+	if id, ok := strings.CutPrefix(link, "harness:file/"); ok {
+		var data []byte
+		var ctype string
+		err := p.db.QueryRowContext(ctx, "SELECT data, type FROM files WHERE id = ?", id).Scan(&data, &ctype)
+		if err != nil {
+			return nil, "", fmt.Errorf("there is no file %s", id)
+		}
+		return data, ctype, nil
+	}
 	rest, ok := strings.CutPrefix(link, "harness:raw/")
 	if !ok {
 		return nil, "", platform.ErrNotOurs
@@ -323,6 +332,17 @@ func (p *Platform) Download(ctx context.Context, link string) ([]byte, string, e
 		return nil, "", err
 	}
 	return data, contentType(file, data), nil
+}
+
+// Attach keeps a file you attach to a comment, as dropping one into a
+// comment on GitHub does, and answers its link, for the comment's text.
+func (p *Platform) Attach(ctx context.Context, name string, data []byte) (string, error) {
+	res, err := p.db.ExecContext(ctx, "INSERT INTO files (name, type, data) VALUES (?, ?, ?)", name, contentType(name, data), data)
+	if err != nil {
+		return "", err
+	}
+	id, _ := res.LastInsertId()
+	return fmt.Sprintf("harness:file/%d", id), nil
 }
 
 func contentType(file string, data []byte) string {
@@ -369,6 +389,7 @@ func (p *Platform) Status(ctx context.Context, sha string) (platform.CI, error) 
 }
 
 // Create makes a new repository with its first commit: files, by path.
+// A file that starts with #! is executable.
 func (p *Platform) Create(ctx context.Context, files map[string][]byte) error {
 	if p.Ready() {
 		return errors.New("the repository is already there")
@@ -384,7 +405,13 @@ func (p *Platform) Create(ctx context.Context, files map[string][]byte) error {
 	for name, data := range files {
 		f := filepath.Join(work, filepath.FromSlash(name))
 		os.MkdirAll(filepath.Dir(f), 0o755)
-		if err := os.WriteFile(f, data, 0o644); err != nil {
+		// A script, which starts with #!, is executable, such as a
+		// harness tool.
+		mode := os.FileMode(0o644)
+		if bytes.HasPrefix(data, []byte("#!")) {
+			mode = 0o755
+		}
+		if err := os.WriteFile(f, data, mode); err != nil {
 			return err
 		}
 	}

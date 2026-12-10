@@ -23,7 +23,15 @@ func (opencode) Pin() Pin {
 }
 
 func (opencode) Command(s Session) []string {
-	return []string{"sh", "-c", fmt.Sprintf(`exec %s run "$(cat %s)"`, s.Program, s.Prompt)}
+	// A session another agent's turns were moved into is imported first.
+	imp := State + "/" + opencodeImport
+	// The model is named on each run: a continued session's messages name
+	// the model they were made with, which may not be this one.
+	cont := " --model harness/" + s.Model
+	if s.Continue {
+		cont += " --continue"
+	}
+	return []string{"sh", "-c", fmt.Sprintf(`if [ -f %[1]s ]; then %[2]s import %[1]s >/dev/null && rm %[1]s || exit 1; fi; exec %[2]s run%[3]s "$(cat %[4]s)"`, imp, s.Program, cont, s.Prompt)}
 }
 
 func (opencode) Env(s Session) []string {
@@ -44,7 +52,8 @@ func (opencode) Env(s Session) []string {
 			},
 		},
 	})
-	return []string{"OPENCODE_CONFIG_CONTENT=" + string(config)}
+	// Its sessions, in the folder the harness keeps.
+	return []string{"OPENCODE_CONFIG_CONTENT=" + string(config), "XDG_DATA_HOME=" + State}
 }
 
 // Provider has no default: harness.yaml names the host's model server.

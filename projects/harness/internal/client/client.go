@@ -141,12 +141,14 @@ func tool(url, token string, args []string) int {
 		fmt.Fprintln(os.Stderr, "harness tool:", err)
 		return 1
 	}
-	tools := map[string]string{}
+	// A name can be in several folders, such as each project's test: then
+	// you run the one you mean by its path.
+	tools := map[string][]string{}
 	for _, dir := range c.Tools {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if !e.IsDir() {
-				tools[e.Name()] = filepath.Join(dir, e.Name())
+				tools[e.Name()] = append(tools[e.Name()], filepath.Join(dir, e.Name()))
 			}
 		}
 	}
@@ -161,16 +163,21 @@ func tool(url, token string, args []string) int {
 		}
 		sort.Strings(names)
 		for _, n := range names {
-			fmt.Printf("%s   %s\n", n, tools[n])
+			fmt.Printf("%s   %s\n", n, strings.Join(tools[n], "  "))
 		}
 		return 0
 	}
-	path, ok := tools[args[0]]
-	if !ok {
+	paths := tools[args[0]]
+	switch len(paths) {
+	case 0:
 		fmt.Fprintf(os.Stderr, "harness tool: no tool %s; harness tool lists yours\n", args[0])
 		return 2
+	case 1:
+	default:
+		fmt.Fprintf(os.Stderr, "harness tool: %s is in more than one project; run the one you mean by its path: %s\n", args[0], strings.Join(paths, ", "))
+		return 2
 	}
-	cmd := exec.Command(path, args[1:]...)
+	cmd := exec.Command(paths[0], args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if e, ok := err.(*exec.ExitError); ok {

@@ -912,7 +912,7 @@ internal/cli/        `harness cli`: builds cli/ and runs it
 internal/pin/        the Wails version, and the Chromium and rcodesign desktop pins
 internal/server/     the app's server: calls, the socket, events, the token, files
 internal/shell/      the desktop app: the window, servers, the bridge, updates
-shell/               the desktop app's own pages: welcome, settings, unreachable
+shell/               the desktop app's own pages: settings, unreachable
 internal/services/   the Wails services of desktop's optional packages
 internal/version/    the framework's version
 browser/             headless Chromium for an app with browser: true

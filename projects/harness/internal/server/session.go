@@ -20,6 +20,7 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
@@ -333,21 +334,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	s.mu.Lock()
 	repoPrompt := s.repo.Bots[t.Bot].Prompt
 	s.mu.Unlock()
-	start := s.startingContext(ctx, t)
-	prompt := prompts[t.Bot] + "\n\n" + commentStyle
-	if t.Digest != "" {
-		prompt = digestPrompt
-	}
-	if strings.TrimSpace(repoPrompt) != "" {
-		prompt += "\n\n" + strings.TrimSpace(repoPrompt)
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	enc.Encode(start)
-	cjson := bytes.TrimSpace(buf.Bytes())
-	prompt += "\n\nStarting context:\n" + string(cjson)
+	prompt, cjson := s.prompt(ctx, t, repoPrompt)
 	os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644)
 	os.WriteFile(filepath.Join(dir, "context.json"), cjson, 0o644)
 	defer os.RemoveAll(dir)
@@ -367,7 +354,13 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if err := agent.Install(ctx, filepath.Join(s.host.Storage, "agents"), rt); err != nil {
 		return err
 	}
+	state, cont, err := s.agentState(sess, rt)
+	if err != nil {
+		return err
+	}
+	before, _ := rt.Transcript(state)
 	mounts := []workspace.Mount{
+		{Host: state, Container: agent.State},
 		{Host: clone, Container: "/work"},
 		{Host: filepath.Join(clone, ".git"), Container: "/work/.git", ReadOnly: true},
 		{Host: filepath.Join(s.host.Storage, "agents"), Container: "/agents", ReadOnly: true},
@@ -390,7 +383,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	base := fmt.Sprintf("http://host.docker.internal:%d", s.port)
 	as := agent.Session{Bot: t.Bot, Prompt: "/session/prompt.md", Context: "/session/context.json",
 		Proxy: base + "/provider/" + t.Agent, Token: sess.Token, Model: s.host.Agents[t.Agent].Model,
-		Program: "/agents/" + filepath.ToSlash(agent.Path(rt))}
+		Program: "/agents/" + filepath.ToSlash(agent.Path(rt)), Continue: cont}
 	env := append([]string{
 		"HARNESS_URL=" + base,
 		"HARNESS_TOKEN=" + sess.Token,
@@ -410,6 +403,12 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		Env:     env,
 		Cmd:     rt.Command(as),
 	}, out)
+	// Every turn of this session, from the agent's own files.
+	if turns, terr := rt.Transcript(state); terr == nil && len(turns) >= len(before) {
+		sess.mu.Lock()
+		sess.Record.Turns = turns[len(before):]
+		sess.mu.Unlock()
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		s.rt.Stop("harness-" + sess.ID)
 		return fmt.Errorf("it ran past %s, so the harness stopped it", sessionTimeout)
@@ -418,6 +417,110 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		s.rt.Stop("harness-" + sess.ID)
 	}
 	return err
+}
+
+// prompt is what a session is told: the bot's built-in prompt, then
+// repo.yaml's for the bot, then its starting context, which it also gets
+// as JSON.
+func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string, []byte) {
+	prompt := prompts[t.Bot] + "\n\n" + commentStyle
+	if t.Digest != "" {
+		prompt = digestPrompt
+	}
+	if strings.TrimSpace(repoPrompt) != "" {
+		prompt += "\n\n" + strings.TrimSpace(repoPrompt)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	enc.Encode(s.startingContext(ctx, t))
+	cjson := bytes.TrimSpace(buf.Bytes())
+	return prompt + "\n\nStarting context:\n" + string(cjson), cjson
+}
+
+// Preview is the prompt the implementer would get on item n's next turn,
+// with repo.yaml as it is on branch: main, the item's, or any other. It
+// starts no session.
+func (s *Server) Preview(ctx context.Context, n int, branch string) (string, error) {
+	if branch == "" {
+		branch = "main"
+	}
+	s.mu.Lock()
+	var it *Item
+	for _, i := range s.items {
+		if i.Issue == n {
+			it = i
+		}
+	}
+	s.mu.Unlock()
+	if it == nil {
+		return "", fmt.Errorf("no item #%d", n)
+	}
+	if err := s.fetch(ctx); err != nil {
+		return "", err
+	}
+	raw, err := s.mirrorGit(ctx, "show", branch+":repo.yaml")
+	if err != nil {
+		if _, err := s.mirrorGit(ctx, "rev-parse", "--verify", "--quiet", branch); err != nil {
+			return "", fmt.Errorf("there is no branch %s", branch)
+		}
+		raw = string(config.DefaultRepo)
+	}
+	r, err := config.ParseRepo([]byte(raw))
+	if err != nil {
+		return "", fmt.Errorf("repo.yaml on %s: %w", branch, err)
+	}
+	prompt, _ := s.prompt(ctx, &Task{Bot: "implementer", Item: it, Reason: "(a preview: the reason the turn starts goes here)"}, r.Bots["implementer"].Prompt)
+	return prompt, nil
+}
+
+// agentState is the host folder the agent keeps its sessions in, and
+// whether this session continues the last one there. The implementer has
+// one per item, so each of its turns continues the last. When the item has
+// moved to another agent, the newest turns of the agent it was on are
+// written into this agent's own format first, so it carries on from them.
+// Every other session starts afresh, in a folder of its own. The folders
+// stay, with the transcripts in them.
+func (s *Server) agentState(sess *Session, rt agent.Runtime) (string, bool, error) {
+	t := sess.Task
+	root := filepath.Join(s.host.Storage, "transcripts")
+	if t.Bot != "implementer" || t.Item == nil {
+		dir := filepath.Join(root, sess.ID, rt.Name())
+		return dir, false, os.MkdirAll(dir, 0o755)
+	}
+	item := filepath.Join(root, fmt.Sprintf("item-%d", t.Item.Issue))
+	dir := filepath.Join(item, rt.Name())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", false, err
+	}
+	if turns, _ := rt.Transcript(dir); len(turns) > 0 {
+		return dir, true, nil
+	}
+	var from string
+	var last []api.Turn
+	others, _ := os.ReadDir(item)
+	for _, e := range others {
+		o, ok := agent.Get(e.Name())
+		if !e.IsDir() || e.Name() == rt.Name() || !ok {
+			continue
+		}
+		turns, err := o.Transcript(filepath.Join(item, e.Name()))
+		if err != nil || len(turns) == 0 {
+			continue
+		}
+		if from == "" || turns[len(turns)-1].Time.After(last[len(last)-1].Time) {
+			from, last = e.Name(), turns
+		}
+	}
+	if from == "" {
+		return dir, false, nil
+	}
+	if err := rt.Seed(dir, from, last); err != nil {
+		return "", false, fmt.Errorf("moving the session from %s to %s: %w", from, rt.Name(), err)
+	}
+	s.log(entry{Actor: "cp", Item: t.Item.Issue, Session: sess.ID, Text: fmt.Sprintf("moved the implementer's session from %s to %s", from, rt.Name())})
+	return dir, true, nil
 }
 
 // image is the session image: the one CI built from the Dockerfile on ref

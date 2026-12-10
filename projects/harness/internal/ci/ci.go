@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
@@ -113,8 +114,11 @@ func inImage(ctx context.Context, root, image, cache, name, command string, env 
 	if err != nil {
 		return err
 	}
-	// It runs as this user, who owns the checkout, and may use Docker.
-	args := []string{"run", "--rm", "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+	// It runs as this user, who owns the checkout, and may use Docker. It
+	// has a name, so that when ctx ends it is removed: ending the docker
+	// command alone leaves the container running.
+	cname := fmt.Sprintf("harness-ci-%d-%d", os.Getpid(), time.Now().UnixNano())
+	args := []string{"run", "--rm", "--name", cname, "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", root + ":" + root, "-v", "/tmp:/tmp", "-v", sock + ":" + sock,
 		"-w", filepath.Join(root, "projects", name)}
 	if gid, ok := groupOf(sock); ok {
@@ -134,6 +138,9 @@ func inImage(ctx context.Context, root, image, cache, name, command string, env 
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			exec.Command("docker", "rm", "-f", cname).Run()
+		}
 		return fmt.Errorf("%s: %s: %w", name, command, err)
 	}
 	return nil
