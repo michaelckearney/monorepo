@@ -36,10 +36,10 @@ import (
 
 // Server is one harness for one monorepo.
 type Server struct {
-	host    *config.Host
-	msg     platform.Messaging
-	issues  platform.Issues
-	git     platform.Git
+	host   *config.Host
+	msg    platform.Messaging
+	issues platform.Issues
+	git    platform.Git
 	// builtin is the built-in platform, when any part is on it.
 	builtin *builtin.Platform
 	rt      workspace.Runtime
@@ -68,8 +68,8 @@ type Server struct {
 	// ask for.
 	ready map[string]bool
 	needs []string
-	seq      int
-	wake     chan struct{}
+	seq   int
+	wake  chan struct{}
 }
 
 // New reads harness.yaml in dir, mirrors the repo, and loads what the last

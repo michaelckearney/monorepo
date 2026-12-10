@@ -106,13 +106,13 @@ function picker(e: MouseEvent) {
           <Button variant="outline" size="sm" @click="ask('back')">Done</Button>
         </div>
         <ul class="flex flex-col">
-          <li v-for="s in state.servers" :key="s.id" class="flex h-row items-center gap-3">
+          <li v-for="s in state?.servers ?? []" :key="s.id" class="flex h-row items-center gap-3">
             <ServerIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <button class="min-w-0 flex-1 truncate text-left" @click="ask('select', { id: s.id })">
               <span class="font-medium">{{ s.name }}</span>
               <span v-if="s.url" class="ml-2 text-small text-muted-foreground">{{ s.url }}</span>
             </button>
-            <span v-if="s.id === state.shown" class="text-small text-muted-foreground">Showing</span>
+            <span v-if="s.id === state?.shown" class="text-small text-muted-foreground">Showing</span>
             <Button v-if="s.id !== 'local'" variant="ghost" size="xs" :aria-label="`Remove ${s.name}`" @click="ask('remove', { id: s.id })">Remove</Button>
           </li>
         </ul>

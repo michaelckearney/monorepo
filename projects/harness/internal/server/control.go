@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"log"
+	"net/http"
 	"regexp"
 	"slices"
 	"sort"
