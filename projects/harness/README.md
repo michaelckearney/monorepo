@@ -65,6 +65,7 @@ the Spark its name on the tailnet, where Tailscale serves the harness (the
 dgx-spark repo's `harness` role sets that up). The picker switches between
 them; switching to a server stops the harness on this computer, and keeps
 its data.
+
 The app has four pages:
 
 - **Home**: what the bots are doing and what needs you. Its item panel has
