@@ -98,6 +98,7 @@ func run(t *testing.T, dir string, name string, args ...string) {
 
 func write(t *testing.T, dir, name, text string) {
 	t.Helper()
+	os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +123,38 @@ func TestCommitAfterMainMergedIn(t *testing.T) {
 	}
 	if !r.branchHas("feature.txt") || !r.branchHas("other.txt") {
 		t.Fatal("the branch should have both the implementer's commit and main's")
+	}
+}
+
+// TestCommitMergeOfAnotherProject: merging main brings in another
+// project's changes, which the commit of the merge keeps; a change of the
+// bot's own to that project is still refused.
+func TestCommitMergeOfAnotherProject(t *testing.T) {
+	r := newRace(t)
+	r.it.Projects = []string{"harness"}
+	sess := r.session()
+	write(t, sess.Clone, "projects/harness/a.txt", "mine\n")
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "feat: a"}}); err != nil {
+		t.Fatalf("first commit: %v", err)
+	}
+	r.moveMain("projects/harbor/b.txt")
+	r.moveMain("projects/harness/a.txt")
+	files, err := r.s.syncClone(r.ctx, sess)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("sync should leave a conflict in a.txt: %v %v", files, err)
+	}
+	write(t, sess.Clone, "projects/harness/a.txt", "both\n")
+
+	write(t, sess.Clone, "projects/harbor/b.txt", "changed\n")
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "fix: merge"}}); err == nil || !strings.Contains(err.Error(), "harbor project") {
+		t.Fatalf("a change to harbor should be refused, got %v", err)
+	}
+	write(t, sess.Clone, "projects/harbor/b.txt", "projects/harbor/b.txt\n")
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "fix: merge"}}); err != nil {
+		t.Fatalf("the merge should commit: %v", err)
+	}
+	if !r.branchHas("projects/harbor/b.txt") {
+		t.Fatal("the branch should have main's harbor change")
 	}
 }
 
