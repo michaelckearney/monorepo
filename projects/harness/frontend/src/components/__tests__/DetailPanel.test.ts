@@ -75,12 +75,12 @@ describe("running a branch", () => {
     vi.useFakeTimers();
     const w = mount(DetailPanel, { props: { task: task(), projects: projects(), tab: "pr" } });
     await flushPromises();
-    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History"]);
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "Prompt", "History"]);
 
     await w.findAll("button").find((b) => b.text() === "Run")!.trigger("click");
     await flushPromises();
     expect(w.emitted("update:tab")?.[0]).toEqual(["logs"]);
-    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History", "Logs"]);
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "Prompt", "History", "Logs"]);
 
     // The parent keeps the picked tab, as App.vue's v-model does.
     await w.setProps({ tab: "logs" });
@@ -92,7 +92,7 @@ describe("running a branch", () => {
     await vi.advanceTimersByTimeAsync(700);
     await flushPromises();
     vi.useRealTimers();
-    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History", "Logs"]);
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "Prompt", "History", "Logs"]);
     expect(w.find(".rs").text()).toBe("ok");
     expect(w.find(".tabbody .rout").text()).toContain("building the app");
   });
@@ -109,7 +109,7 @@ describe("running a branch", () => {
     await w.setProps({ task: { ...task(), id: "item-93", num: 93 } });
     await flushPromises();
     vi.useRealTimers();
-    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "History"]);
+    expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(["Issue", "PR", "Prompt", "History"]);
     // Not a blank body: the issue tab shows.
     expect(w.find(".tabbody .state").exists()).toBe(true);
   });

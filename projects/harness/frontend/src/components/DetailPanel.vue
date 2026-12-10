@@ -16,8 +16,9 @@ defineEmits<{ close: [] }>();
 // The tab you last picked, kept as you move between items. Anything but a
 // work item has only its history. Logs is there only while this item has a
 // run, so another item falls back to the issue.
-const tab = defineModel<"issue" | "pr" | "history" | "logs">("tab", { required: true });
+const tab = defineModel<"issue" | "pr" | "prompt" | "history" | "logs">("tab", { required: true });
 const isItem = computed(() => props.task.kind === "item");
+const run = ref<Run | null>(null);
 const shown = computed(() => {
   if (!isItem.value) return "history";
   return tab.value === "logs" && !run.value ? "issue" : tab.value;
@@ -53,6 +54,24 @@ watch(
   { immediate: true },
 );
 const pr = computed(() => item.value?.pr ?? null);
+
+// The prompt the implementer would get on the item's next turn, with
+// repo.yaml from main or from a branch you name, such as the item's own.
+const promptBranch = ref("main");
+const promptText = ref("");
+const promptError = ref("");
+async function loadPrompt() {
+  if (!isItem.value || shown.value !== "prompt") return;
+  promptError.value = "";
+  try {
+    promptText.value = await Harness.Preview(props.task.num ?? 0, promptBranch.value.trim());
+  } catch (e) {
+    promptText.value = "";
+    promptError.value = String(e instanceof Error ? e.message : e);
+  }
+}
+watch(() => `${props.task.num}|${shown.value}`, loadPrompt, { immediate: true });
+const roleName = (r: string) => ({ user: "Told", agent: "Said", tool: "Tool answered" })[r] ?? r;
 
 // Running the item's branch on your computer: a project of the item's, or
 // any project when it names none, in one of its run modes. The harness
@@ -93,7 +112,6 @@ watch(
   { immediate: true },
 );
 watch(() => `${runnable.value.map((p) => p.name).join()}|${project.value}|${modes.value.join()}`, keepPicks);
-const run = ref<Run | null>(null);
 const runError = ref("");
 const starting = ref(false);
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -175,6 +193,7 @@ const toggle = (i: number) => {
       <template v-if="isItem">
         <button role="tab" :aria-selected="shown === 'issue'" :class="{ on: shown === 'issue' }" @click="tab = 'issue'">Issue</button>
         <button role="tab" :aria-selected="shown === 'pr'" :class="{ on: shown === 'pr' }" @click="tab = 'pr'">PR</button>
+        <button role="tab" :aria-selected="shown === 'prompt'" :class="{ on: shown === 'prompt' }" @click="tab = 'prompt'">Prompt</button>
       </template>
       <button role="tab" :aria-selected="shown === 'history'" :class="{ on: shown === 'history' }" @click="tab = 'history'">History</button>
       <button v-if="isItem && run" role="tab" :aria-selected="shown === 'logs'" :class="{ on: shown === 'logs' }" @click="tab = 'logs'">Logs</button>
@@ -182,6 +201,17 @@ const toggle = (i: number) => {
 
     <div :key="shown" class="tabbody">
       <pre v-if="shown === 'logs' && run" class="rout">{{ run.output }}</pre>
+
+      <template v-else-if="shown === 'prompt'">
+        <form class="runbar" @submit.prevent="loadPrompt">
+          <label class="rs" for="pbranch">repo.yaml from</label>
+          <input id="pbranch" v-model="promptBranch" class="sel" :placeholder="task.branch ?? 'main'" spellcheck="false" />
+          <Button size="sm" variant="outline" type="submit">Show</Button>
+          <Button v-if="task.branch && promptBranch !== task.branch" size="sm" variant="ghost" type="button" @click="promptBranch = task.branch!; loadPrompt()">The item's branch</Button>
+        </form>
+        <div v-if="promptError" class="rerr">{{ promptError }}</div>
+        <pre v-else class="rout prompt">{{ promptText || "Loading…" }}</pre>
+      </template>
 
       <div v-else-if="shown !== 'history' && itemError" class="rerr">{{ itemError }}</div>
       <div v-else-if="shown !== 'history' && !item" class="quiet">Loading…</div>
@@ -214,6 +244,15 @@ const toggle = (i: number) => {
                 <ul class="calls">
                   <li v-for="(c, j) in h.detail.calls" :key="j"><b>{{ c[0] }}</b> {{ c[1] }}</li>
                 </ul>
+              </template>
+              <template v-if="h.detail.turns?.length">
+                <div class="lab">Conversation · {{ h.detail.turns.length }} turns</div>
+                <ol class="turns">
+                  <li v-for="(u, j) in h.detail.turns" :key="j" :class="'r-' + u.role">
+                    <span class="rl">{{ u.tool ? `Called ${u.tool}` : roleName(u.role) }}</span>
+                    <pre>{{ u.tool ? u.input : u.role === "tool" ? u.output : u.text }}</pre>
+                  </li>
+                </ol>
               </template>
               <template v-if="h.detail.output">
                 <div class="lab">Output</div>
@@ -350,6 +389,26 @@ const toggle = (i: number) => {
   text-transform: uppercase;
   color: var(--muted-foreground);
   margin: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 1);
+}
+.prompt {
+  max-height: none;
+}
+.turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.turns .rl {
+  font-size: var(--text-caption);
+  font-weight: 650;
+  color: var(--muted-foreground);
+}
+.turns .r-agent .rl {
+  color: var(--impl);
+}
+.turns pre {
+  max-height: 240px;
+  overflow: auto;
 }
 .calls {
   list-style: none;

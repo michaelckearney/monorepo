@@ -18,25 +18,26 @@ import (
 	"strings"
 )
 
-// release releases each project that changed since its last release: a
+// Release releases each project that changed since its last release: a
 // change under projects/<name>/ or under framework/, which every project
 // builds on. The titles of the PRs that changed it, which are its squash
 // commits' subjects, choose the version: fix: and the rest a patch, feat:
 // a minor, and feat!: or any type with ! a major. It is tagged
 // <name>/v<x.y.z>, with what the project's build command made, built in
-// the image. The harness's major version is repo.yaml's version, so a !
-// there is a minor. It runs on main after the tests pass.
-func release(ctx context.Context, image, cache, repo, token string) error {
-	head, err := git("rev-parse", "HEAD")
+// the image, and published by pub. The harness's major version is
+// repo.yaml's version, so a ! there is a minor. It runs on main after the
+// tests pass, in the checkout at root, which has the repo's tags.
+func Release(ctx context.Context, root, image, cache string, pub Publisher, out io.Writer) error {
+	head, err := git(root, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
-	paths, _ := filepath.Glob(filepath.Join("projects", "*", "project.yaml"))
+	paths, _ := filepath.Glob(filepath.Join(root, "projects", "*", "project.yaml"))
 	var failed []string
 	for _, path := range paths {
 		name := filepath.Base(filepath.Dir(path))
-		if err := releaseProject(ctx, image, cache, repo, token, head, name); err != nil {
-			fmt.Fprintf(os.Stderr, "harness ci: releasing %s: %v\n", name, err)
+		if err := releaseProject(ctx, root, image, cache, pub, head, name, out); err != nil {
+			fmt.Fprintf(out, "harness ci: releasing %s: %v\n", name, err)
 			failed = append(failed, name)
 		}
 	}
@@ -46,43 +47,50 @@ func release(ctx context.Context, image, cache, repo, token string) error {
 	return nil
 }
 
-func releaseProject(ctx context.Context, image, cache, repo, token, head, name string) error {
-	p, err := project(name)
+// Publisher makes a release: it tags head and keeps its assets, which are
+// named by what they are released as, with their paths.
+type Publisher interface {
+	Publish(ctx context.Context, tag, head, notes string, assets map[string]string) error
+	// Env is what a project's build is told about where it is released,
+	// such as GITHUB_REPOSITORY, where a desktop app looks for its next
+	// version.
+	Env() []string
+}
+
+func releaseProject(ctx context.Context, root, image, cache string, pub Publisher, head, name string, out io.Writer) error {
+	p, err := project(root, name)
 	if err != nil {
 		return err
 	}
 	if p.Build == nil {
 		return nil
 	}
-	last := lastTag(name)
+	last := lastTag(root, name)
 	if last != "" {
-		if _, err := git("diff", "--quiet", last, head, "--", "projects/"+name, "framework"); err == nil {
-			fmt.Printf("%s: no change since %s\n", name, last)
+		if _, err := git(root, "diff", "--quiet", last, head, "--", "projects/"+name, "framework"); err == nil {
+			fmt.Fprintf(out, "%s: no change since %s\n", name, last)
 			return nil
 		}
 	}
 	repoMajor := -1
 	if name == "harness" {
-		if repoMajor, err = repoVersion(); err != nil {
+		if repoMajor, err = repoVersion(root); err != nil {
 			return err
 		}
 	}
-	version := next(last, name, repoMajor, bump(subjects(last, head, name)))
+	version := next(last, name, repoMajor, bump(subjects(root, last, head, name)))
 	tag := name + "/" + version
-	fmt.Printf("%s: releasing %s\n", name, tag)
+	fmt.Fprintf(out, "%s: releasing %s\n", name, tag)
 
-	root, _ := os.Getwd()
 	result := filepath.Join(root, ".release-"+name+".json")
 	defer os.Remove(result)
-	// GITHUB_REPOSITORY is where a desktop app built here looks for its
-	// next version.
-	env := []string{"HARNESS_VERSION=" + version, "HARNESS_RESULT=" + result, "GITHUB_REPOSITORY=" + repo}
-	if err := inImage(ctx, image, cache, name, p.Build.Command, env); err != nil {
+	env := append([]string{"HARNESS_VERSION=" + version, "HARNESS_RESULT=" + result}, pub.Env()...)
+	if err := inImage(ctx, root, image, cache, name, p.Build.Command, env, out); err != nil {
 		return err
 	}
 	assets := map[string]string{} // released name: path
 	for _, a := range p.Build.Artifacts {
-		assets[a.Target] = filepath.Join("projects", name, a.Source)
+		assets[a.Target] = filepath.Join(root, "projects", name, a.Source)
 	}
 	if data, err := os.ReadFile(result); err == nil {
 		var r struct {
@@ -90,7 +98,7 @@ func releaseProject(ctx context.Context, image, cache, repo, token, head, name s
 		}
 		json.Unmarshal(data, &r)
 		for _, a := range r.Artifacts {
-			assets[filepath.Base(a)] = filepath.Join("projects", name, a)
+			assets[filepath.Base(a)] = filepath.Join(root, "projects", name, a)
 		}
 	}
 	if len(assets) == 0 {
@@ -102,8 +110,8 @@ func releaseProject(ctx context.Context, image, cache, repo, token, head, name s
 		return err
 	}
 	assets["SHA256SUMS"] = sums
-	notes := changes(last, head, name)
-	return publish(ctx, repo, token, tag, head, notes, assets)
+	notes := changes(root, last, head, name)
+	return pub.Publish(ctx, tag, head, notes, assets)
 }
 
 // writeSums writes the shasum -a 256 listing of the release's assets, by
@@ -132,8 +140,8 @@ func writeSums(path string, assets map[string]string) error {
 }
 
 // lastTag is the project's newest release tag, or "".
-func lastTag(name string) string {
-	out, _ := git("tag", "--list", name+"/v*")
+func lastTag(root, name string) string {
+	out, _ := git(root, "tag", "--list", name+"/v*")
 	best := ""
 	for _, t := range strings.Fields(out) {
 		if semver(strings.TrimPrefix(t, name+"/")) != nil && (best == "" || slices.Compare(semver(strings.TrimPrefix(t, name+"/")), semver(strings.TrimPrefix(best, name+"/"))) > 0) {
@@ -199,8 +207,8 @@ func semver(v string) []int {
 	return out
 }
 
-func repoVersion() (int, error) {
-	data, err := os.ReadFile("repo.yaml")
+func repoVersion(root string) (int, error) {
+	data, err := os.ReadFile(filepath.Join(root, "repo.yaml"))
 	if err != nil {
 		return 0, err
 	}
@@ -212,33 +220,43 @@ func repoVersion() (int, error) {
 }
 
 // subjects are the subjects of the commits the release adds, newest first.
-func subjects(last, head, name string) []string {
+func subjects(root, last, head, name string) []string {
 	rng := head
 	if last != "" {
 		rng = last + ".." + head
 	}
-	out, _ := git("log", "--format=%s", rng, "--", "projects/"+name, "framework")
+	out, _ := git(root, "log", "--format=%s", rng, "--", "projects/"+name, "framework")
 	return strings.Split(strings.TrimSpace(out), "\n")
 }
 
 // changes is the release's notes: the subjects of the commits it adds.
-func changes(last, head, name string) string {
+func changes(root, last, head, name string) string {
 	rng := head
 	if last != "" {
 		rng = last + ".." + head
 	}
-	out, _ := git("log", "--format=- %s", rng, "--", "projects/"+name, "framework")
+	out, _ := git(root, "log", "--format=- %s", rng, "--", "projects/"+name, "framework")
 	return strings.TrimSpace(out)
 }
 
-func git(args ...string) (string, error) {
-	out, err := exec.Command("git", args...).Output()
+func git(root string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
 
-// publish makes the GitHub release, which tags head, and uploads its
+// GitHub publishes releases on GitHub, for Repo, with Token.
+type GitHub struct{ Repo, Token string }
+
+// Env tells the build where it is released: a desktop app built here looks
+// for its next version in GITHUB_REPOSITORY's releases.
+func (g GitHub) Env() []string { return []string{"GITHUB_REPOSITORY=" + g.Repo} }
+
+// Publish makes the GitHub release, which tags head, and uploads its
 // assets.
-func publish(ctx context.Context, repo, token, tag, head, notes string, assets map[string]string) error {
+func (g GitHub) Publish(ctx context.Context, tag, head, notes string, assets map[string]string) error {
+	repo, token := g.Repo, g.Token
 	body, _ := json.Marshal(map[string]any{"tag_name": tag, "target_commitish": head, "name": tag, "body": notes, "make_latest": "false"})
 	var rel struct {
 		ID int64 `json:"id"`

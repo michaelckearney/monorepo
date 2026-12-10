@@ -2,6 +2,8 @@
 // desktop app reads.
 package api
 
+import "time"
+
 // State is GET /api/state: everything the desktop app shows.
 type State struct {
 	Repo     string            `json:"repo"`
@@ -11,6 +13,19 @@ type State struct {
 	Projects []Project         `json:"projects"`
 	// Started is when this harness process started, so a restart shows.
 	Started string `json:"started"`
+	// Platforms is where each part is: messaging, issues, git.
+	Platforms map[string]Platform `json:"platforms"`
+	// Needs is what queued work waits for that this machine lacks: docker,
+	// or an agent to sign in to, such as claude-code.
+	Needs []string `json:"needs"`
+}
+
+// Platform is where one part is: on the built-in platform, which the app's
+// page for it shows, or on a third party's, at URL, which it links to.
+type Platform struct {
+	Name    string `json:"name"` // builtin, discord, slack, github
+	Builtin bool   `json:"builtin"`
+	URL     string `json:"url,omitempty"`
 }
 
 // Feed is one event on a platform, newest last.
@@ -94,7 +109,8 @@ type Hist struct {
 }
 
 // Detail is a session's record: what it was given, the harness commands it
-// called, and what it printed.
+// called, what it printed, and every turn of its conversation, from the
+// agent's own session files.
 type Detail struct {
 	Session  string      `json:"session"`
 	Bot      string      `json:"bot"`
@@ -103,8 +119,21 @@ type Detail struct {
 	Prompt   string      `json:"prompt,omitempty"`
 	Calls    [][2]string `json:"calls,omitempty"`
 	Output   string      `json:"output,omitempty"`
+	Turns    []Turn      `json:"turns,omitempty"`
 	Provider int         `json:"provider"` // requests through the provider proxy
 	Result   string      `json:"result"`   // ok, or what went wrong
+}
+
+// Turn is one step of an agent's conversation, the same for every agent:
+// what it was told (user), what it said (agent), a tool it called (agent,
+// with Tool and Input), or what the tool answered (tool, with Output).
+type Turn struct {
+	Role   string    `json:"role"` // user, agent, tool
+	Text   string    `json:"text,omitempty"`
+	Tool   string    `json:"tool,omitempty"`
+	Input  string    `json:"input,omitempty"` // JSON
+	Output string    `json:"output,omitempty"`
+	Time   time.Time `json:"time"`
 }
 
 // Item is GET /api/items/{n}: a work item's issue and pull request, as the

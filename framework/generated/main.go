@@ -37,9 +37,6 @@ type App struct {
 	Menus    []Submenu
 	// UI is the app's built frontend, and ShellUI the shell's.
 	UI, ShellUI fs.FS
-	// Local is whether the desktop app may run the server on this
-	// computer.
-	Local bool
 	// Services is the backend's Services; Routes and Command its own
 	// routes and commands, if it has them.
 	Services func() []application.Service
@@ -50,7 +47,7 @@ type App struct {
 // Main runs the app as its arguments say:
 //
 //	<app>          the desktop app: the shell, and the server on this
-//	               computer if you choose it
+//	               computer while it is shown
 //	<app> serve    the server alone, headless, with no token
 //	<app> <other>  the backend's own Command, if it has one
 func Main(a App) {
@@ -83,7 +80,7 @@ func Main(a App) {
 	}
 	shell.Run(shell.Options{
 		Name: a.Name, ID: a.ID, Title: Title(a.Title), Width: a.Width, Height: a.Height, Icon: a.Icon,
-		Settings: a.Settings, Menus: a.Menus, UI: a.ShellUI, Local: a.Local,
+		Settings: a.Settings, Menus: a.Menus, UI: a.ShellUI,
 	})
 }
 
