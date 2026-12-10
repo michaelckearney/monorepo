@@ -237,22 +237,31 @@ func Emit(name string, data any) { EmitLatest("", name, data) }
 // EmitLatest sends an event to every page, in place of the one with the
 // same key that has not gone out yet. An empty key replaces nothing.
 func EmitLatest(key, name string, data any) {
-	if current == nil {
+	cur := running()
+	if cur == nil {
 		return
 	}
 	b := encodeEvent(name, data)
-	current.each(func(c *conn) { c.send(key, b) })
+	cur.each(func(c *conn) { c.send(key, b) })
 }
 
 // EmitTo sends an event to one page, by its client.
 func EmitTo(client, name string, data any) {
-	if current == nil {
+	cur := running()
+	if cur == nil {
 		return
 	}
-	current.mu.Lock()
-	c := current.clients[client]
-	current.mu.Unlock()
+	cur.mu.Lock()
+	c := cur.clients[client]
+	cur.mu.Unlock()
 	if c != nil {
 		c.send("", encodeEvent(name, data))
 	}
+}
+
+// running is the server, if it is running.
+func running() *Server {
+	currentMu.Lock()
+	defer currentMu.Unlock()
+	return current
 }

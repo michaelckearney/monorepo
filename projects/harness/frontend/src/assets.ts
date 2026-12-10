@@ -3,13 +3,13 @@ import { Harness } from "@backend";
 
 // Images in issues and pull requests. The Git platform's own files, such
 // as attached screenshots, need its token, which only the harness holds,
-// so they come through it as data: URLs. Any other image loads from where
-// it is.
+// so they come through it as data: URLs: so do the built-in platform's,
+// harness:raw/<branch>/<path>. Any other image loads from where it is.
 const loaded = reactive(new Map<string, string | null | undefined>());
 
 /** What Markdown shows an image from: null while it loads, undefined to load it from its own src. */
 export function image(src: string): string | null | undefined {
-  if (!/^https?:\/\//.test(src)) {
+  if (!/^(https?:\/\/|harness:)/.test(src)) {
     return undefined;
   }
   if (!loaded.has(src)) {

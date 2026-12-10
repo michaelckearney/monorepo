@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 )
 
 type Mount struct {
@@ -37,6 +38,20 @@ type Spec struct {
 type Runtime struct {
 	Bin string // docker or podman
 }
+
+// DefaultDockerfile is the environment image of a repository that has no
+// Dockerfile at its root: a plain Debian with git, for the agents, which
+// the harness mounts into each session.
+var DefaultDockerfile = []byte(`# The harness's default environment image, for a repository with no
+# Dockerfile of its own. Add a Dockerfile at the repository's root, with
+# what its projects need to build and test, to use that instead.
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep \
+ && rm -rf /var/lib/apt/lists/*
+ENV HOME=/home/harness
+RUN mkdir -p /home/harness && chmod 777 /home/harness
+`)
 
 // Tag is the session image's tag: the first 12 hex digits of the
 // Dockerfile's SHA-256. CI tags the image it pushes the same way, so a
@@ -134,6 +149,13 @@ func (r Runtime) Stop(name string) {
 
 // Gateway is the address containers reach the host at, on Linux, where the
 // harness must listen for them: the default bridge network's gateway.
+// Ready is whether the container runtime answers.
+func (r Runtime) Ready(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, r.Bin, "version").Run() == nil
+}
+
 // Docker Desktop forwards host.docker.internal to the host's loopback, so
 // there it is "".
 func (r Runtime) Gateway() (string, error) {

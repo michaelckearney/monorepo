@@ -3,6 +3,8 @@ package agent
 import (
 	"net/http"
 	"strconv"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
 
 // mock is the fixture's mock agent. It asks its provider, the fixture's
@@ -47,6 +49,11 @@ func (mock) Usage(h http.Header) (int, bool) {
 }
 
 func (mock) UsagePath() string { return "/usage" }
+
+// Transcript is empty: the mock agent keeps no sessions.
+func (mock) Transcript(string) ([]api.Turn, error) { return nil, nil }
+
+func (mock) Seed(string, string, []api.Turn) error { return nil }
 
 // EnableMock makes the mock agent one this harness knows. The fixture calls
 // it before it starts its harness; nothing else does.

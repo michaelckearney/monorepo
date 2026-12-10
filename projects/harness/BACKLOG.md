@@ -10,8 +10,6 @@ michaelckearney/monorepo. Newest last within each section.
   the Spark, such as Tailscale Funnel, which is off for the tailnet: turning
   it on is a step in the Tailscale admin console. The webhook parser was
   removed with the switch to polling; it is in git history.
-- **A fake Discord in the fixture.** The story runs on the fake Slack, so the
-  Discord adapter is tested only by its unit tests and on the Spark.
 - **Discord search.** Bots can't use Discord's search API, so `harness search`
   looks through each channel's recent messages and their active threads
   only.
@@ -28,8 +26,12 @@ michaelckearney/monorepo. Newest last within each section.
   request that reports the subscription's usage, so the harness only learns
   it from a session's replies.
 
-## Running it
+- **Falling back to another agent when usage runs out.** Discovery and chat
+  run on Claude Code alone. Falling back to opencode when Claude's usage is
+  low needs a way to measure the usage left first: see the item above.
 
-- **The desktop app against the Spark.** The app only runs in dev mode, on
-  the fixture. A prod mode would read the Spark's harness over the tailnet,
-  which needs the REST API to listen there and say who may read it.
+## The built-in platform
+
+- **Moving to GitHub.** Moving a harness from the built-in platform to
+  GitHub brings the git history, not the issues, pull requests or
+  messages.

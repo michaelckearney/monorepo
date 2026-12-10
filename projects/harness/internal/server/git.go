@@ -20,7 +20,9 @@ func (s *Server) gitIn(ctx context.Context, dir string, auth bool, args ...strin
 		if err != nil {
 			return "", err
 		}
-		args = append([]string{"-c", "http.extraHeader=" + h}, args...)
+		if h != "" {
+			args = append([]string{"-c", "http.extraHeader=" + h}, args...)
+		}
 	}
 	args = append([]string{"-c", "user.name=harness", "-c", "user.email=harness@localhost", "-c", "init.defaultBranch=main"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)

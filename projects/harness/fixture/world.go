@@ -2,13 +2,15 @@ package fixture
 
 import (
 	"encoding/json"
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
 
-// world is the world log: everything that happens outside the harness, in
-// order, from every fake site. It is what the story page shows beside the
-// story, so you can check what the harness did with what happened.
+// world is the world log: what you did on the platform, what the bots
+// asked the fake provider, and the harness's starts, in order. It is what
+// the story page shows beside the story; the app's pages show the rest.
 type world struct {
 	mu      sync.Mutex
 	entries []Entry
@@ -18,8 +20,8 @@ type world struct {
 type Entry struct {
 	ID    int    `json:"id"`
 	Time  string `json:"time"`
-	Site  string `json:"site"`  // slack, github, git, ci, provider, you, harness
-	Actor string `json:"actor"` // who did it: alex, harness, ci, a bot
+	Site  string `json:"site"`  // you, provider, harness, story
+	Actor string `json:"actor"` // who did it: you, harness, a bot
 	Text  string `json:"text"`
 	Raw   string `json:"raw,omitempty"` // the payload, for a closer look
 	Ref   string `json:"ref,omitempty"` // what it is about, such as gh-3
@@ -53,4 +55,14 @@ func (w *world) since(id int) []Entry {
 		return []Entry{}
 	}
 	return append([]Entry(nil), w.entries[id:]...)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return l
 }

@@ -4,6 +4,7 @@
 package ci
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
@@ -51,14 +53,22 @@ func Run(ctx context.Context, args []string) int {
 	if fs.Parse(args[min(1, len(args)):]) != nil || (verb != "projects" && (*image == "" || *cache == "")) {
 		verb = ""
 	}
-	var err error
+	root, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "harness ci:", err)
+		return 1
+	}
 	switch {
 	case verb == "projects" && fs.NArg() == 0:
-		err = projects(*base)
+		var pick []string
+		if pick, err = Projects(root, *base); err == nil {
+			data, _ := json.Marshal(pick)
+			fmt.Println(string(data))
+		}
 	case verb == "test" && fs.NArg() == 1:
-		err = test(ctx, *image, *cache, fs.Arg(0))
+		err = Test(ctx, root, *image, *cache, fs.Arg(0), os.Stdout)
 	case verb == "release" && fs.NArg() == 0 && *repo != "" && os.Getenv("GITHUB_TOKEN") != "":
-		err = release(ctx, *image, *cache, *repo, os.Getenv("GITHUB_TOKEN"))
+		err = Release(ctx, root, *image, *cache, GitHub{Repo: *repo, Token: os.Getenv("GITHUB_TOKEN")}, os.Stdout)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return 2
@@ -73,28 +83,26 @@ func Run(ctx context.Context, args []string) int {
 // sock is the Docker daemon's socket.
 const sock = "/var/run/docker.sock"
 
-// test runs the project's test command in the image.
-func test(ctx context.Context, image, cache, name string) error {
-	p, err := project(name)
+// Test runs the project's test command, in the checkout at root, in the
+// image. What it prints goes to out.
+func Test(ctx context.Context, root, image, cache, name string, out io.Writer) error {
+	p, err := project(root, name)
 	if err != nil {
 		return err
 	}
 	if p.Test == nil {
-		fmt.Printf("%s has no test command\n", name)
+		fmt.Fprintf(out, "%s has no test command\n", name)
 		return nil
 	}
-	return inImage(ctx, image, cache, name, p.Test.Command, nil)
+	return inImage(ctx, root, image, cache, name, p.Test.Command, nil, out)
 }
 
 // inImage runs a project.yaml command in the project's folder, in the
 // image. The container shares the host's network, /tmp and Docker, and
 // sees the checkout at the same path, so a project's tests can start
 // containers of their own, as the harness's story does.
-func inImage(ctx context.Context, image, cache, name, command string, env []string) error {
-	root, err := os.Getwd()
-	if err != nil {
-		return err
-	}
+func inImage(ctx context.Context, root, image, cache, name, command string, env []string, out io.Writer) error {
+	var err error
 	if cache, err = filepath.Abs(cache); err != nil {
 		return err
 	}
@@ -106,8 +114,11 @@ func inImage(ctx context.Context, image, cache, name, command string, env []stri
 	if err != nil {
 		return err
 	}
-	// It runs as this user, who owns the checkout, and may use Docker.
-	args := []string{"run", "--rm", "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+	// It runs as this user, who owns the checkout, and may use Docker. It
+	// has a name, so that when ctx ends it is removed: ending the docker
+	// command alone leaves the container running.
+	cname := fmt.Sprintf("harness-ci-%d-%d", os.Getpid(), time.Now().UnixNano())
+	args := []string{"run", "--rm", "--name", cname, "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", root + ":" + root, "-v", "/tmp:/tmp", "-v", sock + ":" + sock,
 		"-w", filepath.Join(root, "projects", name)}
 	if gid, ok := groupOf(sock); ok {
@@ -125,41 +136,41 @@ func inImage(ctx context.Context, image, cache, name, command string, env []stri
 	}
 	args = append(args, image, "sh", "-c", command)
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			exec.Command("docker", "rm", "-f", cname).Run()
+		}
 		return fmt.Errorf("%s: %s: %w", name, command, err)
 	}
 	return nil
 }
 
-func project(name string) (*config.Project, error) {
-	raw, err := os.ReadFile(filepath.Join("projects", name, "project.yaml"))
+func project(root, name string) (*config.Project, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "projects", name, "project.yaml"))
 	if err != nil {
 		return nil, fmt.Errorf("no project %s here: %w", name, err)
 	}
 	return config.ParseProject(name, raw)
 }
 
-// projects prints the projects to test, as a JSON list: those a change
-// since base touches, when every file it changes is in a project, and
-// otherwise every project.
-func projects(base string) error {
-	paths, _ := filepath.Glob(filepath.Join("projects", "*", "project.yaml"))
-	var all []string
+// Projects is the projects to test, in the checkout at root: those a
+// change since base touches, when every file it changes is in a project,
+// and otherwise every project.
+func Projects(root, base string) ([]string, error) {
+	paths, _ := filepath.Glob(filepath.Join(root, "projects", "*", "project.yaml"))
+	all := []string{}
 	for _, p := range paths {
 		all = append(all, filepath.Base(filepath.Dir(p)))
 	}
-	pick := all
-	if base != "" {
-		out, err := git("diff", "--name-only", base+"...HEAD")
-		if err != nil {
-			return fmt.Errorf("git diff %s...HEAD: %w", base, err)
-		}
-		pick = changed(strings.Fields(out), all)
+	if base == "" {
+		return all, nil
 	}
-	data, _ := json.Marshal(pick)
-	fmt.Println(string(data))
-	return nil
+	out, err := git(root, "diff", "--name-only", base+"...HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s...HEAD: %w", base, err)
+	}
+	return changed(strings.Fields(out), all), nil
 }
 
 // changed is the projects files are in, or every project when a file is
@@ -180,4 +191,24 @@ func changed(files, all []string) []string {
 		return all
 	}
 	return out
+}
+
+// BuildImage builds the environment image from a Dockerfile, with no
+// context, as image, unless it is there already: what CI on GitHub does in
+// its own steps, and the built-in CI with this. The classic builder uses a
+// base image already on this machine as it is; BuildKit asks the registry
+// first, so it could not build offline.
+func BuildImage(ctx context.Context, image string, dockerfile []byte, out io.Writer) error {
+	if exec.CommandContext(ctx, "docker", "image", "inspect", image).Run() == nil {
+		return nil
+	}
+	fmt.Fprintf(out, "building %s\n", image)
+	cmd := exec.CommandContext(ctx, "docker", "build", "-q", "-t", image, "-")
+	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
+	cmd.Stdin = bytes.NewReader(dockerfile)
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("building %s: %w", image, err)
+	}
+	return nil
 }
