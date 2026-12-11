@@ -16,6 +16,9 @@ bots:
       harness tool test -lint -unit
       The e2e tests run here too, but take minutes; run them when you
       change what a user sees: harness tool test -e2e
+      A change a user can see is recorded as evidence, with harness tool
+      record, and its screenshots go under ## Screenshots in your summary:
+      framework/AGENTS.md says how, under Evidence.
   coordinator:
     agents: [claude-code]
   # Discovery opens items for improvements no one asked for, at a lower

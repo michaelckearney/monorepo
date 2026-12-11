@@ -6,7 +6,8 @@
 // the newest release of the runtime under that major, harness/v<major>.*,
 // downloaded from the repo's releases and checked against GitHub's SHA-256
 // for it. While the runtime serves, the launcher looks for a newer release
-// every few minutes; it switches once no session is running. A runtime
+// every few minutes. When there is one, it tells the runtime, which starts
+// no new session, and it switches once the running ones end. A runtime
 // that exits within its first minutes is marked bad and the launcher goes
 // back to the last one that stayed up, so a bad release never stops the
 // bots: revert it on main, and CI releases the revert as the next version.
@@ -165,18 +166,20 @@ func (l *launcher) run(ctx context.Context, v string) (code int, next bool) {
 		case <-check.C:
 			if newer == "" {
 				if n, err := l.newest(ctx); err == nil && n != v && !l.isBad(n) && newerThan(n, v) {
+					if err := l.fetch(ctx, n); err != nil {
+						log.Print(err)
+						continue
+					}
 					newer = n
-					log.Printf("the runtime %s is out; switching once no session is running", n)
+					log.Printf("the runtime %s is out; switching once the sessions running end", n)
+					// The runtime starts no new session from here, so the
+					// running ones end: a busy harness would otherwise
+					// never be idle.
+					cmd.Process.Signal(syscall.SIGUSR1)
 					check.Reset(idleEach)
 				}
 			}
 			if newer != "" && l.idle() {
-				if err := l.fetch(ctx, newer); err != nil {
-					log.Print(err)
-					newer = ""
-					check.Reset(checkEach)
-					continue
-				}
 				cmd.Process.Signal(syscall.SIGTERM)
 				<-exited
 				return 0, true
