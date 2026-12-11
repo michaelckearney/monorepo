@@ -145,7 +145,8 @@ merge to main that changes projects/harness or framework
 harness start (the launcher, on the host)
    ├─ reads version: 1 from repo.yaml on main
    ├─ downloads the newest harness/v1.* runtime, checks its SHA-256, runs it
-   ├─ every 5 minutes: a newer release? switch once no session is running
+   ├─ every 5 minutes: a newer release? download it, tell the runtime to start
+   │  no new session, and switch once the running ones end
    └─ a runtime that exits within 3 minutes is marked bad: back to the last good one
 ```
 
