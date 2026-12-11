@@ -84,6 +84,7 @@ func start(ctx context.Context) error {
 	}
 	started = s
 	ctx, stop := context.WithCancel(ctx)
+	drainOnSignal(ctx, s)
 	done := make(chan struct{})
 	go func() {
 		s.Run(ctx)
