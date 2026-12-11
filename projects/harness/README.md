@@ -85,12 +85,14 @@ The app has four pages:
 
 For a part on GitHub, Discord or Slack, its page links there instead.
 
-**Running a branch.** An item's Pull request tab runs its branch on your
+**Running a branch.** Above an item's tabs, run its branch on your
 computer: pick the project and the mode, then Run. The app asks the
 harness for the branch, so your computer needs no sign-in to GitHub, only
-what the run command uses, such as Docker. It asks you before it runs anything, shows what the run prints,
-and Stop ends it. How the project runs is its `project.yaml`'s `run` (see
-the repo's README).
+what the run command uses, such as Docker. It asks you before it runs
+anything, and Stop ends it. The run opens a **Logs** tab beside the item's
+tabs and streams its output there; the output stays after the run ends.
+How the project runs is its `project.yaml`'s `run` (see the repo's
+README).
 
 The release's `harness-launcher-*` files are the launcher, for a host that
 runs the harness, and `harness-runtime-*` what the launcher runs.
