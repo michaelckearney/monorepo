@@ -677,6 +677,10 @@ func (s *Server) schedule(ctx context.Context) {
 			if t.Item != nil && t.Item.Agent != "" {
 				agents = []string{t.Item.Agent}
 			}
+			if s.draining {
+				t.Why = "waiting for the harness to update"
+				continue
+			}
 			if !s.ready["docker"] {
 				t.Why = "waiting for " + s.host.Containers + ", which sessions run in"
 				need(s.host.Containers)
