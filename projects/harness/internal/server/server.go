@@ -70,6 +70,19 @@ type Server struct {
 	needs []string
 	seq   int
 	wake  chan struct{}
+	// draining is set when a newer runtime waits to take over: no new
+	// session starts, so the running ones end and the launcher switches.
+	draining bool
+}
+
+// Drain starts no new session from now on, so that once the running ones
+// end, the launcher can switch to a newer runtime. Queued tasks stay
+// queued, for the next runtime.
+func (s *Server) Drain() {
+	s.mu.Lock()
+	s.draining = true
+	s.mu.Unlock()
+	s.poke()
 }
 
 // New reads harness.yaml in dir, mirrors the repo, and loads what the last
