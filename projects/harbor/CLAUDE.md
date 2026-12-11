@@ -21,6 +21,7 @@
 - while you work, run only what covers your change: `harness test -unit -run <regexp>` (Go test names and vitest test names), or `harness test <path>...` (a `.test.ts` file, or a folder of Go tests). These pass `-short`, which skips `TestABenchmarkTrial`
 - the unit tests are go test, as a server build, and vitest, in jsdom. the desktop framework generates their configuration into `.desktop/`, so there is no vitest config in the repository to read
 - in a frontend test, there are no Node types, so `import "node:fs"` fails lint. Read a `.vue` or `.ts` file's text with `import.meta.glob(..., { query: "?raw", import: "default", eager: true })`, as `tokens.test.ts` does; `?raw` gives an empty string for a `.css` file
+- a change a person can see in the app is recorded as evidence, as `framework/AGENTS.md` says under Evidence
 
 # RELEASES
 
