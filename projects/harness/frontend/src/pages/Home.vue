@@ -45,7 +45,7 @@ const agents = computed(() => (props.state.agents ?? []).map((a) => ({ ...a, run
 
 const selected = ref<string | null>(null);
 const current = computed(() => tasks.value.find((t: Task) => t.id === selected.value) ?? null);
-const tab = ref<"issue" | "pr" | "prompt" | "history">("issue");
+const tab = ref<"issue" | "pr" | "prompt" | "history" | "logs">("issue");
 
 // The details sidebar's width: drag its left edge; double-click puts it
 // back. This computer remembers it.
