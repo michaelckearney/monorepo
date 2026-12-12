@@ -547,7 +547,7 @@ func (t *tester) vitest(ctx context.Context) bool {
 // e2e runs each mode's tests, in tests/<mode>/, against the app built in
 // that mode, starting from a new data folder. Those tests open WebKit pages
 // with package desktop/e2e, which installs the Playwright driver and WebKit
-// into ~/.desktop the first time. A mode with no tests is not built.
+// into ~/.harness/desktop the first time. A mode with no tests is not built.
 func (t *tester) e2e(ctx context.Context) (string, bool) {
 	var modes []string
 	if t.hasTests() {

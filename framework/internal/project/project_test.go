@@ -87,7 +87,7 @@ func TestLoadErrorsAreOneActionableLine(t *testing.T) {
 		"name: Demo\ndata: /var/demo\n":                           "must start with ~/",
 		"name: Demo\ndata: ~/\n":                                  "must be a folder inside the home folder",
 		"name: Demo\ndata: ~/../x\n":                              "must be a folder inside the home folder",
-		"name: Demo\ndata: ~/.desktop/x\n":                        "where desktop keeps its own files",
+		"name: Demo\ndata: ~/.harness/desktop/x\n":                "where desktop keeps its own files",
 		"name: Demo\ndeps:\n  t:\n    plan9/arm: https://x\n":     "\"plan9/arm\" is not a platform",
 		"name: Demo\ndeps:\n  t:\n    linux/arm64: http://x\n":    "must start with https://",
 		"name: Demo\ndeps:\n  a/b:\n    linux/arm64: https://x\n": "dependency name \"a/b\" is not valid",

@@ -569,7 +569,7 @@ dir := desktop.Dep("jq") // the folder the download was unpacked into
   every platform: `desktop.Dep("jq")` + `/jq`. A `.gz` is decompressed first.
   The file is made executable.
 
-Desktop downloads each file once, into `~/.desktop/deps/`, and the project
+Desktop downloads each file once, into `~/.harness/desktop/deps/`, and the project
 sees it as `.desktop/deps/<name>`. The cache is keyed by each file's sha256,
 not its URL, so worktrees on different versions run side by side, and
 worktrees on the same version share one copy.
@@ -583,11 +583,11 @@ line from `desktop.lock`.
 needs nothing beside it. The first time the app calls `desktop.Dep` for a
 dependency, it unpacks it into its data folder, in `deps/<name>-<hash>/`;
 later calls and later launches reuse that folder. A new version unpacks
-once, and the old one is deleted. The built app never uses `~/.desktop`.
+once, and the old one is deleted. The built app never uses `~/.harness/desktop`.
 
 Embedding needs the file as it was downloaded, which the cache does not keep,
 so the first build after a download fetches it again, checked against
-`desktop.lock`, into `~/.desktop/deps/downloads/`. `harness build` builds for
+`desktop.lock`, into `~/.harness/desktop/deps/downloads/`. `harness build` builds for
 every platform, so it also downloads each platform's file, and records the
 sha256 of any `desktop.lock` does not have yet.
 
@@ -768,7 +768,7 @@ be found again in the replay, and desktop warns when one is used.
 Recording drives the app's server, `<app> serve`, in a browser, as the
 e2e tests do, so the operating system's own menus and file dialogs are not
 part of it. The app starts with a new data folder, which `restart` keeps;
-the replay starts with another. Playwright CLI and its WebKit are installed into `~/.desktop/` on
+the replay starts with another. Playwright CLI and its WebKit are installed into `~/.harness/desktop/` on
 first use; the project gets no new files or packages.
 
 ## `harness test`
@@ -846,7 +846,7 @@ func TestGreeting(t *testing.T) {
   never changes, so a design task or a review can find the pictures again.
   It is light mode only, the scheme every screenshot is pinned to.
 
-The Playwright driver and WebKit are installed into `~/.desktop` the first
+The Playwright driver and WebKit are installed into `~/.harness/desktop` the first
 time. An e2e test can also skip the browser and test the backend's own code
 against something real, such as a test web server: anything too slow or too
 heavy for the unit phase.

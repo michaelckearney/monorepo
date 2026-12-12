@@ -11,6 +11,9 @@
 // that exits within its first minutes is marked bad and the launcher goes
 // back to the last one that stayed up, so a bad release never stops the
 // bots: revert it on main, and CI releases the revert as the next version.
+//
+// It reads ~/.harness/server/harness.yaml, as the runtime does, and keeps
+// the runtimes in that folder too.
 package main
 
 import (
@@ -50,9 +53,8 @@ var (
 // host is what the launcher reads of harness.yaml. It reads leniently:
 // the runtime checks the rest.
 type host struct {
-	Repo    string `yaml:"repo"`
-	Storage string `yaml:"storage"`
-	Port    int    `yaml:"port"`
+	Repo string `yaml:"repo"`
+	Port int    `yaml:"port"`
 }
 
 func main() {
@@ -60,11 +62,16 @@ func main() {
 	log.SetPrefix("harness: ")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	h, err := readHost()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatal(err)
 	}
-	l := &launcher{host: h, dir: filepath.Join(h.Storage, "runtimes")}
+	server := filepath.Join(home, ".harness", "server")
+	h, err := readHost(server)
+	if err != nil {
+		log.Fatal(err)
+	}
+	l := &launcher{host: h, dir: filepath.Join(server, "runtimes")}
 	if err := os.MkdirAll(l.dir, 0o755); err != nil {
 		log.Fatal(err)
 	}
@@ -87,24 +94,24 @@ func main() {
 	}
 }
 
-func readHost() (host, error) {
-	data, err := os.ReadFile("harness.yaml")
+func readHost(dir string) (host, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "harness.yaml"))
 	if err != nil {
-		return host{}, fmt.Errorf("reading harness.yaml in this folder: %w", err)
+		return host{}, fmt.Errorf("reading harness.yaml: %w", err)
 	}
 	var h host
 	if err := yaml.Unmarshal(data, &h); err != nil {
 		return host{}, fmt.Errorf("harness.yaml: %w", err)
 	}
-	if h.Repo == "" || h.Storage == "" {
-		return host{}, fmt.Errorf("harness.yaml: repo and storage are needed")
+	if h.Repo == "" {
+		return host{}, fmt.Errorf("harness.yaml: repo is needed")
 	}
 	return h, nil
 }
 
 type launcher struct {
 	host host
-	dir  string // <storage>/runtimes: one folder per version, and good and bad
+	dir  string // ~/.harness/server/runtimes: one folder per version, and good and bad
 }
 
 func (l *launcher) bin(v string) string { return filepath.Join(l.dir, v, "harness") }

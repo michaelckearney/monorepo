@@ -207,12 +207,14 @@ type Git interface {
 	// returns the new commit on the base.
 	Merge(ctx context.Context, number int, title, sha string) (string, error)
 	// FileURL is the link to a file on a branch, as markdown on the
-	// platform shows it. The harness attaches files by pushing them to a
-	// branch of their own and linking them.
+	// platform shows it.
 	FileURL(branch, path string) string
+	// Attach keeps a file, as dropping it into a comment does, and answers
+	// its link, for markdown on the platform: an image shows as an image,
+	// and a video on a line of its own as a player.
+	Attach(ctx context.Context, name string, data []byte) (string, error)
 	// Download reads a file the platform hosts: one FileURL links to, or
-	// an attachment a person added on the platform. It answers ErrNotOurs
-	// for any other link.
+	// an attachment. It answers ErrNotOurs for any other link.
 	Download(ctx context.Context, link string) (data []byte, contentType string, err error)
 	// Poll is what people did since a time: comments, reviews, and closes.
 	// The control plane reads CI and main for itself.
