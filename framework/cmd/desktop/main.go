@@ -111,6 +111,11 @@ func main() {
 				usageError("harness record stop takes no arguments")
 			}
 			err = record.Stop(ctx, c.project)
+		case c.args[0] == "cut":
+			if len(c.args) != 2 {
+				usageError("harness record cut takes one cut list: harness record cut <file>")
+			}
+			err = record.Cut(ctx, c.project, c.args[1])
 		default:
 			err = record.Do(ctx, c.project, c.args[0], c.args[1:])
 		}
