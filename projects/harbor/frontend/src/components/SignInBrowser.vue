@@ -169,7 +169,7 @@ h2 {
   flex: 1;
   min-height: 0;
   border: 1px solid var(--border);
-  background: white;
+  background: var(--background);
 }
 .problem {
   margin: calc(var(--spacing) * 2) 0 0;
