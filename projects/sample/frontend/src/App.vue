@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The sample's one screen: a to-do list.
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { X } from "lucide-vue-next";
 import { Todos } from "@backend";
 import { Button } from "@ui/components/button";
@@ -10,6 +10,7 @@ type Item = { id: number; text: string; done: boolean };
 
 const items = ref<Item[]>([]);
 const text = ref("");
+const left = computed(() => items.value.filter((item) => !item.done).length);
 
 onMounted(async () => {
   items.value = (await Todos.List()) ?? [];
@@ -29,7 +30,10 @@ async function remove(id: number) {
 
 <template>
   <main class="page">
-    <h1>To-do</h1>
+    <div class="heading">
+      <h1>To-do</h1>
+      <p v-if="items.length" class="count">· {{ left }} left</p>
+    </div>
     <form class="add" @submit.prevent="add">
       <Input v-model="text" aria-label="New item" placeholder="Something to do" />
       <Button type="submit" :disabled="!text.trim()">Add</Button>
@@ -61,6 +65,14 @@ async function remove(id: number) {
 h1 {
   font-size: var(--text-title, 1.25rem);
   font-weight: 600;
+}
+.heading {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--spacing) * 2);
+}
+.count {
+  color: var(--muted-foreground);
 }
 .add {
   display: flex;
