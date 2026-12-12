@@ -9,8 +9,9 @@ func TestShort(t *testing.T) {
 	if text != "The list says **Nothing to do yet**." || len(files) != 1 || files[0] != "https://github.com/user-attachments/assets/v1" {
 		t.Fatalf("short: %q %v", text, files)
 	}
-	_, files = short("## What changes\n\nA label.\n\n## Evidence\n\n![Before](https://x/b.png)\n![After](https://x/a.png)")
-	if len(files) != 1 || files[0] != "https://x/b.png" {
+	// Uploaded images have the same kind of address as videos.
+	_, files = short("## What changes\n\nA label.\n\n## Evidence\n\n![Before](https://github.com/user-attachments/assets/b)\n\n![After](https://github.com/user-attachments/assets/a)")
+	if len(files) != 1 || files[0] != "https://github.com/user-attachments/assets/b" {
 		t.Fatalf("without a video, the first image: %v", files)
 	}
 }
