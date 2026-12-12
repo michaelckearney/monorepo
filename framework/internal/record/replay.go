@@ -80,24 +80,7 @@ func replay(ctx context.Context, p *project.Project, s *state) error {
 	shots := 0
 	for i, st := range s.Steps {
 		o := outcome{step: st, ok: true}
-		switch st.Kind {
-		case "action":
-			if accept, ok := dialogAfter(s.Steps, i); ok {
-				// A dialog has to be answered by a handler set before the
-				// step that opens it; live, the agent answered it after.
-				c.runCode(ctx, fmt.Sprintf("page.once('dialog', d => d.%s());", map[bool]string{true: "accept", false: "dismiss"}[accept]))
-			}
-			if strings.HasPrefix(st.Command, "dialog-") {
-				break // answered by the handler set before the step before it
-			}
-			if r := c.runCode(ctx, st.Code); r.failed {
-				o.ok, o.detail = false, r.errorText()
-			}
-		case "see", "not-see":
-			if r := c.runCode(ctx, check(st.Kind, st.Text)); r.failed {
-				o.ok, o.detail = false, fmt.Sprintf("%q was %s", st.Text, map[string]string{"see": "not on screen", "not-see": "still on screen"}[st.Kind])
-			}
-		case "shot":
+		if st.Kind == "shot" {
 			shots++
 			name := shotName(shots, st.Text)
 			if r := c.run(ctx, "screenshot", "--filename="+filepath.Join(out, name)); r.failed {
@@ -106,13 +89,12 @@ func replay(ctx context.Context, p *project.Project, s *state) error {
 				o.shot = name
 				c.run(ctx, "video-chapter", st.Text, "--duration=1500")
 			}
-		case "restart":
-			stopServer(pid)
-			if pid, err = startServer(p, s.Server, port, dataDir); err != nil {
-				o.ok, o.detail = false, err.Error()
-			} else if r := c.runCode(ctx, "await page.reload();"); r.failed {
-				o.ok, o.detail = false, r.errorText()
-			}
+		} else {
+			o.detail, o.ok = c.play(ctx, s.Steps, i, func() error {
+				stopServer(pid)
+				pid, err = startServer(p, s.Server, port, dataDir)
+				return err
+			})
 		}
 		results = append(results, o)
 		mark := "ok  "
@@ -134,6 +116,13 @@ func replay(ctx context.Context, p *project.Project, s *state) error {
 		return err
 	}
 	_ = os.WriteFile(filepath.Join(out, "steps.txt"), []byte(stepList(s.Steps)), 0o644)
+	if !failed {
+		// The app as it was built and the steps, so harness record cut can
+		// play them again after the code has changed.
+		if err := keep(s, out); err != nil {
+			return err
+		}
+	}
 
 	// Every file, with its path from the project, so an agent can put the
 	// evidence in its Markdown without opening the report to find it.
@@ -148,6 +137,39 @@ func replay(ctx context.Context, p *project.Project, s *state) error {
 		return steps.Fail("the replay did not match the live session; the step marked FAIL behaved differently on a fresh app")
 	}
 	return nil
+}
+
+// play runs step i of all on the open page, with restart quitting and
+// reopening the app's server. It returns what went wrong, if anything.
+// A shot is the caller's.
+func (c cli) play(ctx context.Context, all []step, i int, restart func() error) (string, bool) {
+	st := all[i]
+	switch st.Kind {
+	case "action":
+		if accept, ok := dialogAfter(all, i); ok {
+			// A dialog has to be answered by a handler set before the
+			// step that opens it; live, the agent answered it after.
+			c.runCode(ctx, fmt.Sprintf("page.once('dialog', d => d.%s());", map[bool]string{true: "accept", false: "dismiss"}[accept]))
+		}
+		if strings.HasPrefix(st.Command, "dialog-") {
+			break // answered by the handler set before the step before it
+		}
+		if r := c.runCode(ctx, st.Code); r.failed {
+			return r.errorText(), false
+		}
+	case "see", "not-see":
+		if r := c.runCode(ctx, check(st.Kind, st.Text)); r.failed {
+			return fmt.Sprintf("%q was %s", st.Text, map[string]string{"see": "not on screen", "not-see": "still on screen"}[st.Kind]), false
+		}
+	case "restart":
+		if err := restart(); err != nil {
+			return err.Error(), false
+		}
+		if r := c.runCode(ctx, "await page.reload();"); r.failed {
+			return r.errorText(), false
+		}
+	}
+	return "", true
 }
 
 // dialogAfter reports whether the step after i answers a dialog, and how.
