@@ -8,7 +8,10 @@ settings for this repo and the image sessions and CI run in.
 # SCOPE
 
 - an item in one project changes only that project's folder. Its session
-  starts there, so that project's `AGENTS.md` is read with this one
+  starts here, at the root, with that project's `AGENTS.md` in its prompt:
+  read anything else you need, such as the framework's code. If it can't be
+  done without a change outside the project, `harness escalate` hands it to
+  an implementer for the whole repo
 - the framework and what projects share are changed by items for the whole
   repo, which start here, at the root
 
@@ -24,10 +27,9 @@ settings for this repo and the image sessions and CI run in.
 
 # EVIDENCE
 
-- a change someone can see is recorded as evidence with the project's
-  harness tool `record`, as `framework/AGENTS.md` says under Evidence: what
-  it looked like before, recorded before you change anything, and what it
-  looks like after
+- a change someone can see is recorded as one video with the project's
+  harness tool `record`, as `framework/AGENTS.md` says under Evidence: the
+  Before, recorded before you change anything, then the After
 - files linked in what you are given, such as an issue's screenshots, are
   in `/work/.harness/files/`
 

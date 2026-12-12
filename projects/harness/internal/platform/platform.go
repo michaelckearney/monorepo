@@ -135,6 +135,8 @@ type Issues interface {
 	GetIssue(ctx context.Context, number int) (Issue, error)
 	CloseIssue(ctx context.Context, number int) error
 	Comment(ctx context.Context, number int, body string) error
+	// SetLabels sets an issue's labels, replacing the ones it had.
+	SetLabels(ctx context.Context, number int, labels []string) error
 	// Search finds issues and PRs, open and closed. Each result has no
 	// comments.
 	Search(ctx context.Context, query string) ([]Issue, error)

@@ -185,6 +185,10 @@ func (c *Client) CloseIssue(ctx context.Context, number int) error {
 	return err
 }
 
+func (c *Client) SetLabels(ctx context.Context, number int, labels []string) error {
+	return c.do(ctx, "PUT", fmt.Sprintf("%s/issues/%d/labels", c.repo(), number), map[string]any{"labels": labels}, nil)
+}
+
 func (c *Client) Comment(ctx context.Context, number int, body string) error {
 	return c.do(ctx, "POST", fmt.Sprintf("%s/issues/%d/comments", c.repo(), number), map[string]any{"body": body}, nil)
 }

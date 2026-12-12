@@ -87,39 +87,3 @@ func captions(body string) map[string]string {
 	}
 	return out
 }
-
-// mdSection is a description's level-two heading, which starts a section.
-var mdSection = regexp.MustCompile(`(?m)^##[ \t]+\S.*$`)
-
-// short is what a card and the digest show of a description: its first
-// section, which is what changes for someone using it, and its evidence:
-// its videos, or its first image when it has none. The rest is on GitHub.
-func short(body string) (text string, files []string) {
-	body = strings.ReplaceAll(body, "\r\n", "\n")
-	first := body
-	if at := mdSection.FindAllStringIndex(body, 2); len(at) > 0 {
-		end := len(body)
-		if len(at) > 1 {
-			end = at[1][0]
-		}
-		first = body[at[0][1]:end]
-	}
-	text, _ = translate(first)
-	// Told apart by how they are written, not by their address: GitHub
-	// hosts images and videos at the same kind of address.
-	body = mdComment.ReplaceAllString(body, "")
-	var videos []string
-	for _, m := range mdVideo.FindAllStringSubmatch(body, -1) {
-		videos = append(videos, m[1])
-	}
-	if len(videos) > 0 {
-		return text, videos
-	}
-	if m := mdImage.FindStringSubmatch(body); m != nil {
-		return text, []string{m[2]}
-	}
-	if m := mdImgTag.FindStringSubmatch(body); m != nil {
-		return text, []string{m[1]}
-	}
-	return text, nil
-}
