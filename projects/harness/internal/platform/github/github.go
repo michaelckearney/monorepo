@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -433,11 +432,10 @@ func (c *Client) Attach(ctx context.Context, name string, data []byte) (string, 
 	if err != nil {
 		return "", err
 	}
-	ctype := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+	ctype := attachTypes[strings.ToLower(path.Ext(name))]
 	if ctype == "" {
-		ctype = http.DetectContentType(data)
+		ctype, _, _ = strings.Cut(http.DetectContentType(data), ";")
 	}
-	ctype, _, _ = strings.Cut(ctype, ";")
 	q := url.Values{"name": {name}, "content_type": {ctype}, "repository_id": {strconv.FormatInt(id, 10)}}
 	target := remote.Scheme + "://uploads." + remote.Host + "/user-attachments/assets?" + q.Encode()
 	if c.Uploads != "" {
@@ -517,4 +515,13 @@ func (c *Client) Download(ctx context.Context, link string) ([]byte, string, err
 		return nil, "", err
 	}
 	return data, http.DetectContentType(data), nil
+}
+
+// attachTypes are the content types GitHub takes for an attachment, as gh
+// sends them. Not the system's table: Debian's says audio/webm for .webm,
+// which GitHub refuses.
+var attachTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".svg": "image/svg+xml",
+	".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
 }

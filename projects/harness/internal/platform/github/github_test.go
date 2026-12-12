@@ -147,6 +147,10 @@ func TestAttachAsOwner(t *testing.T) {
 	if auth != "Bearer owner" || !strings.Contains(query, "repository_id=42") || !strings.Contains(query, "content_type=image%2Fpng") {
 		t.Fatalf("upload sent %q with %q", query, auth)
 	}
+	// A video goes as video/webm, whatever the system's table says.
+	if _, err := c.Attach(context.Background(), "video.webm", []byte("\x1a\x45\xdf\xa3")); err != nil || !strings.Contains(query, "content_type=video%2Fwebm") {
+		t.Fatalf("video upload sent %q: %v", query, err)
+	}
 }
 
 // A bare user-attachments address, as text may mention, is no file.
