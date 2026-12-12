@@ -80,11 +80,27 @@ func fileName(link, ctype string) string {
 		base = "file"
 	}
 	if path.Ext(base) == "" {
-		if exts, _ := mime.ExtensionsByType(strings.TrimSpace(strings.SplitN(ctype, ";", 2)[0])); len(exts) > 0 {
-			base += exts[len(exts)-1]
-		}
+		base += extFor(ctype)
 	}
 	return base
+}
+
+// extFor is a file extension for a content type, for files whose link has
+// none, such as GitHub's attachments, so Discord plays a video and an
+// agent knows what a file is. Not the system's table, which may not know a
+// type, as Debian's does not know video/webm.
+func extFor(ctype string) string {
+	ctype = strings.TrimSpace(strings.SplitN(ctype, ";", 2)[0])
+	if ext, ok := map[string]string{
+		"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+		"image/svg+xml": ".svg", "video/webm": ".webm", "video/mp4": ".mp4", "video/quicktime": ".mov",
+	}[ctype]; ok {
+		return ext
+	}
+	if exts, _ := mime.ExtensionsByType(ctype); len(exts) > 0 {
+		return exts[len(exts)-1]
+	}
+	return ""
 }
 
 // excludeFiles has git ignore the files folder in the clone.
