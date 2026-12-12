@@ -92,7 +92,7 @@ func (s *Server) showCard(ctx context.Context, b platform.Board, it Item, c *car
 		return err
 	}
 	status, color, button, done := s.cardStatus(ctx, it, pr)
-	text, urls := translate(pr.Body)
+	text, urls := short(pr.Body)
 	text = status + "\n\n" + text
 	if len([]rune(text)) > 4000 {
 		text = string([]rune(text)[:3900]) + fmt.Sprintf("…\n\n[The rest is on GitHub](%s)", pr.URL)
@@ -334,7 +334,7 @@ func (s *Server) digest(ctx context.Context) {
 			fmt.Fprintf(&facts, "\n### #%d %s\n%s, by %s\n", pr.Number, pr.Title, pr.URL, pr.User)
 			fmt.Fprintf(&plain, "- [#%d](%s) %s\n", pr.Number, pr.URL, pr.Title)
 			if body {
-				text, urls := translate(pr.Body)
+				text, urls := short(pr.Body)
 				fmt.Fprintf(&facts, "\n%s\n", trim(text, 2500))
 				for _, u := range urls {
 					fmt.Fprintf(&facts, "\nAn image or video you may show: %s\n", u)

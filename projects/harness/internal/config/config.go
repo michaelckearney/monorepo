@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,7 +88,12 @@ type Repo struct {
 // the repo's prompt, added after the built-in one.
 type Bot struct {
 	Agents []string `yaml:"agents"`
-	Prompt string   `yaml:"prompt"`
+	// RepoAgents is the implementer's only: the agents for an item for the
+	// whole repo, while Agents are for an item in one project. The
+	// framework and what projects share are harder to change well than a
+	// project, so they can go to a stronger model.
+	RepoAgents []string `yaml:"repo_agents"`
+	Prompt     string   `yaml:"prompt"`
 	// Discovery only: what it looks for, and how many of its items can be
 	// open at once, which is all that paces it.
 	Tasks map[string]Task `yaml:"tasks"`
@@ -146,6 +152,7 @@ bots:
     agents: [claude-code]
   implementer:
     agents: [claude-code]
+    repo_agents: [claude-code]
   coordinator:
     agents: [claude-code]
 limits:
@@ -234,6 +241,9 @@ func ParseRepo(raw []byte) (*Repo, error) {
 		}
 	}
 	for name, b := range r.Bots {
+		if name != "implementer" && len(b.RepoAgents) > 0 {
+			return nil, fmt.Errorf("repo.yaml: repo_agents is the implementer's only, not %s's", name)
+		}
 		if name != "discovery" && (len(b.Tasks) > 0 || b.Cap != 0) {
 			return nil, fmt.Errorf("repo.yaml: tasks and cap are discovery's only, not %s's", name)
 		}
@@ -245,7 +255,21 @@ func ParseRepo(raw []byte) (*Repo, error) {
 			return nil, fmt.Errorf("repo.yaml: %s is not a bot; the bots are %s", name, strings.Join(Bots, ", "))
 		}
 	}
+	if i, ok := r.Bots["implementer"]; ok && len(i.RepoAgents) == 0 {
+		return nil, fmt.Errorf("repo.yaml: bots.implementer needs repo_agents, the agents for items for the whole repo, as well as agents, for items in one project")
+	}
 	return r, nil
+}
+
+// AllAgents is every agent the bot may run on.
+func (b Bot) AllAgents() []string {
+	all := append([]string{}, b.Agents...)
+	for _, a := range b.RepoAgents {
+		if !slices.Contains(all, a) {
+			all = append(all, a)
+		}
+	}
+	return all
 }
 
 // ParseProject reads one project.yaml's contents.

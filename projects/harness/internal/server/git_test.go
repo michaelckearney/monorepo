@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -146,7 +147,7 @@ func TestCommitMergeOfAnotherProject(t *testing.T) {
 	write(t, sess.Clone, "projects/harness/a.txt", "both\n")
 
 	write(t, sess.Clone, "projects/harbor/b.txt", "changed\n")
-	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "fix: merge"}}); err == nil || !strings.Contains(err.Error(), "harbor project") {
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "fix: merge"}}); err == nil || !strings.Contains(err.Error(), "outside projects/harness") {
 		t.Fatalf("a change to harbor should be refused, got %v", err)
 	}
 	write(t, sess.Clone, "projects/harbor/b.txt", "projects/harbor/b.txt\n")
@@ -155,6 +156,31 @@ func TestCommitMergeOfAnotherProject(t *testing.T) {
 	}
 	if !r.branchHas("projects/harbor/b.txt") {
 		t.Fatal("the branch should have main's harbor change")
+	}
+	// What projects share, such as the framework, is outside the project too.
+	write(t, sess.Clone, "framework/c.txt", "shared\n")
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "feat: c"}}); err == nil || !strings.Contains(err.Error(), "framework/c.txt is outside projects/harness") {
+		t.Fatalf("a change to the framework should be refused, got %v", err)
+	}
+}
+
+// An item in one project starts in its folder, with its tools; an item for
+// the whole repo starts at the root, on repo_agents.
+func TestScope(t *testing.T) {
+	s := &Server{repo: &config.Repo{Bots: map[string]config.Bot{"implementer": {Agents: []string{"opencode"}, RepoAgents: []string{"claude-code"}}}}}
+	project := &Task{Bot: "implementer", Item: &Item{Projects: []string{"sample"}}}
+	repo := &Task{Bot: "implementer", Item: &Item{}}
+	if got := workdir(project); got != "/work/projects/sample" {
+		t.Fatalf("project item starts in %s", got)
+	}
+	if got := workdir(repo); got != "/work" {
+		t.Fatalf("repo item starts in %s", got)
+	}
+	if got := s.agentsFor(project); !slices.Equal(got, []string{"opencode"}) {
+		t.Fatalf("project item agents %v", got)
+	}
+	if got := s.agentsFor(repo); !slices.Equal(got, []string{"claude-code"}) {
+		t.Fatalf("repo item agents %v", got)
 	}
 }
 
