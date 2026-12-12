@@ -85,12 +85,14 @@ A part's earlier steps run under its title, to set the app up. `cut`
 prints the video's path. For something new, with nothing before it, the
 After's video is the evidence.
 
-Put that one video in the summary you give `harness done`, alone on its
-line. Its path is from the folder you run `harness done` in, and `stop` and
-`cut` print paths from the project's folder, so run it there:
+Put that one video in the summary you give `harness done`: its full path,
+alone on its line. `stop` and `cut` print paths from the project's folder,
+so put `/work/projects/<project>/` before them:
 
 ```markdown
-![](.desktop/recordings/<time>-cut/video.webm)
+The list says it once now.
+
+/work/projects/<project>/.desktop/recordings/<time>-cut/video.webm
 ```
 
 The harness uploads it. Never commit a recording, and never link one by a
