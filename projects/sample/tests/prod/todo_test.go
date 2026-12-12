@@ -22,7 +22,7 @@ func said(page playwright.Page, text string) playwright.Locator {
 func TestEmpty(t *testing.T) {
 	page := e2e.Open(t)
 	e2e.Expect(t, page.GetByRole("heading", exact("To-do"))).ToBeVisible()
-	e2e.Expect(t, said(page, "Nothing to do yet")).ToBeVisible()
+	e2e.Expect(t, said(page, "Nothing to do yet. Add something above.")).ToBeVisible()
 	e2e.Expect(t, page.GetByRole("button", exact("Add"))).ToBeDisabled()
 	e2e.Expect(t, page.GetByText("left")).Not().ToBeVisible()
 }
