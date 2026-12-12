@@ -58,11 +58,21 @@ async function run() {
     output.value = JSON.stringify(value, null, 2);
     files.value = filesIn(value);
   } catch (e) {
-    problem.value = e instanceof Error ? e.message : String(e);
-    needsYou.value = signInNeeded(e) !== null;
+    const needed = signInNeeded(e);
+    needsYou.value = needed !== null;
+    // A run that waits on your sign-in says it in the page's own words, not
+    // the error string the backend logs.
+    problem.value = needed ? sentence(needed.message) : e instanceof Error ? e.message : String(e);
   } finally {
     running.value = false;
   }
+}
+
+// A backend message as a sentence: a capital to start, a full stop to end.
+function sentence(message: string): string {
+  const t = message.trim();
+  const capped = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(capped) ? capped : capped + ".";
 }
 </script>
 
