@@ -491,6 +491,27 @@ describe("the live view of a sign-in", () => {
     expect(Tools.CloseView).toHaveBeenCalledWith("gitea");
   });
 
+  it("gives back, forward and reload the app's own icon buttons", async () => {
+    tables.liveViews = [view({ service: "gitea", heading: "Sign in to Gitea", browse: 0 })];
+    tables.tabs.t1 = { url: "https://gitea.localhost/user/login", canGoBack: true };
+    const app = mountApp();
+    await flushPromises();
+    // The same quiet buttons as the page header's back arrow, named for the
+    // tooltip and the screen reader, an icon rather than a typed arrow, and
+    // no box around each.
+    for (const name of ["Back", "Forward", "Reload"]) {
+      const b = app.get(`button[aria-label="${name}"]`);
+      expect(b.attributes("data-variant")).toBe("ghost");
+      expect(b.attributes("data-size")).toBe("icon-sm");
+      expect(b.text()).toBe("");
+      expect(b.find("svg").exists()).toBe(true);
+    }
+    // One even row: the address field is as tall as the buttons.
+    expect(app.get('input[aria-label="Address"]').classes()).toContain("h-control-sm");
+    await app.get('button[aria-label="Reload"]').trigger("click");
+    expect(tabActions.reload).toHaveBeenCalledWith("t1");
+  });
+
   it("lists the tabs it opened, shows the one you choose, and closes one", async () => {
     tables.liveViews = [view({ service: "gitea", heading: "Sign in to Gitea", browse: 0 })];
     tables.tabs.t1 = { url: "https://gitea.localhost/", title: "Gitea", opened: ["t2"] };

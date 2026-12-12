@@ -391,6 +391,44 @@ func TestSignIn(t *testing.T) {
 		e2e.Do(t, err)
 		_, err = page.WaitForFunction(`(c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0)`, canvas)
 		e2e.Do(t, err)
-		e2e.Expect(t, view.GetByLabel("Address", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})).ToHaveValue(srv.URL + "/login")
+		address := view.GetByLabel("Address", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})
+		e2e.Expect(t, address).ToHaveValue(srv.URL + "/login")
+		// The bar's three are the app's icon buttons: an icon, not a typed
+		// arrow, with a name and a tooltip, and one even row with the field.
+		back := view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Back"})
+		forward := view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Forward"})
+		reload := view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Reload"})
+		e2e.Expect(t, back).ToHaveText("")
+		e2e.Expect(t, forward).ToBeVisible()
+		field := box(t, address)
+		for _, b := range []playwright.Locator{back, forward, reload} {
+			if got := box(t, b); got.Y != field.Y || got.Height != field.Height {
+				t.Fatalf("a bar button is off the row: at y=%v, %v high; the field at y=%v, %v high",
+					got.Y, got.Height, field.Y, field.Height)
+			}
+			// Quiet: no box drawn around the button, as the outline variant
+			// would.
+			border, err := b.Evaluate("(el) => getComputedStyle(el).borderTopWidth", nil)
+			e2e.Do(t, err)
+			if border != "0px" {
+				t.Fatalf("a bar button draws a box: its border is %v wide", border)
+			}
+		}
+		e2e.Do(t, reload.Hover())
+		// reka's tooltip keeps its role on a hidden node, so the tip itself is
+		// the text that appears.
+		tip := page.GetByText("Reload", playwright.PageGetByTextOptions{Exact: playwright.Bool(true)})
+		e2e.Expect(t, tip).ToBeVisible()
+		// Away again, so the shot this test ends on is the bar on its own.
+		e2e.Do(t, page.Mouse().Move(0, 0))
+		e2e.Expect(t, tip).Not().ToBeVisible()
 	})
+}
+
+// box is a locator's box on the page, as the bar's row is measured against it.
+func box(t *testing.T, l playwright.Locator) *playwright.Rect {
+	t.Helper()
+	r, err := l.BoundingBox()
+	e2e.Do(t, err)
+	return r
 }
