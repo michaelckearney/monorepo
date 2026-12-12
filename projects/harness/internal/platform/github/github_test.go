@@ -160,3 +160,29 @@ func TestDownloadBareAttachments(t *testing.T) {
 		t.Fatalf("bare address: %v", err)
 	}
 }
+
+// Closing an issue GitHub closed first, from a merged PR, is no error.
+func TestCloseIssueClosedFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "PATCH /repos/o/r/issues/7":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.Write([]byte(`{"message":"Validation Failed"}`))
+		case "GET /repos/o/r/issues/7":
+			w.Write([]byte(`{"state":"closed"}`))
+		case "PATCH /repos/o/r/issues/8":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		case "GET /repos/o/r/issues/8":
+			w.Write([]byte(`{"state":"open"}`))
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "", "o/r", func(string) (string, error) { return "", nil })
+	c.tok, c.tokExp = "app", time.Now().Add(time.Hour)
+	if err := c.CloseIssue(context.Background(), 7); err != nil {
+		t.Fatalf("an issue closed first: %v", err)
+	}
+	if c.CloseIssue(context.Background(), 8) == nil {
+		t.Fatal("an issue still open: no error")
+	}
+}
