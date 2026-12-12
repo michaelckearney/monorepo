@@ -17,12 +17,18 @@ const maxAttachment = 20 << 20
 // mdLink is a markdown link or image: [text](target) or ![alt](target "title").
 var mdLink = regexp.MustCompile(`(!?\[[^\]]*\])\(\s*([^)\s]+)(\s+"[^"]*")?\s*\)`)
 
-// attach uploads each local file the markdown links to and relinks it, so a
-// bot attaches a file just by linking it. A linked image becomes an image. A link is local when it has no
-// scheme: it is read from the session's clone, relative to dir, the folder
-// the bot ran the command in. Other links are left as they are.
+// mdBareFile is a picture or video's path alone on its line, which is
+// attached like a link to it, as GitHub plays a video's bare link.
+var mdBareFile = regexp.MustCompile(`(?mi)^([ \t]*)([^\s:()\[\]<>]+\.(?:png|jpe?g|gif|webp|webm|mp4|mov))[ \t]*$`)
+
+// attach uploads each local file the markdown links to, or names alone on a
+// line, and relinks it, so a bot attaches a file just by linking it. A
+// linked image becomes an image. A link is local when it has no scheme: it
+// is read from the session's clone, relative to dir, the folder the bot ran
+// the command in. Other links are left as they are.
 func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (string, error) {
 	var failed error
+	text = mdBareFile.ReplaceAllString(text, "$1[]($2)")
 	out := mdLink.ReplaceAllStringFunc(text, func(m string) string {
 		g := mdLink.FindStringSubmatch(m)
 		target := g[2]
