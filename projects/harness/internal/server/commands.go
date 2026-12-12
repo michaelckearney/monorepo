@@ -43,7 +43,7 @@ type command struct {
 }
 
 // order is how harness --help lists the commands.
-var order = []string{"search", "read", "reply", "comment", "open", "close", "commit", "sync", "restore", "rm", "done", "digest"}
+var order = []string{"search", "read", "reply", "comment", "open", "close", "commit", "sync", "restore", "rm", "escalate", "done", "digest"}
 
 // digestCommands are what the chat bot can do while it writes the digest.
 var digestCommands = []string{"search", "read", "digest"}
@@ -116,6 +116,11 @@ var commands = map[string]command{
 		help: "rm <path>   delete a file",
 		bots: []string{"implementer"},
 		run:  (*Server).rm,
+	},
+	"escalate": {
+		help: "escalate --reason-file -   hand your item to an implementer for the whole repo, when it needs a change outside its project; commit your work first",
+		bots: []string{"implementer"},
+		run:  (*Server).escalate,
 	},
 	"done": {
 		help: "done --title <conventional title> --summary-file -   set the PR's title and summary; review is requested once CI passes",
@@ -603,7 +608,7 @@ func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, err
 		dir := "projects/" + it.Projects[0] + "/"
 		for _, f := range strings.Fields(out) {
 			if !strings.HasPrefix(f, dir) {
-				return result{}, fmt.Errorf("%s is outside %s, and this item is for the %s project only; leave it out. If the item can't be done without it, say what needs to change there with harness comment, for an item for the whole repo", f, strings.TrimSuffix(dir, "/"), it.Projects[0])
+				return result{}, fmt.Errorf("%s is outside %s, and this item is for the %s project only; leave it out. If the item can't be done without it, harness escalate hands it to an implementer for the whole repo", f, strings.TrimSuffix(dir, "/"), it.Projects[0])
 			}
 		}
 	}
@@ -686,6 +691,52 @@ var conventional = regexp.MustCompile(`^(feat|fix|docs|chore|refactor|test|perf|
 // failed on it, then sets the PR's title and summary. Review is requested,
 // and the PR leaves draft, once CI passes on it: CI runs the full tests of
 // the projects it changes.
+// escalate hands an item in one project to an implementer for the whole
+// repo, for a change the project's fence keeps out, such as one to the
+// framework. That implementer runs on repo_agents and carries on from this
+// session's turns, moved into its agent's format.
+func (s *Server) escalate(ctx context.Context, sess *Session, c Call) (result, error) {
+	it := sess.Task.Item
+	if len(it.Projects) != 1 {
+		return result{}, fmt.Errorf("this item is already for the whole repo")
+	}
+	p := it.Projects[0]
+	reason := strings.TrimSpace(c.Flags["reason"])
+	if reason == "" {
+		return result{}, fmt.Errorf("escalate needs --reason-file -: what needs to change outside projects/%s, and why", p)
+	}
+	if out, _ := s.gitIn(ctx, sess.Clone, false, "status", "--porcelain", "--", "projects/"+p); strings.TrimSpace(out) != "" || merging(sess.Clone) {
+		return result{}, fmt.Errorf("there is uncommitted work in projects/%s; harness commit it first", p)
+	}
+	head, _ := s.gitIn(ctx, sess.Clone, false, "rev-parse", "HEAD")
+	if s.rev(ctx, "refs/heads/"+it.Branch) != strings.TrimSpace(head) {
+		return result{}, fmt.Errorf("the branch does not have your last commit; harness commit pushes it")
+	}
+	is, err := s.issues.GetIssue(ctx, it.Issue)
+	if err != nil {
+		return result{}, err
+	}
+	labels := []string{"repo"}
+	for _, l := range is.Labels {
+		if !strings.HasPrefix(l, "project:") && l != "repo" {
+			labels = append(labels, l)
+		}
+	}
+	if err := s.issues.SetLabels(ctx, it.Issue, labels); err != nil {
+		return result{}, err
+	}
+	if err := s.issues.Comment(ctx, it.Issue, fmt.Sprintf("This needs a change outside projects/%s, so an implementer for the whole repo carries on from here.\n\n%s", p, reason)); err != nil {
+		return result{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it.Projects = nil
+	s.db.saveItem(it)
+	s.log(entry{Actor: "impl", Platform: "issues", Item: it.Issue, Text: "moved to the whole repo: " + firstLine(reason), Link: it.IssueURL})
+	s.queue(&Task{Bot: "implementer", Item: it, Reason: fmt.Sprintf("the item moved from the %s project to the whole repo: %s", p, reason), Now: "carrying on for the whole repo"})
+	return result{Text: "escalated: an implementer for the whole repo carries on from your session. End your turn now."}, nil
+}
+
 func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error) {
 	title := strings.TrimSpace(c.Flags["title"])
 	if !conventional.MatchString(title) {
