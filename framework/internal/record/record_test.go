@@ -49,3 +49,19 @@ func TestDialogAnsweredBeforeTheStepThatOpensIt(t *testing.T) {
 		t.Error("the last step has no dialog after it")
 	}
 }
+
+func TestSpan(t *testing.T) {
+	for _, c := range []struct {
+		s        string
+		from, to int
+	}{{"", 1, 5}, {"3", 3, 3}, {"2-4", 2, 4}, {" 1 - 5 ", 1, 5}} {
+		if from, to, err := span(c.s, 5); err != nil || from != c.from || to != c.to {
+			t.Errorf("span(%q) = %d, %d, %v", c.s, from, to, err)
+		}
+	}
+	for _, s := range []string{"0", "4-2", "6", "a-b"} {
+		if _, _, err := span(s, 5); err == nil {
+			t.Errorf("span(%q): no error", s)
+		}
+	}
+}
