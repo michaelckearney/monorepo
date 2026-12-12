@@ -69,7 +69,9 @@ func replay(ctx context.Context, p *project.Project, s *state) error {
 		return steps.Fail("could not open the app for the replay")
 	}
 	video := filepath.Join(out, "video.webm")
-	c.run(ctx, "video-start", video)
+	// At the window's size: Playwright's default fits it in 800x800,
+	// which blurs the text.
+	c.run(ctx, "video-start", video, fmt.Sprintf("--size=%dx%d", p.Config.Window.Width, p.Config.Window.Height))
 	c.run(ctx, "video-show-actions", "--duration=800")
 	time.Sleep(pace)
 

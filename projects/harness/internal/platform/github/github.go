@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,10 +26,14 @@ import (
 // harness.yaml says otherwise; Remote is https://github.com.
 type Client struct {
 	API, Remote, Repo string
-	Secret            platform.Secret
-	HTTP              *http.Client
+	// Uploads is where files are attached; by default uploads. and
+	// Remote's host, such as https://uploads.github.com.
+	Uploads string
+	Secret  platform.Secret
+	HTTP    *http.Client
 
 	mu     sync.Mutex
+	repoID int64  // the repository's id, which attaching a file names
 	login  string // the App's bot, to tell the harness's own events apart
 	tok    string // the installation token, until tokExp
 	tokExp time.Time
@@ -399,6 +405,69 @@ func (c *Client) Merge(ctx context.Context, number int, title, sha string) (stri
 // who can read the repository.
 func (c *Client) FileURL(branch, path string) string {
 	return c.Remote + "/" + c.Repo + "/raw/" + branch + "/" + path
+}
+
+// Attach uploads a file as an attachment, as dropping it into a comment
+// does, to uploads.github.com, as `gh --attach` does: the App's token may,
+// with write access to the repository. Its link is a user-attachments one.
+func (c *Client) Attach(ctx context.Context, name string, data []byte) (string, error) {
+	c.mu.Lock()
+	id := c.repoID
+	c.mu.Unlock()
+	if id == 0 {
+		var r struct {
+			ID int64 `json:"id"`
+		}
+		if err := c.do(ctx, "GET", c.repo(), nil, &r); err != nil {
+			return "", err
+		}
+		id = r.ID
+		c.mu.Lock()
+		c.repoID = id
+		c.mu.Unlock()
+	}
+	remote, err := url.Parse(c.Remote)
+	if err != nil {
+		return "", err
+	}
+	ctype := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+	if ctype == "" {
+		ctype = http.DetectContentType(data)
+	}
+	ctype, _, _ = strings.Cut(ctype, ";")
+	q := url.Values{"name": {name}, "content_type": {ctype}, "repository_id": {strconv.FormatInt(id, 10)}}
+	target := remote.Scheme + "://uploads." + remote.Host + "/user-attachments/assets?" + q.Encode()
+	if c.Uploads != "" {
+		target = c.Uploads + "/user-attachments/assets?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	token, err := c.token(ctx)
+	if err != nil {
+		return "", err
+	}
+	req.ContentLength = int64(len(data))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("github: attaching %s: %s: %s", name, resp.Status, strings.TrimSpace(string(raw)))
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.URL == "" {
+		return "", fmt.Errorf("github: attaching %s: no link in the answer: %s", name, strings.TrimSpace(string(raw)))
+	}
+	return out.URL, nil
 }
 
 // Download reads a file the repository holds, through the contents API, or
