@@ -176,7 +176,8 @@ func approved(reviews []platform.Review, owner string) bool {
 
 // press answers a button: Approve, which only the server's owner may
 // press, approves the PR as the owner's GitHub account, as approving on
-// GitHub does: the App cannot approve its own PRs.
+// GitHub does: the App cannot approve its own PRs. It says nothing when
+// it worked, since the card shows it, and otherwise why not.
 func (s *Server) press(owner bool, id string) string {
 	n, ok := strings.CutPrefix(id, "approve:")
 	pr, err := strconv.Atoi(n)
@@ -209,7 +210,7 @@ func (s *Server) press(owner bool, id string) string {
 		s.gate(it)
 		s.cards(context.Background())
 	}()
-	return fmt.Sprintf("Approved #%d. It merges once it is up to date with main and CI passes.", pr)
+	return "" // the card says it is approved, and what the merge waits on
 }
 
 // watchMain tells the owner in #pull-requests when CI fails on main, which
