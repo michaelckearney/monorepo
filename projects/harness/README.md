@@ -176,14 +176,18 @@ secrets:                          # commands, run each time a secret is needed
   github_app_private_key: cat "$CREDENTIALS_DIRECTORY/github_app_private_key"
   discord_bot_token: cat "$CREDENTIALS_DIRECTORY/discord_bot_token"
   claude_code_oauth_token: cat "$CREDENTIALS_DIRECTORY/claude_code_oauth_token"
-  owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, in Discord
+  owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, and attachments
 port: 7420
 ```
 
 - **GitHub** is reached as a GitHub App installed on the repo. The harness
   polls it every `poll` (15 seconds by default): comments, reviews, closes,
   reopens, labels, CI's check runs, and main. Only the repo's owner gives
-  the bots work there.
+  the bots work there. The files a bot links, such as its screenshots and
+  videos, are uploaded as GitHub attachments with `owner_github_token`:
+  GitHub refuses uploads from an App's token
+  ([cli/cli#14309](https://github.com/cli/cli/issues/14309)), so they are
+  uploaded as the owner, and the bot still writes what links them.
 - **Discord** is a live connection to its gateway. Mention the bot in any
   channel and it answers in a thread: the one it was mentioned in, or one it
   starts under the message. A message that doesn't mention it never reaches
