@@ -74,6 +74,11 @@ func Usage() string {
   start [-mode=<mode>]  start the app, in project.yaml's default_mode unless
                         -mode names another, and show what is on screen
   stop                  replay the steps into .desktop/recordings/ with a video
+  cut <file>            play parts of finished recordings into one video, each
+                        under its title; <file> lists them, in YAML:
+                          - recording: .desktop/recordings/<time>
+                            steps: 1-3
+                            title: "Before: the list said it twice"
 
   see <text>            check that text is on screen; fails if it is not
   not-see <text>        check that text is not on screen
