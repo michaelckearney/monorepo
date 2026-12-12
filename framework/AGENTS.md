@@ -45,35 +45,32 @@ from the project's folder.
 ## Evidence
 
 Record every change a person can see in an app with `harness tool record`,
-from the project's folder, before `harness done`, and check the recording yourself. For a change nobody can
-see, such as the backend alone or tests, record nothing and say so in the
-pull request's description. The README's `harness record` section has every
-command; each is `harness tool record` here.
+from the project's folder, before `harness done`, and check it yourself. For
+a change nobody can see, such as the backend alone or tests, record nothing
+and say so in the description. The README's `harness record` section has
+every command; each is `harness tool record` here.
 
 - `harness tool record start` builds and starts the app and lists what is on
   screen. Act on it with the names from that list.
 - `harness tool record see "<text>"` for each thing the change should put
   on screen, and `harness tool record shot "<what it shows>"` at each state
-  that matters.
-- `harness tool record stop` replays the steps on a fresh app and prints the path
-  of the video, of each screenshot with its caption, and of the report. If
-  the replay stops early, the report says at which step: fix the change or
-  the steps, and record again.
+  you want to check.
+- `harness tool record stop` replays the steps on a fresh app and prints the
+  path of the video, of each screenshot with its caption, and of the
+  report. If the replay stops early, the report says at which step: fix the
+  change or the steps, and record again.
 - Look at every screenshot with your read tool and check that it shows what
   its caption says. You cannot watch the video, so the screenshots are your
-  proof; the video is for the owner. Claim only what you looked at.
+  proof. They are for you: the description has only the video.
 
-Show what changed with a Before and an After, when there was a before. When
-the item or a message you were given has a screenshot of the problem, look
-at it, and if it shows that, it is your Before: link it where it is, under
-`/work/.harness/files/`. Otherwise record the problem yourself, before you
-change anything, with the steps that show it. After the change, record what
-it does now, with whatever steps that takes: they need not be the same.
-
-When you have both, join them into one video with `harness tool record cut
-<file>`, where the file lists the steps of each recording to show, each
-under a title. It plays each recording on the app it was recorded on, so
-the Before shows the old app:
+When the change fixes or changes something already there, record the Before
+first, on the app as it is, before you change anything: the steps that show
+the problem. A screenshot of it in the item, under `/work/.harness/files/`,
+shows you what to look for. After the change, record what it does now, with
+whatever steps that takes: they need not be the same. Then join the two into
+one video with `harness tool record cut <file>`, where the file lists the
+steps of each recording to show, each under a title. It plays each recording
+on the app it was recorded on, so the Before shows the old app:
 
 ```yaml
 - recording: .desktop/recordings/<time of the Before>
@@ -85,22 +82,17 @@ the Before shows the old app:
 ```
 
 A part's earlier steps run under its title, to set the app up. `cut`
-prints the video's path.
+prints the video's path. For something new, with nothing before it, the
+After's video is the evidence.
 
-Put the evidence in the summary you give `harness done`, under
-`## Evidence`: the video, or one screenshot when nothing moves, with the
-Before first. A video plays only on a line of its own; an image's alt text
-is its caption, starting "Before:" or "After:". The card in Discord shows
-the videos, or the first image when there are none. Paths are from the
-folder you run `harness done` in, and `stop` prints them from the project's
-folder, so run it there:
+Put that one video in the summary you give `harness done`, alone on its
+line. Its path is from the folder you run `harness done` in, and `stop` and
+`cut` print paths from the project's folder, so run it there:
 
 ```markdown
-![Before: the list said "Nothing to do yet" twice](/work/.harness/files/<file>.png)
-
-![](.desktop/recordings/<time>/video.webm)
+![](.desktop/recordings/<time>-cut/video.webm)
 ```
 
-The harness uploads the files. Never commit a recording, and never link one
-by a URL of your own: if an upload fails, say so in your reply, with the
-error.
+The harness uploads it. Never commit a recording, and never link one by a
+URL of your own: if an upload fails, say so in a comment on the item, with
+the error.

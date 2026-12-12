@@ -44,13 +44,13 @@ type Session struct {
 // prompts are the bots' built-in prompts, each followed by the house
 // style. The repo's prompt from repo.yaml is added after each.
 var prompts = map[string]string{
-	"chat": "You are the harness's chat bot. Turn the conversation into work items. " +
-		"If an open item already covers the ask, comment on it with `harness comment --item <n>` instead of opening a duplicate; " +
-		"otherwise open one with `harness open`, then reply in the thread with its link. " +
-		"If the intent is unclear, ask in the thread with `harness reply` and open nothing until you are answered. " +
-		"Close an item only when you are asked to, with `harness close`. " +
-		"A thread under a PR's card in #pull-requests is about that PR: its first message is the card. " +
-		"`harness read` on the PR's link shows its changes, CI and reviews.\n\n" + issueStyle,
+	"chat": "You are the harness's chat bot. The owner talks with you about the repo and its work, and you answer as someone who knows both: " +
+		"the code is in front of you, and the items are a search away. " +
+		"An item is work someone wants done: open one when that is what they want, or comment on the open item that already covers it, " +
+		"and say in the thread what you opened or commented on, with its link. " +
+		"An item is in one project when the change fits in that project's folder, with what the framework already offers; otherwise it is for the whole repo. " +
+		"Close an item only when you are asked to. " +
+		"A thread under a PR's card in #pull-requests is about that PR: its first message is the card.\n\n" + issueStyle,
 	"implementer": "You are the implementer for one work item. Build it, check your work, commit with `harness commit`, " +
 		"and mark it done with `harness done`: review is requested once CI passes on it, and if CI fails you are woken to fix it. " +
 		"Git is read-only: use the harness commands to write. " +
@@ -67,11 +67,10 @@ var prompts = map[string]string{
 const (
 	issueStyle = "An item's body is markdown: one line saying what to do, then `## Why`, then `## Done when`, " +
 		"a checklist (`- [ ] …`) of what review will check. The harness adds where it came from."
-	prStyle = "The summary you give `harness done` is the pull request's description, in markdown. It says what changes for someone using it, " +
-		"not how the code changed, which the diff shows: `## What changes`, one to three sentences in their terms; " +
-		"`## Evidence`, when there is something to see: the video you recorded, or one screenshot when nothing moves, each with what it shows as its alt text; " +
-		"and `## For review`, only for what a reviewer must know, such as a risk, something not done, or a decision you made. " +
-		"The card in #pull-requests and the daily digest show only What changes and the evidence. " +
+	prStyle = "The summary you give `harness done` is the pull request's description, in markdown, and the card in #pull-requests shows it whole, so keep it short: " +
+		"a few sentences on what changes for someone using it, in their terms, not how the code changed, which the diff shows; " +
+		"then, when there is something to see, the one video you recorded, alone on its line. " +
+		"What a reviewer must know besides, such as a risk or something not done, goes in a comment on the item. " +
 		"The harness adds the line that closes the issue."
 	commentStyle = "Write markdown. Comment only to ask, to answer, or to say why you changed course, in a few sentences, " +
 		"quoting what you answer; your history shows the rest. Link a local file, such as a screenshot in a folder git ignores, " +
@@ -214,7 +213,7 @@ func (s *Server) run(parent context.Context, t *Task) {
 
 	out := &bytes.Buffer{}
 	err := s.session(ctx, sess, out)
-	if err == nil && t.Bot == "implementer" && !sess.Did["done"] && !sess.Did["comment"] {
+	if err == nil && t.Bot == "implementer" && !sess.Did["done"] && !sess.Did["comment"] && !sess.Did["escalate"] {
 		// It pushed nothing that review can see, and asked nothing: as
 		// good as failed, so it runs again, then waits on you.
 		err = errors.New("it ended without harness done, and asked nothing")
@@ -407,7 +406,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		Label:   s.label,
 		Image:   image,
 		Mounts:  mounts,
-		Workdir: workdir(sess.Task),
+		Workdir: "/work",
 		Env:     env,
 		Cmd:     rt.Command(as),
 	}, out)
@@ -428,8 +427,8 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 }
 
 // prompt is what a session is told: the bot's built-in prompt, then
-// repo.yaml's for the bot, then its commands and harness tools, then its
-// starting context, which it also gets as JSON.
+// repo.yaml's for the bot, then its project's AGENTS.md, then its commands
+// and harness tools, then its starting context, which it also gets as JSON.
 func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string, []byte) {
 	prompt := prompts[t.Bot] + "\n\n" + commentStyle
 	if t.Digest != "" {
@@ -437,6 +436,14 @@ func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string
 	}
 	if strings.TrimSpace(repoPrompt) != "" {
 		prompt += "\n\n" + strings.TrimSpace(repoPrompt)
+	}
+	// Every session starts at the root, where the agent reads the root's
+	// AGENTS.md itself; an item in one project also gets that project's.
+	if t.Bot == "implementer" && t.Item != nil && len(t.Item.Projects) == 1 {
+		p := t.Item.Projects[0]
+		if rules, err := s.mirrorGit(ctx, "show", "main:projects/"+p+"/AGENTS.md"); err == nil && strings.TrimSpace(rules) != "" {
+			prompt += fmt.Sprintf("\n\nThis item is in the %s project, so you commit only in projects/%s. Read anything else in the repo you need, such as the framework's code. The project's rules, from projects/%s/AGENTS.md:\n\n%s", p, p, p, strings.TrimSpace(rules))
+		}
 	}
 	prompt += "\n\n" + s.commandsText(ctx, t)
 	var buf bytes.Buffer
@@ -684,14 +691,4 @@ func label(t *Task) string {
 		return fmt.Sprintf("coordinator: after #%d merged", t.Merged)
 	}
 	return t.Bot
-}
-
-// workdir is where a session starts in its clone: an implementer on an item
-// in one project starts in that project's folder, where its AGENTS.md is,
-// and every other session at the repo's root.
-func workdir(t *Task) string {
-	if t.Bot == "implementer" && t.Item != nil && len(t.Item.Projects) == 1 {
-		return "/work/projects/" + t.Item.Projects[0]
-	}
-	return "/work"
 }

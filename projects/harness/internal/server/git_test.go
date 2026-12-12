@@ -164,18 +164,12 @@ func TestCommitMergeOfAnotherProject(t *testing.T) {
 	}
 }
 
-// An item in one project starts in its folder, with its tools; an item for
-// the whole repo starts at the root, on repo_agents.
+// An item in one project runs on the bot's agents; an item for the whole
+// repo on repo_agents.
 func TestScope(t *testing.T) {
 	s := &Server{repo: &config.Repo{Bots: map[string]config.Bot{"implementer": {Agents: []string{"opencode"}, RepoAgents: []string{"claude-code"}}}}}
 	project := &Task{Bot: "implementer", Item: &Item{Projects: []string{"sample"}}}
 	repo := &Task{Bot: "implementer", Item: &Item{}}
-	if got := workdir(project); got != "/work/projects/sample" {
-		t.Fatalf("project item starts in %s", got)
-	}
-	if got := workdir(repo); got != "/work" {
-		t.Fatalf("repo item starts in %s", got)
-	}
 	if got := s.agentsFor(project); !slices.Equal(got, []string{"opencode"}) {
 		t.Fatalf("project item agents %v", got)
 	}
@@ -246,5 +240,71 @@ func TestMainIn(t *testing.T) {
 	}
 	if r.it.CI != "pending" {
 		t.Fatalf("CI is %q, want pending", r.it.CI)
+	}
+}
+
+// issuesLog is the Issues platform as far as escalate uses it.
+type issuesLog struct {
+	labels   map[int][]string
+	comments []string
+}
+
+func (f *issuesLog) CreateIssue(context.Context, string, string, []string) (platform.Issue, error) {
+	return platform.Issue{}, nil
+}
+func (f *issuesLog) GetIssue(_ context.Context, n int) (platform.Issue, error) {
+	return platform.Issue{Number: n, Labels: f.labels[n]}, nil
+}
+func (f *issuesLog) CloseIssue(context.Context, int) error { return nil }
+func (f *issuesLog) Comment(_ context.Context, _ int, body string) error {
+	f.comments = append(f.comments, body)
+	return nil
+}
+func (f *issuesLog) SetLabels(_ context.Context, n int, labels []string) error {
+	f.labels[n] = labels
+	return nil
+}
+func (f *issuesLog) Search(context.Context, string) ([]platform.Issue, error) { return nil, nil }
+func (f *issuesLog) ParseLink(string) (int, bool)                             { return 0, false }
+
+// TestEscalate: an item in one project that needs a change outside it
+// moves to the whole repo, once its work is committed, and its next turn
+// runs on repo_agents.
+func TestEscalate(t *testing.T) {
+	r := newRace(t)
+	issues := &issuesLog{labels: map[int][]string{1: {"project:sample", "agent:opencode"}}}
+	r.s.issues = issues
+	r.s.repo = &config.Repo{Bots: map[string]config.Bot{"implementer": {Agents: []string{"opencode"}, RepoAgents: []string{"claude-code"}}}}
+	r.it.Projects = []string{"sample"}
+	sess := r.session()
+	reason := Call{Flags: map[string]string{"reason": "the list needs a component @ui does not have"}}
+
+	write(t, sess.Clone, "projects/sample/a.txt", "mine\n")
+	if _, err := r.s.escalate(r.ctx, sess, reason); err == nil || !strings.Contains(err.Error(), "uncommitted") {
+		t.Fatalf("uncommitted work should be refused, got %v", err)
+	}
+	if _, err := r.s.commit(r.ctx, sess, Call{Flags: map[string]string{"message": "feat: a"}}); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if _, err := r.s.escalate(r.ctx, sess, reason); err != nil {
+		t.Fatalf("escalate: %v", err)
+	}
+	if got := issues.labels[1]; !slices.Equal(got, []string{"repo", "agent:opencode"}) {
+		t.Fatalf("labels %v", got)
+	}
+	if len(issues.comments) != 1 || !strings.Contains(issues.comments[0], "@ui does not have") {
+		t.Fatalf("comments %v", issues.comments)
+	}
+	if len(r.it.Projects) != 0 {
+		t.Fatalf("the item is still in %v", r.it.Projects)
+	}
+	if len(r.s.tasks) != 1 || r.s.tasks[0].Bot != "implementer" || r.s.tasks[0].Item != r.it {
+		t.Fatalf("the next turn should be queued, got %v", r.s.tasks)
+	}
+	if got := r.s.agentsFor(r.s.tasks[0]); !slices.Equal(got, []string{"claude-code"}) {
+		t.Fatalf("the next turn runs on %v", got)
+	}
+	if _, err := r.s.escalate(r.ctx, sess, reason); err == nil {
+		t.Fatal("an item for the whole repo should not escalate")
 	}
 }
