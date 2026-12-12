@@ -130,7 +130,6 @@ secrets:
 # hears of it at once.
 poll: 2s
 port: 0
-storage: .
 `, name, filepath.Join(l.dir, "secrets", "claude_code_oauth_token"))
 	if err := os.WriteFile(filepath.Join(l.dir, "harness.yaml"), []byte(host), 0o644); err != nil {
 		return err

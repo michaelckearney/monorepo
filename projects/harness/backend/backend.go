@@ -28,6 +28,7 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/client"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
@@ -53,7 +54,7 @@ func Command(args []string) (code int, ok bool) {
 		return ci.Run(ctx, args[1:]), true
 	case "start":
 		if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "usage: harness start\n\nharness start starts the server for the repo in harness.yaml, read from this folder.")
+			fmt.Fprintln(os.Stderr, "usage: harness start\n\nharness start starts the server for the repo in ~/.harness/server/harness.yaml, and keeps everything else in that folder.")
 			return 2, true
 		}
 		if err := start(ctx); err != nil {
@@ -65,11 +66,14 @@ func Command(args []string) (code int, ok bool) {
 	return 0, false
 }
 
-// start runs the harness for the harness.yaml in this folder until ctx
+// start runs the harness for ~/.harness/server/harness.yaml until ctx
 // ends: the control plane, and the app's server, which serves the harness's
 // own routes too, at its port.
 func start(ctx context.Context) error {
-	dir, _ := os.Getwd()
+	dir, err := config.ServerDir()
+	if err != nil {
+		return err
+	}
 	fmt.Fprintln(os.Stderr, "harness: runtime", desktop.Version())
 	s, err := server.New(ctx, dir)
 	if err != nil {

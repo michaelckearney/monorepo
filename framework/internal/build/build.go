@@ -378,7 +378,7 @@ func embedDeps(ctx context.Context, p *project.Project, paths generate.Paths, pl
 			return err
 		}
 		// A link costs nothing; a copy is for a project on another disk
-		// from ~/.desktop.
+		// from ~/.harness/desktop.
 		if err := os.Link(d.Path, to); err != nil {
 			if err := copyFile(d.Path, to); err != nil {
 				return err

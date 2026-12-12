@@ -216,7 +216,7 @@ func checkData(c *Config) error {
 		return fail("%s: data %q must start with ~/, so the app works for any user, like data: ~/.my-app", ConfigFile, c.Data)
 	case rest == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../"):
 		return fail("%s: data %q must be a folder inside the home folder, like data: ~/.my-app", ConfigFile, c.Data)
-	case clean == ".desktop" || strings.HasPrefix(clean, ".desktop/"):
+	case clean == ".harness/desktop" || strings.HasPrefix(clean, ".harness/desktop/"):
 		return fail("%s: data %q is where desktop keeps its own files; choose another folder", ConfigFile, c.Data)
 	case strings.ContainsAny(clean, "'\"\n\\"):
 		return fail("%s: data %q must not contain quotes or backslashes", ConfigFile, c.Data)

@@ -268,6 +268,10 @@ func (s *Server) openItem(ctx context.Context, title, body, origin string, th *T
 		}
 		labels = append(labels, "project:"+p)
 	}
+	// An item for no one project may change anything in the repo.
+	if len(labels) == 0 {
+		labels = []string{"repo"}
+	}
 	if th != nil {
 		body = fmt.Sprintf("%s\n\n> %s\n\nFrom [the thread](%s).", strings.TrimSpace(body), th.Text, th.Link)
 	}

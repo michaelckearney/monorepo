@@ -33,7 +33,7 @@ func TestExtensionID(t *testing.T) {
 }
 
 // open starts a browser on the Chromium desktop pins, downloading it into
-// ~/.desktop the first time, as an app's dependency would be.
+// ~/.harness/desktop the first time, as an app's dependency would be.
 func open(t *testing.T, o Options) *Browser {
 	t.Helper()
 	if testing.Short() {

@@ -63,6 +63,13 @@ command; each is `harness tool record` here.
   its caption says. You cannot watch the video, so the screenshots are your
   proof; the video is for the owner. Claim only what you looked at.
 
+Show what changed with a Before and an After. When the item or a message
+you were given has a screenshot of how it looks now, look at it, and if it
+shows that, it is your Before: link it where it is, under
+`/work/.harness/files/`. Otherwise record a Before yourself, before you
+change anything. Then record the After with the same steps. Captions start
+with "Before:" or "After:", and each Before goes just above its After.
+
 Put them in the summary you give `harness done`, under `## Screenshots`,
 as Markdown images, and they are shown in place on the pull request and its
 card in Discord. Paths are from the folder you run `harness done` in, and
@@ -71,6 +78,7 @@ image's alt text as its caption, such as "Before: …" or "After: …". A video
 plays only on a line of its own:
 
 ```markdown
+![Before: the sign-in page, with no greeting](/work/.harness/files/<file>.png)
 ![After: the greeting after sign-in](.desktop/recordings/<time>/01-greeting.png)
 
 ![](.desktop/recordings/<time>/video.webm)

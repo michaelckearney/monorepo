@@ -76,7 +76,7 @@ type Fixture struct {
 // to logs, line by line.
 func Start(dir string, logs io.Writer) (*Fixture, error) {
 	os.RemoveAll(dir)
-	for _, d := range []string{"host", "server/agents/harness", "server/agents/mock"} {
+	for _, d := range []string{"host/agents/harness", "host/agents/mock"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return nil, err
 		}
@@ -101,7 +101,7 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 		}
 		return nil
 	})
-	storage := filepath.Join(dir, "server")
+	storage := filepath.Join(dir, "host")
 	p, err := builtin.Open(filepath.Join(storage, "platform"), "sample")
 	if err != nil {
 		return nil, err
@@ -134,8 +134,7 @@ secrets:
 containers: docker
 poll: 1s
 port: %[3]d
-storage: %[4]s
-`, base, providerKey, harnessPort, storage)
+`, base, providerKey, harnessPort)
 	if err := os.WriteFile(filepath.Join(dir, "host", "harness.yaml"), []byte(host), 0o644); err != nil {
 		return nil, err
 	}
@@ -299,8 +298,8 @@ func build(dir string) error {
 	for _, b := range []struct {
 		out, pkg string
 	}{
-		{filepath.Join(dir, "server", "agents", "harness", "harness"), "./cli"},
-		{filepath.Join(dir, "server", "agents", "mock", "dev", "agent"), "./fixture/mockagent"},
+		{filepath.Join(dir, "host", "agents", "harness", "harness"), "./cli"},
+		{filepath.Join(dir, "host", "agents", "mock", "dev", "agent"), "./fixture/mockagent"},
 	} {
 		cmd := exec.Command("go", "build", "-o", b.out, b.pkg)
 		cmd.Dir = root()

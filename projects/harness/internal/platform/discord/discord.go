@@ -18,6 +18,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -201,6 +202,13 @@ type message struct {
 	Author    user    `json:"author"`
 	Mentions  []user  `json:"mentions"`
 	Embeds    []embed `json:"embeds"`
+	// Attachments are the files a person posted with it, such as a
+	// screenshot.
+	Attachments []struct {
+		URL         string `json:"url"`
+		Filename    string `json:"filename"`
+		ContentType string `json:"content_type"`
+	} `json:"attachments"`
 }
 
 // said is whether a message is something a person wrote: a plain message
@@ -209,7 +217,7 @@ func (m message) said() bool { return m.Type == 0 || m.Type == 19 }
 
 // text is what a message says, as a person reads it: its mentions as
 // names, not ids, and a card's title, link and text, which are in its
-// first embed.
+// first embed. Its files are links after it, an image as an image.
 func (m message) text() string {
 	text := m.Content
 	for _, u := range m.Mentions {
@@ -219,7 +227,37 @@ func (m message) text() string {
 		e := m.Embeds[0]
 		text = strings.TrimSpace(text + "\n" + e.Title + " " + e.URL + "\n\n" + e.Description)
 	}
+	for _, a := range m.Attachments {
+		link := "[" + a.Filename + "](" + a.URL + ")"
+		if strings.HasPrefix(a.ContentType, "image/") {
+			link = "!" + link
+		}
+		text = strings.TrimSpace(text + "\n\n" + link)
+	}
 	return text
+}
+
+// Download reads a file posted to Discord: its links are signed, so they
+// need no token.
+func (c *Client) Download(ctx context.Context, link string) ([]byte, string, error) {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || (u.Host != "cdn.discordapp.com" && u.Host != "media.discordapp.net") {
+		return nil, "", platform.ErrNotOurs
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", link, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("downloading %s: %s", link, resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 25<<20))
+	return data, resp.Header.Get("Content-Type"), err
 }
 
 // maxLen is Discord's limit on one message's length.
