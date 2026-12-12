@@ -308,3 +308,28 @@ func TestEscalate(t *testing.T) {
 		t.Fatal("an item for the whole repo should not escalate")
 	}
 }
+
+// attachGit is a Git platform whose uploads get a link by name.
+type attachGit struct{ platform.Git }
+
+func (attachGit) Attach(_ context.Context, name string, _ []byte) (string, error) {
+	return "https://files/" + name, nil
+}
+
+// A file is attached when it is linked, or named alone on its line, as a
+// video's bare link is on GitHub.
+func TestAttach(t *testing.T) {
+	clone := t.TempDir()
+	write(t, clone, "projects/sample/.desktop/v/video.webm", "v")
+	write(t, clone, "projects/sample/out/a.png", "p")
+	s := &Server{git: attachGit{}}
+	sess := &Session{Clone: clone}
+	got, err := s.attach(context.Background(), sess, "projects/sample", "It says so now.\n\n/work/projects/sample/.desktop/v/video.webm\n\n![After](out/a.png)\n\nSee out/a.png in passing.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "It says so now.\n\nhttps://files/video.webm\n\n![After](https://files/a.png)\n\nSee out/a.png in passing."
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+}
