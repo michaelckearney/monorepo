@@ -261,6 +261,9 @@ func (s *Server) openItem(ctx context.Context, title, body, origin string, th *T
 		known[p.Name] = true
 	}
 	s.mu.Unlock()
+	if len(projects) > 1 {
+		return nil, fmt.Errorf("an item is in one project, or in none for the whole repo, not in %s", strings.Join(projects, " and "))
+	}
 	var labels []string
 	for _, p := range projects {
 		if !known[p] {
@@ -677,7 +680,7 @@ func (s *Server) schedule(ctx context.Context) {
 				continue
 			}
 			var why []string
-			agents := s.repo.Bots[t.Bot].Agents
+			agents := s.agentsFor(t)
 			if t.Item != nil && t.Item.Agent != "" {
 				agents = []string{t.Item.Agent}
 			}
@@ -856,4 +859,14 @@ func (s *Server) checkReady(ctx context.Context) {
 	if gained {
 		s.poke()
 	}
+}
+
+// agentsFor is the agents a task may run on, in fallback order: an
+// implementer's on an item for the whole repo are repo_agents.
+func (s *Server) agentsFor(t *Task) []string {
+	b := s.repo.Bots[t.Bot]
+	if t.Bot == "implementer" && t.Item != nil && len(t.Item.Projects) == 0 {
+		return b.RepoAgents
+	}
+	return b.Agents
 }

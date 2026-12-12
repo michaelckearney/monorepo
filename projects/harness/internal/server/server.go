@@ -364,7 +364,7 @@ func (s *Server) loadRepo(ctx context.Context) error {
 		return err
 	}
 	for bot, b := range r.Bots {
-		for _, a := range b.Agents {
+		for _, a := range b.AllAgents() {
 			if _, ok := agent.Get(a); !ok {
 				return fmt.Errorf("repo.yaml: bots.%s: %s is not an agent this harness knows (%s)", bot, a, strings.Join(agent.Names(), ", "))
 			}
@@ -381,7 +381,7 @@ func (s *Server) loadRepo(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		ap := api.Project{Name: p.Name, Modes: []string{}}
+		ap := api.Project{Name: p.Name, Modes: []string{}, Released: p.Build != nil}
 		if p.Run != nil {
 			ap.Modes = p.Run.Modes
 		}

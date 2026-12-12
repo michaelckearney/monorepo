@@ -57,6 +57,8 @@ type Slot struct {
 type Project struct {
 	Name  string   `json:"name"`
 	Modes []string `json:"modes"`
+	// Released is whether merges release it: whether it has a build.
+	Released bool `json:"released"`
 }
 
 // RunPlan is how the desktop app runs a branch of a project on your

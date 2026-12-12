@@ -1,0 +1,4 @@
+#!/bin/sh
+# harness tool build: the desktop framework's build, on this project: build the app: -mode, -platform and -out build one app into a folder.
+# The framework's README says what each takes.
+cd "$(dirname "$0")/../.." && HARNESS_PROJECT="$PWD" exec go -C ../../framework run ./cmd/desktop build "$@"

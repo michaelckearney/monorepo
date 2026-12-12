@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -143,10 +144,14 @@ var commands = map[string]command{
 // allowed is whether the session's bot may run a command: the digest has
 // commands of its own.
 func allowed(sess *Session, name string) bool {
-	if !slices.Contains(commands[name].bots, sess.Task.Bot) {
+	return allowedFor(sess.Task, name)
+}
+
+func allowedFor(t *Task, name string) bool {
+	if !slices.Contains(commands[name].bots, t.Bot) {
 		return false
 	}
-	if sess.Task.Digest != "" {
+	if t.Digest != "" {
 		return slices.Contains(digestCommands, name)
 	}
 	return name != "digest"
@@ -221,9 +226,10 @@ func (s *Server) sessionFor(r *http.Request) *Session {
 type Commands struct {
 	Bot      string   `json:"bot"`
 	Commands []string `json:"commands"`
-	// Tools are the folders of harness tools the bot may run, relative to
-	// the repo's root: the root's for chat and the coordinator, its
-	// projects' for the implementer and discovery.
+	// Tools are the folders of harness tools the bot may run, in the clone
+	// at /work: the root's for chat and the coordinator, the item's
+	// project's for the implementer (every project's on an item for the
+	// whole repo), and every project's for discovery.
 	Tools []string `json:"tools"`
 }
 
@@ -233,28 +239,77 @@ func (s *Server) listCommands(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no session for this token", http.StatusUnauthorized)
 		return
 	}
-	t := sess.Task
+	writeJSON(w, s.commandsFor(sess.Task))
+}
+
+// commandsFor is what a task's bot may run: its commands, and its folders
+// of harness tools. harness help shows them, and so does the prompt.
+func (s *Server) commandsFor(t *Task) Commands {
 	out := Commands{Bot: t.Bot, Commands: []string{}, Tools: []string{}}
 	for _, name := range order {
-		if allowed(sess, name) {
+		if allowedFor(t, name) {
 			out.Commands = append(out.Commands, commands[name].help)
 		}
 	}
 	switch t.Bot {
 	case "chat", "coordinator":
-		out.Tools = []string{"harness/tools"}
+		out.Tools = []string{"/work/harness/tools"}
 	case "implementer":
+		// An item for the whole repo may change what every project builds
+		// on, so it has every project's tools.
 		for _, p := range t.Item.Projects {
-			out.Tools = append(out.Tools, "projects/"+p+"/harness/tools")
+			out.Tools = append(out.Tools, "/work/projects/"+p+"/harness/tools")
 		}
+		if len(t.Item.Projects) > 0 {
+			break
+		}
+		fallthrough
 	case "discovery":
 		s.mu.Lock()
 		for _, p := range s.projects {
-			out.Tools = append(out.Tools, "projects/"+p.Name+"/harness/tools")
+			// Discovery improves what people use: a project that is never
+			// released, such as one for trying the bots out, has no one to
+			// improve it for. An implementer for the whole repo has them all.
+			if p.Released || t.Bot == "implementer" {
+				out.Tools = append(out.Tools, "/work/projects/"+p.Name+"/harness/tools")
+			}
 		}
 		s.mu.Unlock()
 	}
-	writeJSON(w, out)
+	return out
+}
+
+// commandsText is the prompt's list of the bot's commands and harness
+// tools, as harness help and harness tool show them, so what a bot is told
+// it can run is the commands themselves. A tool's description is the
+// comment on its second line, in main.
+func (s *Server) commandsText(ctx context.Context, t *Task) string {
+	c := s.commandsFor(t)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Your commands, as the %s (harness help shows them again):\n", c.Bot)
+	for _, l := range c.Commands {
+		b.WriteString("  harness " + l + "\n")
+	}
+	b.WriteString("  harness tool [name] [args]   list your harness tools, or run one\n")
+	b.WriteString("Add --json to a command for JSON. Git is for reading; these commands are how you write.\n")
+	var tools []string
+	for _, dir := range c.Tools {
+		rel := strings.TrimPrefix(dir, "/work/")
+		list, _ := s.mirrorGit(ctx, "ls-tree", "--name-only", "main", rel+"/")
+		for _, f := range strings.Fields(list) {
+			about := ""
+			if raw, err := s.mirrorGit(ctx, "show", "main:"+f); err == nil {
+				if lines := strings.SplitN(raw, "\n", 3); len(lines) > 1 {
+					about = strings.TrimSpace(strings.TrimPrefix(lines[1], "#"))
+				}
+			}
+			tools = append(tools, "  "+path.Base(f)+" ("+f+"): "+about)
+		}
+	}
+	if len(tools) > 0 {
+		b.WriteString("\nYour harness tools, run with harness tool <name> [args]:\n" + strings.Join(tools, "\n") + "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func (s *Server) command(w http.ResponseWriter, r *http.Request) {
@@ -533,7 +588,7 @@ func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, err
 		return result{}, err
 	}
 	it := sess.Task.Item
-	if len(it.Projects) > 0 {
+	if len(it.Projects) == 1 {
 		// In a merge of main, what main brought in is not the item's
 		// change: compare with main, so only what differs from it counts.
 		diff := []string{"diff", "--cached", "--name-only"}
@@ -541,14 +596,14 @@ func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, err
 			diff = append(diff, "MERGE_HEAD")
 		}
 		out, _ := s.gitIn(ctx, sess.Clone, false, diff...)
+		// An item in one project changes only that project's folder: the
+		// framework and what projects share are for items for the whole
+		// repo. Staged is left as it is: a reset would end a merge in
+		// progress, and commit stages everything again anyway.
+		dir := "projects/" + it.Projects[0] + "/"
 		for _, f := range strings.Fields(out) {
-			if p, ok := strings.CutPrefix(f, "projects/"); ok {
-				if name, _, _ := strings.Cut(p, "/"); !slices.Contains(it.Projects, name) {
-					// Staged is left as it is: a reset would end a
-					// merge in progress, and commit stages everything
-					// again anyway.
-					return result{}, fmt.Errorf("%s is in the %s project, and this item is for %s; leave it out or ask for another item", f, name, strings.Join(it.Projects, ", "))
-				}
+			if !strings.HasPrefix(f, dir) {
+				return result{}, fmt.Errorf("%s is outside %s, and this item is for the %s project only; leave it out. If the item can't be done without it, say what needs to change there with harness comment, for an item for the whole repo", f, strings.TrimSuffix(dir, "/"), it.Projects[0])
 			}
 		}
 	}

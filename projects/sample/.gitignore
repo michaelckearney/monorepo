@@ -1,0 +1,2 @@
+# desktop links node_modules to its package cache
+node_modules
