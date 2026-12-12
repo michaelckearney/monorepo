@@ -408,8 +408,11 @@ func (c *Client) FileURL(branch, path string) string {
 }
 
 // Attach uploads a file as an attachment, as dropping it into a comment
-// does, to uploads.github.com, as `gh --attach` does: the App's token may,
-// with write access to the repository. Its link is a user-attachments one.
+// does, to uploads.github.com, as `gh --attach` does. Its link is a
+// user-attachments one. It uploads with the owner's token,
+// owner_github_token: the endpoint refuses App installation tokens, write
+// access or not, and only GitHub's own Apps may
+// (https://github.com/cli/cli/issues/14309). The bot still writes what links it.
 func (c *Client) Attach(ctx context.Context, name string, data []byte) (string, error) {
 	c.mu.Lock()
 	id := c.repoID
@@ -444,9 +447,9 @@ func (c *Client) Attach(ctx context.Context, name string, data []byte) (string, 
 	if err != nil {
 		return "", err
 	}
-	token, err := c.token(ctx)
+	token, err := c.Secret("owner_github_token")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("github: attaching %s needs owner_github_token: %w", name, err)
 	}
 	req.ContentLength = int64(len(data))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -486,7 +489,7 @@ func (c *Client) Download(ctx context.Context, link string) ([]byte, string, err
 			return nil, "", platform.ErrNotOurs
 		}
 		target = c.API + c.repo() + "/contents/" + file + "?ref=" + url.QueryEscape(branch)
-	} else if strings.HasPrefix(path, "/user-attachments/") {
+	} else if strings.HasPrefix(path, "/user-attachments/") && !strings.HasSuffix(path, "/") {
 		target = link
 	} else {
 		return nil, "", platform.ErrNotOurs
