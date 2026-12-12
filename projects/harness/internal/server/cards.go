@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 	"path"
 	"regexp"
@@ -408,9 +407,9 @@ func (s *Server) download(ctx context.Context, urls []string, caps map[string]st
 			log.Printf("cards: %s: %v", u, err)
 			continue
 		}
-		ext := path.Ext(u)
-		if exts, _ := mime.ExtensionsByType(ctype); len(exts) > 0 {
-			ext = exts[len(exts)-1]
+		ext := extFor(ctype)
+		if ext == "" {
+			ext = path.Ext(u)
 		}
 		out = append(out, platform.File{Name: fmt.Sprintf("%d%s", i+1, ext), ContentType: ctype, Data: data, Caption: caps[u]})
 	}
