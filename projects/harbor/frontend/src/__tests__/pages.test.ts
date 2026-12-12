@@ -297,6 +297,8 @@ describe("the window", () => {
     const app = mountApp();
     expect(place.value).toBeNull();
     expect(app.text()).toContain("No dashboards yet");
+    expect(app.get('[aria-label="Dashboards"]').text()).not.toContain("No dashboards yet");
+    expect(app.get('[aria-label="Chats"]').text()).not.toContain("No chats yet");
     await button(app, "New dashboard").trigger("click");
     expect(place.value).toEqual({ kind: "dashboard", id: 0, editing: true });
   });
