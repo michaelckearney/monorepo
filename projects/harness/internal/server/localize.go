@@ -55,9 +55,9 @@ func (s *Server) localize(ctx context.Context, sess *Session, text string) strin
 			log.Printf("harness: downloading %s for %s: %v", link, sess.ID, err)
 			return link
 		}
-		name := fileName(link, ctype)
 		sum := sha256.Sum256(data)
-		name = hex.EncodeToString(sum[:6]) + "-" + name
+		prefix := hex.EncodeToString(sum[:6]) + "-"
+		name := prefix + strings.TrimPrefix(fileName(link, ctype), prefix)
 		dir := filepath.Join(sess.Clone, filepath.FromSlash(filesDir))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return link

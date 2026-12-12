@@ -3,12 +3,15 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
 // A read GitHub has answered before asks whether it changed, and an
@@ -110,5 +113,46 @@ func TestIssuesPRsAndChecks(t *testing.T) {
 	}
 	if sha, err := c.Merge(ctx, 2, "Fix it (#2)", "abc"); err != nil || sha != "def" {
 		t.Fatalf("merge: %s %v", sha, err)
+	}
+}
+
+// Attach uploads with the owner's token, since the endpoint refuses the
+// App's, and names the repository by its id.
+func TestAttachAsOwner(t *testing.T) {
+	var auth, query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/o/r":
+			w.Write([]byte(`{"id":42}`))
+		case "POST /user-attachments/assets":
+			auth, query = r.Header.Get("Authorization"), r.URL.RawQuery
+			w.Write([]byte(`{"url":"https://github.com/user-attachments/assets/u1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "", "o/r", func(name string) (string, error) {
+		if name != "owner_github_token" {
+			return "", fmt.Errorf("no %s", name)
+		}
+		return "owner", nil
+	})
+	c.Uploads = srv.URL
+	c.tok, c.tokExp = "app", time.Now().Add(time.Hour)
+	link, err := c.Attach(context.Background(), "shot.png", []byte("\x89PNG"))
+	if err != nil || link != "https://github.com/user-attachments/assets/u1" {
+		t.Fatalf("attach: %q %v", link, err)
+	}
+	if auth != "Bearer owner" || !strings.Contains(query, "repository_id=42") || !strings.Contains(query, "content_type=image%2Fpng") {
+		t.Fatalf("upload sent %q with %q", query, auth)
+	}
+}
+
+// A bare user-attachments address, as text may mention, is no file.
+func TestDownloadBareAttachments(t *testing.T) {
+	c := New("", "", "o/r", nil)
+	if _, _, err := c.Download(context.Background(), "https://github.com/user-attachments/assets/"); !errors.Is(err, platform.ErrNotOurs) {
+		t.Fatalf("bare address: %v", err)
 	}
 }
