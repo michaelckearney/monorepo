@@ -69,7 +69,7 @@ const (
 		"a checklist (`- [ ] …`) of what review will check. The harness adds where it came from."
 	prStyle = "The summary you give `harness done` is the pull request's description, in markdown, and the card in #pull-requests shows it whole, so keep it short: " +
 		"a few sentences on what changes for someone using it, in their terms, not how the code changed, which the diff shows; " +
-		"then, when there is something to see, the one video you recorded, alone on its line. " +
+		"then, when there is something to see, the one video you recorded: its path, alone on its line. " +
 		"What a reviewer must know besides, such as a risk or something not done, goes in a comment on the item. " +
 		"The harness adds the line that closes the issue."
 	commentStyle = "Write markdown. Comment only to ask, to answer, or to say why you changed course, in a few sentences, " +
