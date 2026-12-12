@@ -169,8 +169,20 @@ func (c *Client) GetIssue(ctx context.Context, number int) (platform.Issue, erro
 	return is, nil
 }
 
+// CloseIssue closes an issue. GitHub may be closing it at the same time,
+// from a merged PR's "Closes #n", and then refuses this close: an issue
+// that is closed either way is closed.
 func (c *Client) CloseIssue(ctx context.Context, number int) error {
-	return c.do(ctx, "PATCH", fmt.Sprintf("%s/issues/%d", c.repo(), number), map[string]any{"state": "closed"}, nil)
+	err := c.do(ctx, "PATCH", fmt.Sprintf("%s/issues/%d", c.repo(), number), map[string]any{"state": "closed"}, nil)
+	if err != nil {
+		var now struct {
+			State string `json:"state"`
+		}
+		if c.do(ctx, "GET", fmt.Sprintf("%s/issues/%d", c.repo(), number), nil, &now) == nil && now.State == "closed" {
+			return nil
+		}
+	}
+	return err
 }
 
 func (c *Client) Comment(ctx context.Context, number int, body string) error {
