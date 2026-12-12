@@ -234,12 +234,13 @@ func (c *Client) parent(ctx context.Context, id string) (string, error) {
 }
 
 // answer answers a pressed button. Discord wants an answer within three
-// seconds, so the bot says it is thinking, then says what press says, to
-// the person who pressed it only.
+// seconds, so the bot first takes the press without a word; the card
+// shows what it did. When press says something, such as why it could not,
+// that goes to the person who pressed it only.
 func (c *Client) answer(i interaction, press func(bool, string) string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err := c.do(ctx, "POST", "/interactions/"+i.ID+"/"+i.Token+"/callback", map[string]any{"type": 5, "data": map[string]any{"flags": 64}}, nil)
+	err := c.do(ctx, "POST", "/interactions/"+i.ID+"/"+i.Token+"/callback", map[string]any{"type": 6}, nil)
 	if err != nil {
 		log.Printf("discord: answering a button: %v", err)
 		return
@@ -249,9 +250,9 @@ func (c *Client) answer(i interaction, press func(bool, string) string) {
 	c.mu.Unlock()
 	text := press(owner, i.Data.CustomID)
 	if strings.TrimSpace(text) == "" {
-		text = "Done."
+		return
 	}
-	err = c.do(ctx, "PATCH", "/webhooks/"+i.ApplicationID+"/"+i.Token+"/messages/@original", map[string]any{"content": text}, nil)
+	err = c.do(ctx, "POST", "/webhooks/"+i.ApplicationID+"/"+i.Token, map[string]any{"content": text, "flags": 64}, nil)
 	if err != nil {
 		log.Printf("discord: answering a button: %v", err)
 	}
