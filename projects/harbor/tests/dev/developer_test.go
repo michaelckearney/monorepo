@@ -29,6 +29,12 @@ func TestRunsOneOfTheAgentsTools(t *testing.T) {
 	click(t, form.GetByRole("button"))
 	e2e.Expect(t, form.GetByLabel("Result of read_dashboard")).ToHaveText("{\n  \"error\": \"there is no dashboard named Nope\"\n}")
 	e2e.Expect(t, form.GetByText("Took ")).ToBeVisible()
+
+	// Each tool shows exactly one Run: the open ones beside their input, the
+	// closed ones in their row.
+	oneRunPerTool(t, page, "read_dashboard")
+	oneRunPerTool(t, page, "delete_dashboard")
+	oneRunPerTool(t, page, "list_dashboards")
 }
 
 // The Benchmarks page lists the scenarios for a new run, and a run needs a
