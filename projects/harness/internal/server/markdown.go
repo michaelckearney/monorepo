@@ -105,20 +105,21 @@ func short(body string) (text string, files []string) {
 		first = body[at[0][1]:end]
 	}
 	text, _ = translate(first)
-	var videos, images []string
-	_, all := translate(body)
-	for _, f := range all {
-		if mdVideo.MatchString(f) {
-			videos = append(videos, f)
-		} else {
-			images = append(images, f)
-		}
+	// Told apart by how they are written, not by their address: GitHub
+	// hosts images and videos at the same kind of address.
+	body = mdComment.ReplaceAllString(body, "")
+	var videos []string
+	for _, m := range mdVideo.FindAllStringSubmatch(body, -1) {
+		videos = append(videos, m[1])
 	}
 	if len(videos) > 0 {
 		return text, videos
 	}
-	if len(images) > 0 {
-		return text, images[:1]
+	if m := mdImage.FindStringSubmatch(body); m != nil {
+		return text, []string{m[2]}
+	}
+	if m := mdImgTag.FindStringSubmatch(body); m != nil {
+		return text, []string{m[1]}
 	}
 	return text, nil
 }
