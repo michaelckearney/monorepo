@@ -18,7 +18,7 @@ vi.mock("@backend", () => ({
 vi.mock("@desktop", () => ({ hasFeature: vi.fn(async () => true), feature: vi.fn() }));
 
 const task = (): Task => ({ id: "item-91", kind: "item", band: "waiting", title: "t", num: 91, pr: 92, branch: "b", projects: ["harbor"] }) as Task;
-const projects = (): Project[] => [{ name: "harbor", modes: ["prod", "dev"] }];
+const projects = (): Project[] => [{ name: "harbor", modes: ["prod", "dev"], released: true }];
 const runOut = { id: "r1", now: "running…", output: "building the app", done: false, result: "" };
 
 beforeEach(() => {

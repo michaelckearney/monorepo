@@ -67,9 +67,11 @@ var prompts = map[string]string{
 const (
 	issueStyle = "An item's body is markdown: one line saying what to do, then `## Why`, then `## Done when`, " +
 		"a checklist (`- [ ] …`) of what review will check. The harness adds where it came from."
-	prStyle = "The summary you give `harness done` is the pull request's description, in markdown: " +
-		"`## Summary` in a line or two; `## Changes`, as bullets; `## How I checked`, the commands you ran and what they showed; " +
-		"`## Screenshots` when there is something to see; and `## Notes` for risks or follow-ups, when there are any. " +
+	prStyle = "The summary you give `harness done` is the pull request's description, in markdown. It says what changes for someone using it, " +
+		"not how the code changed, which the diff shows: `## What changes`, one to three sentences in their terms; " +
+		"`## Evidence`, when there is something to see: the video you recorded, or one screenshot when nothing moves, each with what it shows as its alt text; " +
+		"and `## For review`, only for what a reviewer must know, such as a risk, something not done, or a decision you made. " +
+		"The card in #pull-requests and the daily digest show only What changes and the evidence. " +
 		"The harness adds the line that closes the issue."
 	commentStyle = "Write markdown. Comment only to ask, to answer, or to say why you changed course, in a few sentences, " +
 		"quoting what you answer; your history shows the rest. Link a local file, such as a screenshot in a folder git ignores, " +
@@ -405,7 +407,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		Label:   s.label,
 		Image:   image,
 		Mounts:  mounts,
-		Workdir: "/work",
+		Workdir: workdir(sess.Task),
 		Env:     env,
 		Cmd:     rt.Command(as),
 	}, out)
@@ -426,8 +428,8 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 }
 
 // prompt is what a session is told: the bot's built-in prompt, then
-// repo.yaml's for the bot, then its starting context, which it also gets
-// as JSON.
+// repo.yaml's for the bot, then its commands and harness tools, then its
+// starting context, which it also gets as JSON.
 func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string, []byte) {
 	prompt := prompts[t.Bot] + "\n\n" + commentStyle
 	if t.Digest != "" {
@@ -436,6 +438,7 @@ func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string
 	if strings.TrimSpace(repoPrompt) != "" {
 		prompt += "\n\n" + strings.TrimSpace(repoPrompt)
 	}
+	prompt += "\n\n" + s.commandsText(ctx, t)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -577,7 +580,7 @@ func (s *Server) State() api.State {
 	}
 	var used []string
 	for _, b := range []string{"chat", "implementer", "discovery", "coordinator"} {
-		for _, a := range s.repo.Bots[b].Agents {
+		for _, a := range s.repo.Bots[b].AllAgents() {
 			if !slices.Contains(used, a) {
 				used = append(used, a)
 			}
@@ -681,4 +684,14 @@ func label(t *Task) string {
 		return fmt.Sprintf("coordinator: after #%d merged", t.Merged)
 	}
 	return t.Bot
+}
+
+// workdir is where a session starts in its clone: an implementer on an item
+// in one project starts in that project's folder, where its AGENTS.md is,
+// and every other session at the repo's root.
+func workdir(t *Task) string {
+	if t.Bot == "implementer" && t.Item != nil && len(t.Item.Projects) == 1 {
+		return "/work/projects/" + t.Item.Projects[0]
+	}
+	return "/work"
 }

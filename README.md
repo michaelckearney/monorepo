@@ -16,6 +16,10 @@ repo.yaml, Dockerfile   the harness's settings for this repo, and the environmen
 framework/              desktop apps: Go backend, Vue frontend, shared UI (@ui)
 projects/harness/       the harness: cli/, internal/, backend/, frontend/, fixture/
 projects/harbor/        Harbor: services, dashboards, and its own agent
+projects/sample/        a small to-do app, for trying out the bots and the framework;
+                        never released
+AGENTS.md               the rules for agents, here and in each project and the framework;
+                        each CLAUDE.md links to its folder's
 ```
 
 Each project's `project.yaml` has `test` and `build` commands, `run`, and
