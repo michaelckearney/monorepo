@@ -18,6 +18,9 @@ settings for this repo and the image sessions and CI run in.
   work, and `-e2e` when you change what someone sees. The e2e tests take
   minutes
 - a framework change is checked in every project that uses what changed
+- CI runs the full tests, e2e too, of each project a pull request changes,
+  and of every project when it changes anything outside `projects/`, so an
+  item in one project has no need to run another project's tests
 
 # EVIDENCE
 
