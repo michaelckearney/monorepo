@@ -766,8 +766,8 @@ func script(c Ctx) []Act {
 			switch {
 			case strings.Contains(r, "requested changes") || strings.Contains(r, "your comment"):
 				return change([]Act{
-					sh("sed -i 's/Hello, /Hi, /g' greet.go greet_test.go"),
-					sh("go test ./..."),
+					sh("sed -i 's/Hello, /Hi, /g' projects/hello/greet.go projects/hello/greet_test.go"),
+					sh("cd projects/hello && go test ./..."),
 					sh("harness tool"),
 					sh("harness tool demo"),
 					sh("harness tool screenshot"),
@@ -776,12 +776,12 @@ func script(c Ctx) []Act {
 					prBody("hello greets you by name, from `NAME`, and greets World when it is not set. It says Hi, as you asked.",
 						[]string{"`projects/hello/greet.go`: `greet` falls back to World, and says Hi.", "`projects/hello/greet_test.go`: covers both, with Hi."},
 						"```\n$ go test ./...\nok  \texample.com/hello\n$ harness tool demo\ngo run .            → Hi, World\nNAME=Ada go run .   → Hi, Ada\n```",
-						"## Screenshots\n\n![hello in a terminal: Hi, World, then Hi, Ada](out/hello.png)"))
+						"## Screenshots\n\n![hello in a terminal: Hi, World, then Hi, Ada](projects/hello/out/hello.png)"))
 			case strings.Contains(r, "CI failed"):
 				// Keep the greeting the tests ask for, which a review may have changed.
-				return change([]Act{write("greet.go", greetFixed),
-					sh(`if grep -q "Hi, " greet_test.go; then sed -i 's/Hello, /Hi, /g' greet.go; fi`),
-					sh("go test ./..."),
+				return change([]Act{write("projects/hello/greet.go", greetFixed),
+					sh(`if grep -q "Hi, " projects/hello/greet_test.go; then sed -i 's/Hello, /Hi, /g' projects/hello/greet.go; fi`),
+					sh("cd projects/hello && go test ./..."),
 					harness("CI caught that `go run .` without `NAME` printed `Hello, ` with nothing after it. `greet` now falls back to World.",
 						"comment", "--text-file", "-")},
 					"fix(hello): greet World when NAME is not set", "feat(hello): greet by name",
@@ -790,7 +790,7 @@ func script(c Ctx) []Act {
 						"```\n$ go test ./...\nok  \texample.com/hello\n```",
 						"## Notes\n\nThe first push failed CI: an empty `NAME` printed `Hello, `. Fixed in the second commit."))
 			}
-			return change([]Act{write("greet.go", greetFirst), write("greet_test.go", greetTest)},
+			return change([]Act{write("projects/hello/greet.go", greetFirst), write("projects/hello/greet_test.go", greetTest)},
 				"feat(hello): greet by name", "feat(hello): greet by name",
 				prBody("hello greets you by name, from `NAME`.", []string{"`projects/hello/greet.go`: `greet` takes the name.", "`projects/hello/greet_test.go`: a test for it."},
 					"Left the tests to CI."))
@@ -834,7 +834,7 @@ func script(c Ctx) []Act {
 			return change([]Act{write("LICENSE", "MIT License\n")}, "chore: add a LICENSE file", "chore: add a LICENSE file",
 				"The repo has a license.", "`LICENSE`: the MIT license.")
 		case tDocsHello:
-			return change([]Act{write("README.md", "# hello\n\nGreets you: `NAME=Ada go run .`\n")},
+			return change([]Act{write("projects/hello/README.md", "# hello\n\nGreets you: `NAME=Ada go run .`\n")},
 				"docs(hello): add a README", "docs(hello): add a README",
 				"hello has a README.", "`projects/hello/README.md`: what hello does, and how to run it.")
 		case tSecurity:

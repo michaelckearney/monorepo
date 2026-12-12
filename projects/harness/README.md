@@ -197,9 +197,9 @@ port: 7420
 - **#pull-requests** has a card for each item's PR, edited as it goes: the
   bot working on it, CI failed, ready for review, approved and what the
   merge waits on, merged, released, or the release failed. It shows the
-  first section of the PR's description, which says what changes for
-  someone using it, and its evidence: its videos, or its first image when
-  it has none. The title links to the rest on GitHub. It has **Approve**. Approve is the server owner's alone,
+  PR's description whole: the implementer keeps it to a few sentences on
+  what changes for someone using it, and one video, with Before and After
+  joined when there was a before. The title links to the PR. It has **Approve**. Approve is the server owner's alone,
   and approves as the owner's GitHub account, with `owner_github_token`: the
   App cannot approve its own PRs. The thread under a card is for talking
   about the PR: mention the bot there and it knows which PR. When CI fails
@@ -234,21 +234,28 @@ do now, and the branch comes back and the implementer starts again.
 
 An item's scope is a label on its issue: `project:<name>` for an item in
 one project, or `repo` for one that may change anything in the repo, such
-as the framework or repo.yaml. An item is in one project at most. The
-implementer of a project item may change only that project's folder,
-starts its session there, has that project's harness tools, and runs on
-repo.yaml's `agents`; one for the whole repo starts at the root, has every
-project's tools, and runs on `repo_agents`. So projects can be kept simple
-enough for a smaller model, and what they share goes to a stronger one. A
-project item that needs a change outside its folder says so in a comment,
-for an item for the whole repo.
+as the framework or repo.yaml. An item is in one project at most. Every
+session starts at the repo's root, so a project item's implementer can read
+the framework's code and see what it offers. It may commit only in that
+project's folder, has that project's harness tools, and runs on repo.yaml's
+`agents`; one for the whole repo has every project's tools, and runs on
+`repo_agents`. So projects can be kept simple enough for a smaller model,
+and what they share goes to a stronger one. A project item that needs a
+change outside its folder runs `harness escalate` with the reason: the
+harness comments it on the issue, relabels the issue `repo`, and an
+implementer for the whole repo carries on from the session, moved into its
+agent's format.
 
-A bot's prompt is its built-in prompt, repo.yaml's for it, the commands and
-harness tools it may run (what `harness help` and `harness tool` show,
-from the same table), and its starting context. The repo's rules are in
-`AGENTS.md` files, which the agents read themselves: the root's, and the
-project's, where a project item starts. Each has a `CLAUDE.md` link to it,
-for Claude Code.
+The chat bot talks with the owner about the repo and its work, and opens an
+item when someone wants work done, in a project when the change fits in its
+folder.
+
+A bot's prompt is its built-in prompt, repo.yaml's for it, a project item's
+`AGENTS.md`, the commands and harness tools it may run (what `harness help`
+and `harness tool` show, from the same table), and its starting context.
+The repo's rules are in `AGENTS.md` files: the agents read the root's
+themselves, and a project's is in its items' prompts. Each has a
+`CLAUDE.md` link to it, for Claude Code.
 
 Discovery leaves out a project that has no `build:`, which is never
 released, such as `projects/sample`, which is for trying the bots out.
