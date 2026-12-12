@@ -96,7 +96,7 @@ func (s *Server) readUsage(ctx context.Context) {
 	s.mu.Lock()
 	var names []string
 	for _, b := range s.repo.Bots {
-		for _, a := range b.Agents {
+		for _, a := range b.AllAgents() {
 			if !slices.Contains(names, a) {
 				names = append(names, a)
 			}

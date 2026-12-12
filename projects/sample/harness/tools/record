@@ -1,0 +1,4 @@
+#!/bin/sh
+# harness tool record: the desktop framework's record, on this project: drive the app and record it, as evidence: record start, record <step>, record stop.
+# The framework's README says what each takes.
+cd "$(dirname "$0")/../.." && HARNESS_PROJECT="$PWD" exec go -C ../../framework run ./cmd/desktop record "$@"
