@@ -1,9 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	pngpkg "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -24,13 +29,19 @@ import (
 // last, and that a session Seed writes from another agent's turns is one
 // the agent continues. Pinning a new version means these pass on it.
 //
-// They need Docker, and download each pinned build once, into the user's
-// cache folder. -short skips them.
+// They also check that an image the agent reads reaches the model.
+//
+// They need Docker, and download each pinned build once, into the temp
+// folder. -short skips them.
 
 type fakeProvider struct {
 	URL  string
 	mu   sync.Mutex
 	sent []string
+	// read is the file the model asks the agent to read, when a request
+	// names it and has no tool result yet: tool is the agent's read tool,
+	// and input its arguments.
+	read, tool, input string
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -53,7 +64,32 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Stream bool }
 	json.Unmarshal(b, &in)
 	fl, _ := w.(http.Flusher)
+	body := string(b)
+	readNow := f.read != "" && strings.Contains(body, f.read) && !strings.Contains(body, "tool_result") && !strings.Contains(body, `"role":"tool"`)
 	switch {
+	case readNow && strings.HasSuffix(r.URL.Path, "/messages") && in.Stream:
+		w.Header().Set("Content-Type", "text/event-stream")
+		input, _ := json.Marshal(f.input)
+		for _, e := range [][2]string{
+			{"message_start", `{"type":"message_start","message":{"id":"msg_2","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}}`},
+			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"` + f.tool + `","input":{}}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":` + string(input) + `}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":1}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		} {
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e[0], e[1])
+			fl.Flush()
+		}
+	case readNow && strings.HasSuffix(r.URL.Path, "/chat/completions"):
+		w.Header().Set("Content-Type", "text/event-stream")
+		call, _ := json.Marshal(map[string]any{"id": "c2", "object": "chat.completion.chunk", "created": 1, "model": "m",
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{
+				map[string]any{"index": 0, "id": "call_1", "type": "function", "function": map[string]any{"name": f.tool, "arguments": f.input}},
+			}}, "finish_reason": nil}}})
+		fmt.Fprintf(w, "data: %s\n\n", call)
+		fmt.Fprintf(w, "data: %s\n\n", `{"id":"c2","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
 	case strings.HasSuffix(r.URL.Path, "/messages") && in.Stream:
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, e := range [][2]string{
@@ -93,12 +129,30 @@ func (f *fakeProvider) lastHas(want string) bool {
 	return false
 }
 
-// run runs the agent once in a container on prompt, with state mounted.
+// anyHas is whether any request the agent sent had want in it.
+func (f *fakeProvider) anyHas(want string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sent {
+		if strings.Contains(s, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// run runs the agent once in a container on prompt, with state mounted,
+// and shot.png, a red square, in its working folder.
 func run(t *testing.T, r Runtime, agents, state, proxy, prompt string, cont bool) {
 	t.Helper()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644)
 	work := t.TempDir()
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{255, 0, 0, 255}}, image.Point{}, draw.Src)
+	var png bytes.Buffer
+	pngpkg.Encode(&png, img)
+	os.WriteFile(filepath.Join(work, "shot.png"), png.Bytes(), 0o644)
 	s := Session{Bot: "implementer", Prompt: "/session/prompt.md", Proxy: proxy, Token: "test", Model: "m",
 		Program: "/agents/" + filepath.ToSlash(Path(r)), Continue: cont}
 	args := []string{"run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
@@ -179,6 +233,19 @@ func TestResume(t *testing.T) {
 			}
 			if turns, _ = r.Transcript(moved); !has(turns, "user", "albatross") || !has(turns, "user", "Which word?") {
 				t.Fatalf("transcript of the moved session: %+v", turns)
+			}
+
+			// An image it reads reaches the model.
+			fake.mu.Lock()
+			fake.read = workdir + "/shot.png"
+			fake.tool, fake.input = "Read", `{"file_path":"`+fake.read+`"}`
+			if name == "opencode" {
+				fake.tool, fake.input = "read", `{"filePath":"`+fake.read+`"}`
+			}
+			fake.mu.Unlock()
+			run(t, r, agents, t.TempDir(), proxy, "Look at "+fake.read+".", false)
+			if !fake.anyHas("iVBORw0KGgo") {
+				t.Fatal("the image it read did not reach the model")
 			}
 		})
 	}

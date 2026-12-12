@@ -48,7 +48,12 @@ func (opencode) Env(s Session) []string {
 				// No timeout: a model gateway holds a request while it loads
 				// the model, which can take minutes.
 				"options": map[string]any{"baseURL": s.Proxy, "apiKey": s.Token, "timeout": false},
-				"models":  map[string]any{s.Model: map[string]any{"name": s.Model, "tool_call": true}},
+				// Images are declared, or opencode leaves out the screenshots
+				// a bot reads: the models the harness runs take them.
+				"models": map[string]any{s.Model: map[string]any{
+					"name": s.Model, "tool_call": true, "attachment": true,
+					"modalities": map[string]any{"input": []string{"text", "image"}, "output": []string{"text"}},
+				}},
 			},
 		},
 	})

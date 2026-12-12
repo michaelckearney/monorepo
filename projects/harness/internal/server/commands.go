@@ -292,7 +292,7 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var err error
 	for _, k := range markdown {
-		if v, ok := c.Flags[k]; ok && err == nil && name != "reply" {
+		if v, ok := c.Flags[k]; ok && err == nil {
 			c.Flags[k], err = s.attach(ctx, sess, c.Dir, v)
 		}
 	}
@@ -313,11 +313,17 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
+	// What it reads links files as local paths, as what it writes does.
 	if r.Header.Get("Accept") == "application/json" {
-		writeJSON(w, out.Data)
+		var raw strings.Builder
+		enc := json.NewEncoder(&raw)
+		enc.SetEscapeHTML(false)
+		enc.Encode(out.Data)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, s.localize(ctx, sess, raw.String()))
 		return
 	}
-	fmt.Fprintln(w, out.Text)
+	fmt.Fprintln(w, s.localize(ctx, sess, out.Text))
 }
 
 // target is the item a chat or coordinator command names with --item, or

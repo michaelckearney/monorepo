@@ -335,6 +335,12 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	repoPrompt := s.repo.Bots[t.Bot].Prompt
 	s.mu.Unlock()
 	prompt, cjson := s.prompt(ctx, t, repoPrompt)
+	// The files its context links to, such as an issue's screenshots, are
+	// in its clone, linked there.
+	if local := s.localize(ctx, sess, string(cjson)); local != string(cjson) {
+		prompt = strings.Replace(prompt, string(cjson), local, 1)
+		cjson = []byte(local)
+	}
 	os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644)
 	os.WriteFile(filepath.Join(dir, "context.json"), cjson, 0o644)
 	defer os.RemoveAll(dir)

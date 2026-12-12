@@ -51,8 +51,9 @@ build:
 framework:
   name: Harness
   id: com.michaelckearney.harness
-  # Apart from ~/.harness, where a harness started with no storage keeps its own.
-  data: ~/.harness-app
+  # The app's data is in ~/.harness/data/<mode>, beside ~/.harness/server
+  # (harness start's) and ~/.harness/desktop (the framework tool's cache).
+  data: ~/.harness
   default_mode: prod
   modes:
     prod:

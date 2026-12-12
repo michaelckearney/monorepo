@@ -35,7 +35,9 @@ type Host struct {
 	// Containers is the container runtime: docker or podman.
 	Containers string `yaml:"containers"`
 	Port       int    `yaml:"port"`
-	Storage    string `yaml:"storage"`
+	// Storage is the folder harness.yaml is in, where the harness keeps
+	// everything else: ~/.harness/server for harness start.
+	Storage string `yaml:"-"`
 	// Poll is how often the harness asks GitHub what changed.
 	Poll time.Duration `yaml:"poll"`
 }
@@ -162,13 +164,24 @@ func strict(raw []byte, v any, name string) error {
 	return nil
 }
 
-// LoadHost reads harness.yaml in dir.
+// ServerDir is where harness start keeps its harness.yaml and everything
+// else: ~/.harness/server.
+func ServerDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".harness", "server"), nil
+}
+
+// LoadHost reads harness.yaml in dir, the folder the harness keeps
+// everything in.
 func LoadHost(dir string) (*Host, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "harness.yaml"))
 	if err != nil {
 		return nil, fmt.Errorf("no harness.yaml in %s: harness start reads it from the folder it runs in", dir)
 	}
-	h := &Host{Containers: "docker", Port: 8080, Storage: "~/.harness", Poll: 15 * time.Second}
+	h := &Host{Containers: "docker", Port: 8080, Poll: 15 * time.Second}
 	if err := strict(raw, h, "harness.yaml"); err != nil {
 		return nil, err
 	}
@@ -195,13 +208,11 @@ func LoadHost(dir string) (*Host, error) {
 	if h.Containers != "docker" && h.Containers != "podman" {
 		return nil, fmt.Errorf("harness.yaml: containers must be docker or podman")
 	}
-	if strings.HasPrefix(h.Storage, "~/") {
-		home, _ := os.UserHomeDir()
-		h.Storage = filepath.Join(home, h.Storage[2:])
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
 	}
-	if !filepath.IsAbs(h.Storage) {
-		h.Storage = filepath.Join(dir, h.Storage)
-	}
+	h.Storage = abs
 	return h, nil
 }
 
