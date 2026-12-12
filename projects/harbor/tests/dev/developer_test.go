@@ -35,6 +35,11 @@ func TestRunsOneOfTheAgentsTools(t *testing.T) {
 	oneRunPerTool(t, page, "read_dashboard")
 	oneRunPerTool(t, page, "delete_dashboard")
 	oneRunPerTool(t, page, "list_dashboards")
+
+	// A tool that takes no input keeps exactly one Run when open too, beside
+	// where its input would be.
+	click(t, role(page, "button", "Run list_dashboards"))
+	oneRunPerTool(t, page, "list_dashboards")
 }
 
 // The Benchmarks page lists the scenarios for a new run, and a run needs a
