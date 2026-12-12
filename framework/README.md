@@ -735,7 +735,16 @@ harness record see "Hello, Ada"      # a claim: fails if the text is not on scre
 harness record shot "greeting shown" # a screenshot, captioned by what it shows
 harness record stop                  # replays everything into .desktop/recordings/<time>/,
                                      # and prints the path of each file it writes
+harness record cut cut.yaml          # plays parts of finished recordings into one video
 ```
+
+A finished recording keeps the app it ran and its steps, so `cut` can play
+them again after the code has changed: a Before recorded on the old code
+and an After on the new one go into one video, each part under its title.
+The cut list names each part's recording, which of its steps to show (`2-4`,
+`3`, or all of them when left out) and its title. A part's earlier steps
+run under its title, to set the app up; its own run at the replay's pace,
+on fresh data.
 
 Run `harness record` for the full list. It is a curated part of
 [Playwright CLI](https://playwright.dev/docs/getting-started-cli):

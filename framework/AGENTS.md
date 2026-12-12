@@ -70,6 +70,23 @@ at it, and if it shows that, it is your Before: link it where it is, under
 change anything, with the steps that show it. After the change, record what
 it does now, with whatever steps that takes: they need not be the same.
 
+When you have both, join them into one video with `harness tool record cut
+<file>`, where the file lists the steps of each recording to show, each
+under a title. It plays each recording on the app it was recorded on, so
+the Before shows the old app:
+
+```yaml
+- recording: .desktop/recordings/<time of the Before>
+  steps: 1-3
+  title: "Before: the list said it twice"
+- recording: .desktop/recordings/<time of the After>
+  steps: 2-4
+  title: "After: the list says it once"
+```
+
+A part's earlier steps run under its title, to set the app up. `cut`
+prints the video's path.
+
 Put the evidence in the summary you give `harness done`, under
 `## Evidence`: the video, or one screenshot when nothing moves, with the
 Before first. A video plays only on a line of its own; an image's alt text
