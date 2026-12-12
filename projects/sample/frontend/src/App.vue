@@ -38,7 +38,7 @@ async function remove(id: number) {
       <Input v-model="text" aria-label="New item" placeholder="Something to do" />
       <Button type="submit" :disabled="!text.trim()">Add</Button>
     </form>
-    <p v-if="!items.length" class="empty">Nothing to do yet</p>
+    <p v-if="!items.length" class="empty">Nothing to do yet. Add something above.</p>
     <ul v-else aria-label="Items">
       <li v-for="item in items" :key="item.id" :class="{ done: item.done }">
         <label>
