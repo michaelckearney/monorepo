@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { Button } from "@ui/components/button";
+import { Input } from "@ui/components/input";
+import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-vue-next";
+import IconButton from "@ui/components/IconButton.vue";
 import { computed, ref, watch } from "vue";
 import { LiveView, useTab } from "@desktop";
 import { Tools } from "@backend";
@@ -84,20 +87,21 @@ async function close() {
         />
       </ul>
       <form class="bar" aria-label="Address bar" @submit.prevent="go">
-        <Button size="sm" variant="outline" type="button" aria-label="Back" :disabled="!current.canGoBack" @click="current.back().catch(report)">
-          ←
-        </Button>
-        <Button size="sm" variant="outline"
+        <IconButton type="button" label="Back" :disabled="!current.canGoBack" @click="current.back().catch(report)">
+          <ArrowLeft />
+        </IconButton>
+        <IconButton
           type="button"
-          aria-label="Forward"
+          label="Forward"
           :disabled="!current.canGoForward"
           @click="current.forward().catch(report)"
         >
-          →
-        </Button>
-        <Button size="sm" variant="outline" type="button" aria-label="Reload" @click="current.reload().catch(report)">↻</Button>
-        <input
+          <ArrowRight />
+        </IconButton>
+        <IconButton type="button" label="Reload" @click="current.reload().catch(report)"><RefreshCw /></IconButton>
+        <Input
           v-model="address"
+          class="h-control-sm flex-1"
           aria-label="Address"
           autocomplete="off"
           spellcheck="false"
@@ -157,18 +161,9 @@ h2 {
 }
 .bar {
   display: flex;
+  align-items: center;
   gap: calc(var(--spacing) * 1);
   margin: calc(var(--spacing) * 2) 0;
-}
-.bar input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--background);
-  color: var(--foreground);
 }
 .view {
   flex: 1;
