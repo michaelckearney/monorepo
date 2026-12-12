@@ -18,7 +18,7 @@
 //	                    over the server's socket, and the bridge to the shell
 //	  shell/            the desktop shell's own frontend, which
 //	                    vite.shell.config.mjs builds into app/shell
-//	  deps/             links into ~/.desktop/deps, one per dependency
+//	  deps/             links into ~/.harness/desktop/deps, one per dependency
 //	  data/<mode>/      the app's data folder under `harness run` and
 //	                    `harness cli`
 //	  packages/<key>/   the npm installs every checkout's node_modules links

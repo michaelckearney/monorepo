@@ -2,31 +2,20 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 )
-
-// attachBranch holds the files bots attach, one commit per file, apart
-// from main and the items' branches.
-const attachBranch = "harness-attachments"
 
 // maxAttachment is the largest file a bot can attach.
 const maxAttachment = 20 << 20
 
 // mdLink is a markdown link or image: [text](target) or ![alt](target "title").
 var mdLink = regexp.MustCompile(`(!?\[[^\]]*\])\(\s*([^)\s]+)(\s+"[^"]*")?\s*\)`)
-
-var attachMu sync.Mutex
 
 // attach uploads each local file the markdown links to and relinks it, so a
 // bot attaches a file just by linking it. A linked image becomes an image. A link is local when it has no
@@ -67,93 +56,32 @@ func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (s
 			failed = fmt.Errorf("%s is over %d MB, too big to attach", target, maxAttachment>>20)
 			return m
 		}
-		link, err := s.upload(ctx, path.Base(p), data)
+		link, err := s.git.Attach(ctx, path.Base(p), data)
 		if err != nil {
 			failed = fmt.Errorf("attaching %s: %v", target, err)
 			return m
 		}
-		return shown(g[1], p) + "(" + link + g[3] + ")"
+		if text := shown(g[1], p); text != "" {
+			return text + "(" + link + g[3] + ")"
+		}
+		return link
 	})
 	return out, failed
 }
 
 // shown makes a link to an image an image, so it is shown in place: on the
-// pull request, and on its card in Discord.
+// pull request, and on its card in Discord. A video is its bare link,
+// which GitHub plays when it is on a line of its own.
 func shown(text, file string) string {
 	switch strings.ToLower(path.Ext(file)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
 		if !strings.HasPrefix(text, "!") {
 			return "!" + text
 		}
+	case ".webm", ".mp4", ".mov":
+		return ""
 	}
 	return text
-}
-
-// upload pushes a file to the attachments branch, named by its content so
-// the same file is kept once, and returns its link on the Git platform.
-func (s *Server) upload(ctx context.Context, name string, data []byte) (string, error) {
-	sum := sha256.Sum256(data)
-	file := hex.EncodeToString(sum[:6]) + "-" + regexp.MustCompile(`[^A-Za-z0-9._-]+`).ReplaceAllString(name, "-")
-	attachMu.Lock()
-	defer attachMu.Unlock()
-	for try := 0; ; try++ {
-		parent := s.rev(ctx, "refs/heads/"+attachBranch)
-		var listing string
-		if parent != "" {
-			out, err := s.mirrorGit(ctx, "ls-tree", parent)
-			if err != nil {
-				return "", err
-			}
-			if strings.Contains(out, "\t"+file+"\n") {
-				return s.git.FileURL(attachBranch, file), nil
-			}
-			listing = out
-		}
-		blob, err := s.gitStdin(ctx, data, "hash-object", "-w", "--stdin")
-		if err != nil {
-			return "", err
-		}
-		tree, err := s.gitStdin(ctx, []byte(listing+"100644 blob "+blob+"\t"+file+"\n"), "mktree")
-		if err != nil {
-			return "", err
-		}
-		args := []string{"commit-tree", tree, "-m", "chore: attach " + file}
-		if parent != "" {
-			args = append(args, "-p", parent)
-		}
-		commit, err := s.mirrorGit(ctx, args...)
-		if err != nil {
-			return "", err
-		}
-		commit = strings.TrimSpace(commit)
-		_, err = s.gitIn(ctx, s.mirrorDir(), true, "push", "--quiet", s.git.CloneURL(), commit+":refs/heads/"+attachBranch)
-		if err == nil {
-			s.mirrorGit(ctx, "update-ref", "refs/heads/"+attachBranch, commit)
-			return s.git.FileURL(attachBranch, file), nil
-		}
-		// Someone else moved the branch: fetch it and add on top.
-		if try == 2 {
-			return "", err
-		}
-		s.fetch(ctx)
-	}
-}
-
-// gitStdin runs git in the mirror with data on stdin, and returns its
-// output trimmed.
-func (s *Server) gitStdin(ctx context.Context, data []byte, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = s.mirrorDir()
-	cmd.Stdin = strings.NewReader(string(data))
-	out, err := cmd.Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return "", fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(ee.Stderr)))
-		}
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 // Asset is a file the Git platform hosts, such as an attached image, for

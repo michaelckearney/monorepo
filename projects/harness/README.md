@@ -103,7 +103,7 @@ Messaging, issues, pull requests, git hosting and CI, for one person, with
 no accounts: you are the owner, and the bots are `harness`. Each part is on
 it unless `harness.yaml` names a third party's platform for that part, as
 the Spark's does. Issues and git are on the same platform. It lives in
-`<storage>/platform`: a bare repository that git clones from, by its folder
+`platform/` in its folder: a bare repository that git clones from, by its folder
 on this computer or at `/git/<name>.git` on a server, and `platform.db`.
 
 CI is the same `harness ci` steps that GitHub Actions runs: on each push to
@@ -117,7 +117,7 @@ pull requests or messages.
 ## Sessions
 
 Each agent keeps its sessions in a folder of the harness's,
-`<storage>/transcripts`, mounted into its container. The implementer has
+`transcripts/` in its folder, mounted into its container. The implementer has
 one per item, so each of its turns continues the last, with the agent's own
 resume. When an item moves to another agent, by its `agent:` label or
 repo.yaml, the last agent's turns are written into the new agent's own
@@ -150,11 +150,16 @@ harness start (the launcher, on the host)
    └─ a runtime that exits within 3 minutes is marked bad: back to the last good one
 ```
 
-The runtimes are in `<storage>/runtimes`, with `good` (the last that
+The runtimes are in `~/.harness/server/runtimes`, with `good` (the last that
 stayed up) and `bad`. A bad release is fixed by reverting it on main; CI
 releases the revert as the next version. A breaking change bumps
-`version:` in repo.yaml in the same PR, and releases v2.0.0. Its
-`harness.yaml`:
+`version:` in repo.yaml in the same PR, and releases v2.0.0.
+
+A harness keeps everything in the folder its `harness.yaml` is in. For
+`harness start`, on a server, that is `~/.harness/server`; for the app's
+harness on This computer, `~/.harness/data/<mode>/harness`. Everything the
+harness writes sits under `~/.harness`, beside the framework tool's cache in
+`~/.harness/desktop`. The Spark's `~/.harness/server/harness.yaml`:
 
 ```yaml
 repo: michaelckearney/monorepo
@@ -173,7 +178,6 @@ secrets:                          # commands, run each time a secret is needed
   claude_code_oauth_token: cat "$CREDENTIALS_DIRECTORY/claude_code_oauth_token"
   owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, in Discord
 port: 7420
-storage: /var/lib/harness
 ```
 
 - **GitHub** is reached as a GitHub App installed on the repo. The harness
@@ -209,8 +213,8 @@ storage: /var/lib/harness
   repo's `Dockerfile` and pushes to `ghcr.io/michaelckearney/monorepo`,
   tagged by the Dockerfile's contents; the harness pulls it. Each agent's
   CLI is pinned in `internal/agent`: the harness downloads the build once
-  into `<storage>/agents`, checks its SHA-256, and mounts it read-only.
-  The image's VOLUMEs are caches, kept in `<storage>/caches` and shared by
+  into `agents/` in its folder, checks its SHA-256, and mounts it read-only.
+  The image's VOLUMEs are caches, kept in `caches/` in its folder and shared by
   every session.
 - On Linux the harness also listens on Docker's bridge, where the session
   containers reach it, and puts its own binary in the containers as the
@@ -222,6 +226,11 @@ Then the harness asks the owner for review. If CI fails, the implementer
 is woken to fix it, and marks it done again. An item's branch is deleted
 when it merges or closes. Reopen its issue, with a comment saying what to
 do now, and the branch comes back and the implementer starts again.
+
+An item's scope is a label on its issue: `project:<name>` for an item in
+one project, whose implementer may change only that project's folder, or
+`repo` for one that may change anything in the repo, such as the
+framework or repo.yaml.
 
 An `agent:<name>` label on an item's issue, such as `agent:claude-code`,
 picks the agent its implementer runs on instead of repo.yaml's.

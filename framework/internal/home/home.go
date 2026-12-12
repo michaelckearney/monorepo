@@ -1,4 +1,5 @@
-// Package home finds ~/.desktop, where desktop keeps what every project
+// Package home finds ~/.harness/desktop, where desktop, the framework's
+// command (harness on a developer's computer), keeps what every project
 // shares: its tools, the browsers they drive, and downloaded dependencies.
 // Everything in it can be downloaded again, so deleting it is always safe.
 package home
@@ -8,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-// Dir is ~/.desktop, or $DESKTOP_HOME when that is set. The override is for
+// Dir is ~/.harness/desktop, or $DESKTOP_HOME when that is set. The override is for
 // desktop's own tests, which must not fill the real cache.
 func Dir() (string, error) {
 	if d := os.Getenv("DESKTOP_HOME"); d != "" {
@@ -30,7 +31,7 @@ func Path(elem ...string) (string, error) {
 	return filepath.Join(append([]string{d}, elem...)...), nil
 }
 
-// BrowsersEnv points Playwright at ~/.desktop/browsers instead of its own
+// BrowsersEnv points Playwright at ~/.harness/desktop/browsers instead of its own
 // default in the OS cache folder, so all of desktop's downloads are in one
 // place.
 func BrowsersEnv() ([]string, error) {

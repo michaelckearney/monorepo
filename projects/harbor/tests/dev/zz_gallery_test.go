@@ -247,9 +247,32 @@ func TestEditor(t *testing.T) {
 
 // A new chat in the agent's panel, beside the list of services. A chat with
 // messages is TestStartsAChatAndSetsUpAProvider's view of the window.
+// useProvider sets up OpenAI as the agent's provider, unless one is set
+// up already: the chat has a message box only with one, and these tests
+// may run alone.
+func useProvider(t *testing.T, page playwright.Page) {
+	t.Helper()
+	click(t, role(page, "button", "New chat"))
+	agent := role(page, "complementary", "Agent panel")
+	e2e.Expect(t, agent.GetByLabel("Message").Or(agent.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Set up a provider"}))).ToBeVisible()
+	if n, _ := agent.GetByLabel("Message").Count(); n > 0 {
+		return
+	}
+	click(t, role(page, "button", "Set up a provider"))
+	row := role(page, "region", "Providers").GetByRole("listitem").Filter(playwright.LocatorFilterOptions{Has: page.GetByText("OpenAI", playwright.PageGetByTextOptions{Exact: playwright.Bool(true)})})
+	click(t, row.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Set up"}))
+	openai := role(page, "form", "OpenAI")
+	e2e.Do(t, openai.GetByLabel("API key").Fill("sk-test"))
+	click(t, openai.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Save and use"}))
+	e2e.Expect(t, row.GetByText("In use")).ToBeVisible()
+	e2e.Do(t, page.Keyboard().Press("Escape"))
+	e2e.Expect(t, agent.GetByLabel("Message")).ToBeVisible()
+}
+
 func TestChat(t *testing.T) {
 	t.Run("new", func(t *testing.T) {
 		page := e2e.Open(t)
+		useProvider(t, page)
 		click(t, role(page, "button", "Services"))
 		click(t, role(page, "button", "New chat"))
 		agent := role(page, "complementary", "Agent panel")
@@ -258,6 +281,7 @@ func TestChat(t *testing.T) {
 	})
 	t.Run("prefill", func(t *testing.T) {
 		page := e2e.Open(t)
+		useProvider(t, page)
 		newDashboard(t, page, "Gallery ask", brokenCode)
 		click(t, role(page, "button", "Ask the agent to fix it"))
 		agent := role(page, "complementary", "Agent panel")

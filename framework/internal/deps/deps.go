@@ -1,6 +1,6 @@
 // Package deps fetches the files an app declares under deps in project.yaml.
 //
-// Each download is kept once, in ~/.desktop/deps/<sha256>/, unpacked; a
+// Each download is kept once, in ~/.harness/desktop/deps/<sha256>/, unpacked; a
 // single file is in <sha256>-<name>/, under the dependency's name. A
 // project sees its own versions through .desktop/deps/<name>, a link into
 // that cache. Keying the cache by content rather than URL lets worktrees on
@@ -142,7 +142,7 @@ type Download struct {
 
 // Downloads returns the downloaded file of every dependency for platform,
 // such as windows/amd64, as it came from its URL, kept in
-// ~/.desktop/deps/downloads/. Ensure keeps only the unpacked copy, for this
+// ~/.harness/desktop/deps/downloads/. Ensure keeps only the unpacked copy, for this
 // machine, so the first build after a download fetches the file again,
 // checked against desktop.lock. A URL desktop.lock does not have yet, as
 // for a platform other than this one, is recorded there.
