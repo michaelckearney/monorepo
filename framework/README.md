@@ -765,9 +765,11 @@ navigation a desktop app does not have (`goto`, back, forward).
 
 Nothing is filmed while the agent works, so its thinking time is not in the
 video. `stop` starts a fresh app and replays the steps at a steady pace, with
-each action labelled on screen and each screenshot's caption shown as a title
-card. If a step behaves differently on the fresh app, the replay stops there
-and the report says which step.
+each action captioned in plain words, such as "Type “Buy milk” in New item"
+or "Click Add", with its target outlined, and each screenshot's caption shown
+as a title card. The step list, the report and `cut`'s errors say each step
+the same way. If a step behaves differently on the fresh app, the replay
+stops there and the report says which step.
 
 A failed step records nothing and prints the whole screen list, so the next
 attempt can use a name that is there. Elements are found by what a person
