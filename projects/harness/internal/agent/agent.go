@@ -6,6 +6,7 @@ package agent
 import (
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
@@ -44,8 +45,10 @@ type Runtime interface {
 	// forwards, from the host's secrets.
 	Credential(r *http.Request, secret func(name string) (string, error)) error
 	// Usage reads what is left of the agent's usage windows from a
-	// provider's reply, in percent: ok is false when the reply says nothing.
-	Usage(h http.Header) (left int, ok bool)
+	// provider's reply, in percent, and when the window that leaves the
+	// least resets, zero if the reply doesn't say: ok is false when the
+	// reply says nothing.
+	Usage(h http.Header) (left int, resets time.Time, ok bool)
 	// UsagePath is a cheap GET on the provider whose reply carries the
 	// usage, so the harness can read it while no session runs; "" if none.
 	UsagePath() string

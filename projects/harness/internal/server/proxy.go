@@ -54,8 +54,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	s.mu.Lock()
-	if left, ok := rt.Usage(resp.Header); ok {
-		s.usage[name] = left
+	if left, resets, ok := rt.Usage(resp.Header); ok {
+		s.usage[name], s.resets[name] = left, resets
 	}
 	sess.mu.Lock()
 	sess.Record.Provider++
@@ -91,9 +91,19 @@ func (s *Server) upstream(name string, rt agent.Runtime) string {
 
 // readUsage asks each agent's provider what is left, so a task that waits
 // for usage starts once the window resets, even with no session running
-// to see a reply.
+// to see a reply. A provider with nothing to ask, as Anthropic, says when
+// its window resets: once that passes, the reading is dropped, so a task
+// that waits starts, and its replies give the next one.
 func (s *Server) readUsage(ctx context.Context) {
 	s.mu.Lock()
+	changed := false
+	for name, at := range s.resets {
+		if !at.IsZero() && !time.Now().Before(at) {
+			delete(s.usage, name)
+			delete(s.resets, name)
+			changed = true
+		}
+	}
 	var names []string
 	for _, b := range s.repo.Bots {
 		for _, a := range b.AllAgents() {
@@ -103,7 +113,6 @@ func (s *Server) readUsage(ctx context.Context) {
 		}
 	}
 	s.mu.Unlock()
-	changed := false
 	for _, name := range names {
 		rt, _ := agent.Get(name)
 		up := s.upstream(name, rt)
@@ -122,10 +131,10 @@ func (s *Server) readUsage(ctx context.Context) {
 			continue
 		}
 		resp.Body.Close()
-		if left, ok := rt.Usage(resp.Header); ok {
+		if left, resets, ok := rt.Usage(resp.Header); ok {
 			s.mu.Lock()
 			changed = changed || s.usage[name] != left
-			s.usage[name] = left
+			s.usage[name], s.resets[name] = left, resets
 			s.mu.Unlock()
 		}
 	}

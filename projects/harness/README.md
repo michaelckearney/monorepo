@@ -270,6 +270,12 @@ or merge one, and it looks for the next. It always proposes the best idea
 it finds, never one that was turned down. A scan that opens nothing, because
 it failed or ran out of usage, waits an hour before the next.
 
+An agent with a `min_left` in repo.yaml's `limits` starts nothing while
+less than that percent of its usage is left. The harness reads it from the
+provider's replies. Claude has no request that only reports usage, so its
+reading lasts until the window it comes from resets: then a waiting task
+starts, and its replies give the next reading.
+
 CI tests only the projects a PR changes, when it changes only projects;
 any other change, and every push to main, tests them all. On main, each
 project that changed is released, versioned by the titles of the PRs that
