@@ -246,11 +246,13 @@ func Do(ctx context.Context, dir, verb string, args []string) error {
 		if verb == "upload" || verb == "drop" {
 			args = absFiles(args)
 		}
+		// Named by the screen list the agent acted on, before the action changes it.
+		caption := captionFor(verb, args, s.Snapshot)
 		r := c.run(ctx, append([]string{verb}, args...)...)
 		if r.failed {
 			return showScreen(ctx, c, s, p, "%s failed: %s", typed, r.errorText())
 		}
-		s.Steps = append(s.Steps, step{Command: typed, Kind: "action", Code: r.code})
+		s.Steps = append(s.Steps, step{Command: typed, Kind: "action", Code: r.code, Caption: caption})
 		fmt.Printf("ok: %s\n", friendly(r.code))
 		if strings.Contains(r.code, "aria-ref=") {
 			fmt.Println("warning: that element has no name a person can read, so the replay cannot find it again; give it visible text or an aria-label, then start again")
