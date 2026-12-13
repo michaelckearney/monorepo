@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // opencode runs `opencode run` on the prompt, on a model the host serves
@@ -67,7 +68,7 @@ func (opencode) Provider() string { return "" }
 // Credential sends none: the host's model server is its own.
 func (opencode) Credential(r *http.Request, secret func(string) (string, error)) error { return nil }
 
-func (opencode) Usage(h http.Header) (int, bool) { return 0, false }
+func (opencode) Usage(h http.Header) (int, time.Time, bool) { return 0, time.Time{}, false }
 
 func (opencode) UsagePath() string { return "" }
 
