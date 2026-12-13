@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from "vue";
 import { X } from "lucide-vue-next";
 import { Todos } from "@backend";
 import { Button } from "@ui/components/button";
+import { Checkbox } from "@ui/components/checkbox";
 import { Input } from "@ui/components/input";
 
 type Item = { id: number; text: string; done: boolean };
@@ -42,7 +43,7 @@ async function remove(id: number) {
     <ul v-else aria-label="Items">
       <li v-for="item in items" :key="item.id" :class="{ done: item.done }">
         <label>
-          <input type="checkbox" :checked="item.done" @change="toggle(item.id)" />
+          <Checkbox :model-value="item.done" @update:model-value="toggle(item.id)" />
           <span>{{ item.text }}</span>
         </label>
         <Button variant="ghost" size="icon" :aria-label="`Remove ${item.text}`" @click="remove(item.id)">
