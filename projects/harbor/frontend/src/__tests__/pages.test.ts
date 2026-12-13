@@ -175,8 +175,8 @@ vi.mock("@backend", () => ({
     SetPanel: vi.fn(async () => {}),
   },
   MCP: {
-    Connection: vi.fn(async () => ({ url: "http://127.0.0.1:7331/mcp", token: "secret" })),
-    NewToken: vi.fn(async () => ({ url: "http://127.0.0.1:7331/mcp", token: "fresh" })),
+    Connection: vi.fn(async () => ({ token: "secret" })),
+    NewToken: vi.fn(async () => ({ token: "fresh" })),
   },
   Tools: {
     SignedIn: vi.fn(async () => false),
@@ -1274,7 +1274,7 @@ describe("settings", () => {
       "Providers",
       "Appearance",
       "Logins & passkeys",
-      "Connections",
+      "This server",
     ]);
     await app.get('[role="dialog"] [aria-label="Close"]').trigger("click");
     await flushPromises();
@@ -1282,18 +1282,21 @@ describe("settings", () => {
     expect(place.value).toEqual({ kind: "dashboard", id: 2, editing: false });
   });
 
-  it("says how to use Harbor from other agents, and replaces the token", async () => {
-    openSettings("connections");
+  it("says how to reach this server from other agents, and replaces the token", async () => {
+    openSettings("server");
     const app = mountApp();
     await flushPromises();
-    const pane = app.get('[aria-label="Connections"]');
-    expect(pane.get(".address").text()).toBe("http://127.0.0.1:7331/mcp");
+    const pane = app.get('[aria-label="This server"]');
+    // The address is the server's own, so it works from a remote Harbor too.
+    const address = location.origin;
+    expect(pane.get(".address").text()).toBe(address);
+    expect(pane.get(".url").text()).toBe(`${address}/mcp`);
     // The token shows only when you ask.
     expect(pane.get(".command").text()).not.toContain("secret");
     await pane.get('[aria-label="Show"]').trigger("click");
     expect(pane.get(".token").text()).toBe("secret");
     expect(pane.get(".command").text()).toBe(
-      'claude mcp add --transport http harbor http://127.0.0.1:7331/mcp --header "Authorization: Bearer secret"',
+      `claude mcp add --transport http harbor ${address}/mcp --header "Authorization: Bearer secret"`,
     );
     await pane.get('[aria-label="New token"]').trigger("click");
     expect(MCP.NewToken).not.toHaveBeenCalled();

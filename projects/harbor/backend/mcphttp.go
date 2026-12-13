@@ -1,87 +1,86 @@
 package backend
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/michaelckearney/monorepo/framework"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// MCP serves Harbor's MCP server over HTTP, on this computer only, for
-// agents outside Harbor, such as Claude Code. A request needs the token.
+// MCP is Harbor's MCP server over HTTP, mounted on Harbor's own server at
+// /mcp, behind its own bearer token, for agents outside Harbor such as
+// Claude Code. A request to /mcp needs the token.
 type MCP struct {
-	path string
-	port int
-	err  error
-	http *http.Server
+	server *mcp.Server
+	path   string
+	err    error
 
 	mu    sync.Mutex
 	token string
 }
 
-// MCPConnection is how an agent outside Harbor connects.
+// MCPConnection is how an agent outside Harbor connects. The URL is the
+// server's own, so the frontend shows it as the address the page was served
+// from, which also works from a remote Harbor.
 type MCPConnection struct {
-	URL   string `json:"url"`
 	Token string `json:"token"`
 }
 
-// mcpFile keeps the port and the token in the data folder, so an agent set
-// up once keeps working after Harbor restarts.
+// mcpFile keeps the token in the data folder, so an agent set up once keeps
+// working after Harbor restarts.
 const mcpFile = "mcp.json"
 
-func startMCP(server *mcp.Server) *MCP {
-	m, err := serveMCP(server, filepath.Join(desktop.DataDir(), mcpFile))
-	if err != nil {
-		return &MCP{err: err}
+// mcpService is Harbor's MCP server, set by Services and mounted at /mcp by
+// Routes.
+var mcpService *MCP
+
+// Routes are Harbor's own routes on its server, behind their own auth: the
+// MCP server, at /mcp, where agents outside Harbor reach it.
+func Routes(mux *http.ServeMux) {
+	mux.Handle("/mcp", mcpService.handler())
+}
+
+func newMCP(server *mcp.Server) *MCP {
+	return loadMCP(server, filepath.Join(desktop.DataDir(), mcpFile))
+}
+
+// loadMCP reads the token from the data folder, making and saving one the
+// first time, so an agent set up once keeps working after Harbor restarts.
+func loadMCP(server *mcp.Server, path string) *MCP {
+	m := &MCP{server: server, path: path}
+	if data, err := os.ReadFile(path); err == nil {
+		var saved struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(data, &saved); err != nil {
+			m.err = fmt.Errorf("%s: %w", path, err)
+			return m
+		}
+		m.token = saved.Token
+	}
+	if m.token == "" {
+		m.token = newMCPToken()
+		if err := m.save(); err != nil {
+			m.err = err
+		}
 	}
 	return m
 }
 
-func serveMCP(server *mcp.Server, path string) (*MCP, error) {
-	var saved struct {
-		Port  int    `json:"port"`
-		Token string `json:"token"`
-	}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &saved); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-	}
-	m := &MCP{path: path, token: saved.Token}
-	if m.token == "" {
-		m.token = newMCPToken()
-	}
-	// The port from last time, unless another program has it now: two
-	// copies of Harbor, such as a built one and one under development,
-	// each get one.
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", saved.Port))
-	if err != nil {
-		l, err = net.Listen("tcp", "127.0.0.1:0")
-	}
-	if err != nil {
-		return nil, err
-	}
-	m.port = l.Addr().(*net.TCPAddr).Port
-	if err := m.save(); err != nil {
-		l.Close()
-		return nil, err
-	}
-
-	mux := http.NewServeMux()
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
-	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// handler serves the MCP server, letting through only a request with the
+// token. Harbor's own server answers /mcp without its page token, so this is
+// the request's only gate.
+func (m *MCP) handler() http.Handler {
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m.server }, nil)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		want := []byte("Bearer " + m.token)
 		m.mu.Unlock()
@@ -89,11 +88,8 @@ func serveMCP(server *mcp.Server, path string) (*MCP, error) {
 			http.Error(w, "Harbor's MCP server needs its token: Authorization: Bearer <token>", http.StatusUnauthorized)
 			return
 		}
-		handler.ServeHTTP(w, r)
-	}))
-	m.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go m.http.Serve(l)
-	return m, nil
+		h.ServeHTTP(w, r)
+	})
 }
 
 func newMCPToken() string {
@@ -102,13 +98,12 @@ func newMCPToken() string {
 	return hex.EncodeToString(b)
 }
 
-// save writes the port and the token to the data folder. The caller holds
-// mu, or no other goroutine has m yet.
+// save writes the token to the data folder. The caller holds mu, or no other
+// goroutine has m yet.
 func (m *MCP) save() error {
 	data, _ := json.Marshal(struct {
-		Port  int    `json:"port"`
 		Token string `json:"token"`
-	}{m.port, m.token})
+	}{m.token})
 	return os.WriteFile(m.path, data, 0o600)
 }
 
@@ -119,7 +114,7 @@ func (m *MCP) Connection() (MCPConnection, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return MCPConnection{URL: fmt.Sprintf("http://127.0.0.1:%d/mcp", m.port), Token: m.token}, nil
+	return MCPConnection{Token: m.token}, nil
 }
 
 // NewToken replaces the token, so an agent given the old one can no longer
@@ -138,17 +133,4 @@ func (m *MCP) NewToken() (MCPConnection, error) {
 	}
 	m.mu.Unlock()
 	return m.Connection()
-}
-
-// ServiceShutdown stops the server when the app quits.
-func (m *MCP) ServiceShutdown() error {
-	if m.http == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := m.http.Shutdown(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	return nil
 }

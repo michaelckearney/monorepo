@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,24 +177,34 @@ func TestAgentAsksBeforeChanges(t *testing.T) {
 	}
 }
 
-func TestMCPOverHTTPNeedsTheToken(t *testing.T) {
+func TestMCPServedAtMCPOnTheServer(t *testing.T) {
 	db := desktop.TestDB(t)
 	server := newMCPServer(&Documents{db: db, icons: newIcons(db)}, &Tools{db: db})
 	path := filepath.Join(t.TempDir(), mcpFile)
-	m, err := serveMCP(server, path)
+	m := loadMCP(server, path)
+	if m.err != nil {
+		t.Fatal(m.err)
+	}
+	// Harbor's own server, with MCP mounted at /mcp.
+	mcpService = m
+	mux := http.NewServeMux()
+	Routes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	url := ts.URL + "/mcp"
+
+	conn, err := m.Connection()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.http.Close()
-	conn, _ := m.Connection()
 
-	if code := mcpStatus(t, conn.URL, ""); code != http.StatusUnauthorized {
+	if code := mcpStatus(t, url, ""); code != http.StatusUnauthorized {
 		t.Errorf("no token: %d", code)
 	}
 
 	client := &http.Client{Transport: bearer{conn.Token}}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).
-		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: conn.URL, HTTPClient: client}, nil)
+		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: client}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,25 +218,23 @@ func TestMCPOverHTTPNeedsTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if renewed.Token == conn.Token || renewed.URL != conn.URL {
+	if renewed.Token == conn.Token {
 		t.Errorf("renewed as %+v, was %+v", renewed, conn)
 	}
-	if code := mcpStatus(t, conn.URL, conn.Token); code != http.StatusUnauthorized {
+	if code := mcpStatus(t, url, conn.Token); code != http.StatusUnauthorized {
 		t.Errorf("old token: %d", code)
 	}
-	if code := mcpStatus(t, conn.URL, renewed.Token); code == http.StatusUnauthorized {
+	if code := mcpStatus(t, url, renewed.Token); code == http.StatusUnauthorized {
 		t.Errorf("new token: %d", code)
 	}
 
-	// The next start keeps the token, and the port if it is free.
-	m.http.Close()
-	m2, err := serveMCP(server, path)
-	if err != nil {
-		t.Fatal(err)
+	// The next start keeps the token.
+	again := loadMCP(server, path)
+	if again.err != nil {
+		t.Fatal(again.err)
 	}
-	defer m2.http.Close()
-	if again, _ := m2.Connection(); again != renewed {
-		t.Errorf("restarted as %+v, was %+v", again, renewed)
+	if c, _ := again.Connection(); c != renewed {
+		t.Errorf("restarted as %+v, was %+v", c, renewed)
 	}
 }
 

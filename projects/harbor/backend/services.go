@@ -35,8 +35,10 @@ func Services() []desktop.Service {
 		confirm: confirmer(db),
 	})
 	h.icons.start()
-	// One MCP server, for Harbor's agent and for agents outside Harbor.
-	mcpHTTP := startMCP(h.server)
+	// One MCP server, for Harbor's agent and, mounted at /mcp by Routes, for
+	// agents outside Harbor.
+	mcpHTTP := newMCP(h.server)
+	mcpService = mcpHTTP
 	services = append(services,
 		desktop.NewService(h.documents),
 		desktop.NewService(h.tools),

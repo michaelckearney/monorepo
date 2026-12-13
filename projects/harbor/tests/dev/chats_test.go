@@ -47,8 +47,8 @@ func TestStartsAChatAndSetsUpAProvider(t *testing.T) {
 	e2e.Expect(t, page.GetByLabel("You", exact)).ToHaveText("Which services do I have?")
 	e2e.Expect(t, page.GetByText("Set up a provider")).ToHaveCount(0)
 
-	// Settings says how to reach Harbor from other agents.
+	// Settings says how to reach this server from other agents.
 	click(t, role(page, "button", "Settings"))
-	click(t, role(page, "dialog", "Settings").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Connections"}))
-	e2e.Expect(t, role(page, "region", "Connections").GetByText("claude mcp add --transport http harbor")).ToBeVisible()
+	click(t, role(page, "dialog", "Settings").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "This server"}))
+	e2e.Expect(t, role(page, "region", "This server").GetByText("claude mcp add --transport http harbor")).ToBeVisible()
 }
