@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // claude is Claude Code, on a Claude subscription. The container runs
@@ -73,18 +74,25 @@ func (claude) Credential(r *http.Request, secret func(string) (string, error)) e
 }
 
 // Usage is what is left of the subscription's tighter window, from the
-// utilization Anthropic reports for the five-hour and seven-day windows.
-func (claude) Usage(h http.Header) (int, bool) {
+// utilization Anthropic reports for the five-hour and seven-day windows,
+// and when that window resets, which Anthropic gives in Unix seconds.
+func (claude) Usage(h http.Header) (int, time.Time, bool) {
 	used, ok := -1.0, false
+	var resets time.Time
 	for _, w := range []string{"5h", "7d"} {
-		if u, err := strconv.ParseFloat(h.Get("Anthropic-Ratelimit-Unified-"+w+"-Utilization"), 64); err == nil {
-			used, ok = math.Max(used, u), true
+		u, err := strconv.ParseFloat(h.Get("Anthropic-Ratelimit-Unified-"+w+"-Utilization"), 64)
+		if err != nil || u <= used {
+			continue
+		}
+		used, ok, resets = u, true, time.Time{}
+		if sec, err := strconv.ParseInt(h.Get("Anthropic-Ratelimit-Unified-"+w+"-Reset"), 10, 64); err == nil {
+			resets = time.Unix(sec, 0)
 		}
 	}
 	if !ok {
-		return 0, false
+		return 0, time.Time{}, false
 	}
-	return max(0, 100-int(math.Round(used*100))), true
+	return max(0, 100-int(math.Round(used*100))), resets, true
 }
 
 // UsagePath is empty: Anthropic has no request that only reports usage.
