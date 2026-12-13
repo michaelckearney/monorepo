@@ -3,6 +3,7 @@ package agent
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
@@ -39,13 +40,14 @@ func (mock) Credential(r *http.Request, secret func(string) (string, error)) err
 }
 
 // Usage is the lower of the two windows the fake model reports.
-func (mock) Usage(h http.Header) (int, bool) {
+// It doesn't say when they reset: the harness reads it again at /usage.
+func (mock) Usage(h http.Header) (int, time.Time, bool) {
 	a, errA := strconv.Atoi(h.Get("X-Usage-Left-5h"))
 	b, errB := strconv.Atoi(h.Get("X-Usage-Left-Week"))
 	if errA != nil || errB != nil {
-		return 0, false
+		return 0, time.Time{}, false
 	}
-	return min(a, b), true
+	return min(a, b), time.Time{}, true
 }
 
 func (mock) UsagePath() string { return "/usage" }
