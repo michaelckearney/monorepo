@@ -60,8 +60,9 @@ type Server struct {
 	projects []api.Project
 	items    []*Item
 	tasks    []*Task
-	sessions map[string]*Session // by token
-	usage    map[string]int      // percent left, by agent, as the proxy last saw it
+	sessions map[string]*Session  // by token
+	usage    map[string]int       // percent left, by agent, as the proxy last saw it
+	resets   map[string]time.Time // when that reading's window resets, by agent
 	// ready is what sessions need that this machine has: "docker", the
 	// container runtime, and each agent whose credential the harness has.
 	// needs is what queued tasks wait for that it lacks, for the app to
@@ -98,6 +99,7 @@ func New(ctx context.Context, dir string) (*Server, error) {
 		secret:   secrets(h.Secrets),
 		sessions: map[string]*Session{},
 		usage:    map[string]int{},
+		resets:   map[string]time.Time{},
 		ready:    map[string]bool{},
 		wake:     make(chan struct{}, 1),
 		started:  time.Now().Format(time.RFC3339),
