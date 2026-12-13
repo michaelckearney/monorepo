@@ -5,20 +5,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
-	"unicode"
 )
 
 // describe is a step as a person reads it, in plain words: "Type “Buy milk”
 // in New item", "Click Add", "Press Space". It is the caption in the video,
 // the line in the step list and the report, and the step in cut's errors.
-// Element references mean nothing after the session, so an element is named
-// by what a person sees: its label or name, from the locator it resolved to.
 func describe(st step) string {
 	switch st.Kind {
 	case "action":
-		return describeAction(st)
+		if st.Caption != "" {
+			return st.Caption
+		}
+		// Recorded before actions had captions: the verb alone.
+		if v, ok := verbs[strings.Fields(st.Command + " ")[0]]; ok {
+			return v
+		}
+		return "Act on the page"
 	case "see":
 		return fmt.Sprintf("See “%s” on screen", st.Text)
 	case "not-see":
@@ -32,207 +38,176 @@ func describe(st step) string {
 	}
 }
 
-// describeAction reads the Playwright code an action ran. Code it does not
-// know is described by the command's verb, never shown as code.
-func describeAction(st step) string {
-	verb := strings.Fields(st.Command + " ")[0]
+// verbs names an action by its command alone.
+var verbs = map[string]string{
+	"click": "Click", "dblclick": "Double-click", "fill": "Type", "type": "Type",
+	"press": "Press a key", "hover": "Point", "select": "Choose an option",
+	"check": "Check", "uncheck": "Uncheck", "drag": "Drag", "drop": "Drop",
+	"upload": "Upload", "mousewheel": "Scroll",
+	"dialog-accept": "Accept the dialog", "dialog-dismiss": "Dismiss the dialog",
+}
+
+// captionFor is an action in plain words, from the command the agent typed
+// and the screen list it acted on, which names each element by its ref.
+func captionFor(verb string, args []string, snapshot string) string {
+	pos, flags := splitFlags(args)
+	arg := func(i int) string {
+		if i < len(pos) {
+			return pos[i]
+		}
+		return ""
+	}
+	el := func(i int) string { return elementName(snapshot, arg(i)) }
+	rest := func(i int) string {
+		if i < len(pos) {
+			return strings.Join(pos[i:], " ")
+		}
+		return ""
+	}
+	var c string
 	switch verb {
+	case "click":
+		how := map[string]string{"right": "Right-click", "middle": "Middle-click"}[arg(1)]
+		if how == "" {
+			how = "Click"
+		}
+		if mods := flags["modifiers"]; len(mods) > 0 {
+			for i, m := range mods {
+				mods[i] = keyName(m)
+			}
+			how = strings.Join(mods, "+") + "-" + strings.ToLower(how)
+		}
+		c = how + " " + el(0)
+	case "dblclick":
+		c = "Double-click " + el(0)
+	case "fill":
+		if text := rest(1); text != "" {
+			c = fmt.Sprintf("Type “%s” in %s", text, el(0))
+		} else {
+			c = "Clear " + el(0)
+		}
+	case "type":
+		c = fmt.Sprintf("Type “%s”", rest(0))
+		if name := activeName(snapshot); name != "" {
+			c += " in " + name
+		}
+	case "press":
+		c = "Press " + keyName(arg(0))
+	case "hover":
+		c = "Point at " + el(0)
+	case "select":
+		c = fmt.Sprintf("Choose “%s” in %s", rest(1), el(0))
+	case "check":
+		c = "Check " + el(0)
+	case "uncheck":
+		c = "Uncheck " + el(0)
+	case "drag":
+		c = fmt.Sprintf("Drag %s to %s", el(0), el(1))
+	case "drop":
+		if files := flags["path"]; len(files) > 0 {
+			c = fmt.Sprintf("Drop %s on %s", fileNames(files), el(0))
+		} else {
+			c = "Drop something on " + el(0)
+		}
+	case "upload":
+		c = "Upload " + fileNames(pos)
 	case "dialog-accept":
-		return "Accept the dialog"
+		c = "Accept the dialog"
 	case "dialog-dismiss":
-		return "Dismiss the dialog"
-	}
-	var parts []string
-	for _, stmt := range statements(st.Code) {
-		if d := describeStatement(stmt); d != "" {
-			parts = append(parts, d)
-		}
-	}
-	if len(parts) == 0 {
-		return fallback(verb)
-	}
-	// type --submit runs the typing, then Enter.
-	out := parts[0]
-	for _, p := range parts[1:] {
-		out += ", then " + lowerFirst(p)
-	}
-	return out
-}
-
-func lowerFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	r[0] = unicode.ToLower(r[0])
-	return string(r)
-}
-
-// fallback names an action by its command alone.
-func fallback(verb string) string {
-	words := map[string]string{
-		"click": "Click", "dblclick": "Double-click", "fill": "Type", "type": "Type",
-		"press": "Press a key", "hover": "Point", "select": "Choose an option",
-		"check": "Check a box", "uncheck": "Uncheck a box", "drag": "Drag",
-		"drop": "Drop a file", "upload": "Upload a file", "mousewheel": "Scroll",
-	}
-	if w, ok := words[verb]; ok {
-		return w
-	}
-	return "Act on the page"
-}
-
-// statements splits code into its statements, without comments, "await"
-// or the semicolon.
-func statements(code string) []string {
-	var out []string
-	for _, l := range strings.Split(code, "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "//") {
-			continue
-		}
-		l = strings.TrimSuffix(strings.TrimPrefix(l, "await "), ";")
-		out = append(out, strings.TrimSpace(l))
-	}
-	return out
-}
-
-func describeStatement(stmt string) string {
-	subject, chain := "", calls(nil)
-	switch {
-	case strings.HasPrefix(stmt, "page."):
-		subject, chain = "page", parseChain(stmt[len("page."):])
-	case strings.HasPrefix(stmt, "fileChooser."):
-		subject, chain = "fileChooser", parseChain(stmt[len("fileChooser."):])
-	default:
-		return ""
-	}
-	if len(chain) == 0 {
-		return ""
-	}
-	last := chain[len(chain)-1]
-	if subject == "fileChooser" {
-		if last.name == "setFiles" {
-			return "Upload " + fileNames(last.args)
-		}
-		return ""
-	}
-	if len(chain) == 2 && chain[0].name == "keyboard" {
-		s, _ := firstString(last.args)
-		switch last.name {
-		case "press":
-			return "Press " + keyName(s)
-		case "type", "insertText":
-			return fmt.Sprintf("Type “%s”", s)
-		}
-		return ""
-	}
-	if len(chain) == 2 && chain[0].name == "mouse" && last.name == "wheel" {
-		var dx, dy float64
-		fmt.Sscanf(strings.ReplaceAll(last.args, " ", ""), "%g,%g", &dx, &dy)
+		c = "Dismiss the dialog"
+	case "mousewheel":
+		dx, _ := strconv.ParseFloat(arg(0), 64)
+		dy, _ := strconv.ParseFloat(arg(1), 64)
 		switch {
 		case dy > 0:
-			return "Scroll down"
+			c = "Scroll down"
 		case dy < 0:
-			return "Scroll up"
+			c = "Scroll up"
 		case dx > 0:
-			return "Scroll right"
+			c = "Scroll right"
 		case dx < 0:
-			return "Scroll left"
+			c = "Scroll left"
+		default:
+			c = "Scroll"
 		}
-		return "Scroll"
+	default:
+		c = "Act on the page"
 	}
-	what := element(chain[:len(chain)-1])
-	s, _ := firstString(last.args)
-	switch last.name {
-	case "click":
-		opts := last.args
-		how := "Click"
-		switch option(opts, "button") {
-		case "right":
-			how = "Right-click"
-		case "middle":
-			how = "Middle-click"
-		}
-		if mods := modifiers(opts); mods != "" {
-			how = mods + "-" + lowerFirst(how)
-		}
-		return how + " " + what
-	case "dblclick":
-		return "Double-click " + what
-	case "fill":
-		if s == "" {
-			return "Clear " + what
-		}
-		return fmt.Sprintf("Type “%s” in %s", s, what)
-	case "pressSequentially", "type":
-		return fmt.Sprintf("Type “%s” in %s", s, what)
-	case "press":
-		return fmt.Sprintf("Press %s in %s", keyName(s), what)
-	case "check":
-		return "Check " + what
-	case "uncheck":
-		return "Uncheck " + what
-	case "setChecked":
-		if strings.TrimSpace(last.args) == "false" {
-			return "Uncheck " + what
-		}
-		return "Check " + what
-	case "hover":
-		return "Point at " + what
-	case "selectOption":
-		return fmt.Sprintf("Choose %s in %s", quotedList(last.args), what)
-	case "setInputFiles":
-		return fmt.Sprintf("Upload %s to %s", fileNames(last.args), what)
-	case "drop":
-		if strings.Contains(last.args, "files:") {
-			return fmt.Sprintf("Drop %s on %s", fileNames(last.args), what)
-		}
-		return "Drop something on " + what
-	case "dragTo":
-		to := strings.TrimPrefix(strings.TrimSpace(last.args), "page.")
-		return fmt.Sprintf("Drag %s to %s", what, element(parseChain(to)))
+	if flags["submit"] != nil {
+		c += ", then press Enter"
 	}
-	return ""
+	return c
 }
 
-// element names the element a locator chain finds, as a person sees it:
-// the last name or text in the chain, else its role, else "the element".
-func element(chain calls) string {
-	name, role := "", ""
-	for _, c := range chain {
-		s, ok := firstString(c.args)
-		switch c.name {
-		case "getByRole":
-			role, name = s, option(c.args, "name")
-		case "getByText", "getByLabel", "getByPlaceholder", "getByAltText", "getByTitle":
-			if ok {
-				name, role = s, ""
-			}
-		case "filter":
-			if t := option(c.args, "hasText"); t != "" && name == "" {
-				name = t
-			}
-		case "locator", "getByTestId":
-			name, role = "", ""
+// splitFlags separates playwright-cli's --flags from the positional
+// arguments; a flag that takes a value has it after = or as the next word.
+func splitFlags(args []string) ([]string, map[string][]string) {
+	takesValue := map[string]bool{"modifiers": true, "path": true, "data": true}
+	var pos []string
+	flags := map[string][]string{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			pos = append(pos, a)
+			continue
+		}
+		name, val, hasVal := strings.Cut(a[2:], "=")
+		if !hasVal && takesValue[name] && i+1 < len(args) {
+			i++
+			val, hasVal = args[i], true
+		}
+		if hasVal {
+			flags[name] = append(flags[name], val)
+		} else {
+			flags[name] = append(flags[name], "")
 		}
 	}
-	switch {
-	case name != "":
-		return name
-	case role != "":
-		return "the " + roleWords(role)
+	return pos, flags
+}
+
+// snapshotLine reads a line of the screen list, such as
+// `- textbox "New item" [ref=e7]` or `- generic [ref=e15]: Buy milk`.
+var snapshotLine = regexp.MustCompile(`^\s*-\s+'?([a-z]+)(?:\s+("(?:[^"\\]|\\.)*"))?.*?\[ref=([a-z0-9]+)\][^:]*(?::\s*(.*))?$`)
+
+// elementName is what a person sees an element as: its name, else its
+// text, else its role. ref is its name in the screen list, such as e7.
+func elementName(snapshot, ref string) string {
+	for _, l := range strings.Split(snapshot, "\n") {
+		m := snapshotLine.FindStringSubmatch(l)
+		if m == nil || m[3] != ref {
+			continue
+		}
+		if m[2] != "" {
+			if name, err := strconv.Unquote(m[2]); err == nil && name != "" {
+				return name
+			}
+		}
+		if text := strings.Trim(strings.TrimSpace(m[4]), `'"`); text != "" {
+			return text
+		}
+		return "the " + roleWords(m[1])
 	}
 	return "the element"
+}
+
+// activeName is the name of the element with the keyboard focus, if it has one.
+func activeName(snapshot string) string {
+	for _, l := range strings.Split(snapshot, "\n") {
+		if m := snapshotLine.FindStringSubmatch(l); m != nil && m[2] != "" && strings.Contains(l, "[active]") {
+			if name, err := strconv.Unquote(m[2]); err == nil {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 func roleWords(role string) string {
 	words := map[string]string{
 		"textbox": "text box", "searchbox": "search box", "combobox": "list box",
 		"listbox": "list box", "spinbutton": "number box", "menuitem": "menu item",
-		"listitem": "list item", "menuitemcheckbox": "menu item", "menuitemradio": "menu item",
-		"radio": "option", "tabpanel": "tab", "gridcell": "cell", "columnheader": "column header",
-		"rowheader": "row header", "treeitem": "item",
+		"listitem": "list item", "radio": "option", "gridcell": "cell",
+		"columnheader": "column header", "rowheader": "row header", "treeitem": "item",
 	}
 	if w, ok := words[role]; ok {
 		return w
@@ -247,240 +222,31 @@ func keyName(key string) string {
 		"ArrowLeft": "Left arrow", "ArrowRight": "Right arrow", "ControlOrMeta": "Ctrl",
 		"Control": "Ctrl", "Escape": "Esc", "PageUp": "Page Up", "PageDown": "Page Down",
 	}
-	var out []string
-	parts := strings.Split(key, "+")
 	if key == "+" {
-		parts = []string{"+"}
+		return key
 	}
-	for _, k := range parts {
+	parts := strings.Split(key, "+")
+	for i, k := range parts {
 		if n, ok := names[k]; ok {
-			k = n
+			parts[i] = n
 		}
-		out = append(out, k)
 	}
-	return strings.Join(out, "+")
+	return strings.Join(parts, "+")
 }
 
-func modifiers(opts string) string {
-	i := strings.Index(opts, "modifiers:")
-	if i < 0 {
-		return ""
-	}
-	rest := opts[i:]
-	end := strings.Index(rest, "]")
-	if end < 0 {
-		return ""
-	}
-	var mods []string
-	for _, s := range strings_(rest[:end]) {
-		mods = append(mods, keyName(s))
-	}
-	return strings.Join(mods, "+")
-}
-
-// quotedList is the options of a selectOption, each in quotes.
-func quotedList(args string) string {
-	vals := strings_(args)
-	for i, v := range vals {
-		vals[i] = "“" + v + "”"
-	}
-	switch len(vals) {
-	case 0:
-		return "an option"
-	case 1:
-		return vals[0]
-	}
-	return strings.Join(vals[:len(vals)-1], ", ") + " and " + vals[len(vals)-1]
-}
-
-// fileNames is the files in args, by their base names.
-func fileNames(args string) string {
-	files := strings_(args)
+// fileNames is files by their base names.
+func fileNames(files []string) string {
+	names := make([]string, len(files))
 	for i, f := range files {
-		files[i] = path.Base(f)
+		names[i] = filepath.Base(f)
 	}
-	switch len(files) {
+	switch len(names) {
 	case 0:
 		return "a file"
 	case 1:
-		return files[0]
+		return names[0]
 	}
-	return strings.Join(files[:len(files)-1], ", ") + " and " + files[len(files)-1]
-}
-
-// call is one method call in a chain such as getByRole('button').click().
-type call struct {
-	name string
-	args string // the source between its parentheses
-}
-
-type calls []call
-
-// parseChain reads a.b(…).c(…) into its calls; a property such as keyboard
-// is a call with no arguments.
-func parseChain(s string) calls {
-	var out calls
-	i := 0
-	for i < len(s) {
-		j := i
-		for j < len(s) && (s[j] == '_' || s[j] == '$' || unicode.IsLetter(rune(s[j])) || unicode.IsDigit(rune(s[j]))) {
-			j++
-		}
-		if j == i {
-			return out
-		}
-		c := call{name: s[i:j]}
-		if j < len(s) && s[j] == '(' {
-			end := matching(s, j)
-			if end < 0 {
-				return out
-			}
-			c.args = s[j+1 : end]
-			j = end + 1
-		}
-		out = append(out, c)
-		if j >= len(s) || s[j] != '.' {
-			return out
-		}
-		i = j + 1
-	}
-	return out
-}
-
-// matching finds the parenthesis that closes the one at open, skipping
-// strings and nested brackets.
-func matching(s string, open int) int {
-	depth := 0
-	for i := open; i < len(s); i++ {
-		switch s[i] {
-		case '\'', '"', '`':
-			_, n := unquote(s[i:])
-			if n == 0 {
-				return -1
-			}
-			i += n - 1
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-// unquote reads the JavaScript string literal at the start of s, returning
-// its value and its length in s; 0 if s starts with none.
-func unquote(s string) (string, int) {
-	if s == "" || !strings.ContainsRune("'\"`", rune(s[0])) {
-		return "", 0
-	}
-	q := s[0]
-	var b strings.Builder
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == q:
-			return b.String(), i + 1
-		case c == '\\' && i+1 < len(s):
-			i++
-			switch s[i] {
-			case 'n':
-				b.WriteByte('\n')
-			case 't':
-				b.WriteByte('\t')
-			case 'u':
-				var r rune
-				if i+4 < len(s) {
-					if _, err := fmt.Sscanf(s[i+1:i+5], "%04x", &r); err == nil {
-						b.WriteRune(r)
-						i += 4
-						continue
-					}
-				}
-				b.WriteByte('u')
-			default:
-				b.WriteByte(s[i])
-			}
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return "", 0
-}
-
-// strings_ is every string literal in src, in order; a regular expression
-// such as /Add/i counts as its text.
-func strings_(src string) []string {
-	var out []string
-	for i := 0; i < len(src); i++ {
-		switch src[i] {
-		case '\'', '"', '`':
-			v, n := unquote(src[i:])
-			if n == 0 {
-				return out
-			}
-			out = append(out, v)
-			i += n - 1
-		case '/':
-			if end := strings.IndexByte(src[i+1:], '/'); end >= 0 {
-				out = append(out, src[i+1:i+1+end])
-				i += end + 1
-				for i+1 < len(src) && unicode.IsLetter(rune(src[i+1])) {
-					i++
-				}
-			}
-		}
-	}
-	return out
-}
-
-// firstString is the first argument, if it is a string.
-func firstString(args string) (string, bool) {
-	args = strings.TrimSpace(args)
-	if v, n := unquote(args); n > 0 {
-		return v, true
-	}
-	if strings.HasPrefix(args, "/") {
-		if s := strings_(args); len(s) > 0 {
-			return s[0], true
-		}
-	}
-	return "", false
-}
-
-// option is the string value of key in an options object among args.
-func option(args, key string) string {
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case '\'', '"', '`':
-			_, n := unquote(args[i:])
-			if n == 0 {
-				return ""
-			}
-			i += n - 1
-			continue
-		}
-		if !strings.HasPrefix(args[i:], key) || (i > 0 && isIdent(args[i-1])) {
-			continue
-		}
-		rest := strings.TrimLeft(args[i+len(key):], " ")
-		if !strings.HasPrefix(rest, ":") {
-			continue
-		}
-		rest = strings.TrimSpace(rest[1:])
-		if s, ok := firstString(rest); ok {
-			return s
-		}
-		return ""
-	}
-	return ""
-}
-
-func isIdent(c byte) bool {
-	return c == '_' || c == '$' || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c))
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // captionCode wraps an action's code so the video shows its caption while
