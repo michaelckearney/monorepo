@@ -150,7 +150,7 @@ func Cut(ctx context.Context, dir, list string) error {
 				return steps.Fail("could not open the app for the cut")
 			}
 			c.run(ctx, "video-start", video, fmt.Sprintf("--size=%dx%d", p.Config.Window.Width, p.Config.Window.Height))
-			c.run(ctx, "video-show-actions", "--duration=800")
+			c.showActions(ctx)
 		} else if r := c.runCode(ctx, "await page.reload();"); r.failed {
 			return steps.Fail("part %d: could not open its app: %s", i+1, r.errorText())
 		}
