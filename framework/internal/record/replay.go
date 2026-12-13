@@ -72,7 +72,7 @@ func replay(ctx context.Context, p *project.Project, s *state) error {
 	// At the window's size: Playwright's default fits it in 800x800,
 	// which blurs the text.
 	c.run(ctx, "video-start", video, fmt.Sprintf("--size=%dx%d", p.Config.Window.Width, p.Config.Window.Height))
-	c.run(ctx, "video-show-actions", "--duration=800")
+	c.showActions(ctx)
 	time.Sleep(pace)
 
 	var results []outcome
@@ -154,7 +154,9 @@ func (c cli) play(ctx context.Context, all []step, i int, restart func() error) 
 		if strings.HasPrefix(st.Command, "dialog-") {
 			break // answered by the handler set before the step before it
 		}
-		if r := c.runCode(ctx, st.Code); r.failed {
+		// The video captions the step in plain words; Playwright's own
+		// callout, which names it by its locator, is hidden by showActions.
+		if r := c.runCode(ctx, captionCode(describe(st), st.Code)); r.failed {
 			return r.errorText(), false
 		}
 	case "see", "not-see":
@@ -186,26 +188,6 @@ func dialogAfter(all []step, i int) (accept bool, ok bool) {
 	return false, false
 }
 
-// describe is a step as a person reads it. Element references mean nothing
-// after the session, so actions are shown by the locator they resolved to.
-func describe(st step) string {
-	switch st.Kind {
-	case "action":
-		if st.Code == "" {
-			return st.Command
-		}
-		return friendly(st.Code)
-	case "see":
-		return fmt.Sprintf("see %q", st.Text)
-	case "not-see":
-		return fmt.Sprintf("not-see %q", st.Text)
-	case "shot":
-		return fmt.Sprintf("screenshot: %s", st.Text)
-	default:
-		return st.Command
-	}
-}
-
 func writeReport(p *project.Project, s *state, results []outcome, failed bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s: recording\n\n", p.Config.Name)
@@ -227,7 +209,7 @@ func writeReport(p *project.Project, s *state, results []outcome, failed bool) s
 		if !o.ok {
 			res = "**failed:** " + strings.ReplaceAll(o.detail, "\n", " ")
 		}
-		fmt.Fprintf(&b, "| %d | `%s` | %s |\n", i+1, strings.ReplaceAll(describe(o.step), "|", "\\|"), res)
+		fmt.Fprintf(&b, "| %d | %s | %s |\n", i+1, strings.ReplaceAll(describe(o.step), "|", "\\|"), res)
 	}
 	var shots []outcome
 	for _, o := range results {

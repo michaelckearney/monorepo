@@ -21,6 +21,9 @@ type step struct {
 	// already turned into locators by name, so it works on a fresh page.
 	Code string `json:"code,omitempty"`
 	Text string `json:"text,omitempty"`
+	// Caption is an action in plain words, such as "Type “Buy milk” in New
+	// item", made when it was recorded, from the screen list it acted on.
+	Caption string `json:"caption,omitempty"`
 }
 
 // state is the recording in progress. It lives in .desktop/record/, because
