@@ -3,10 +3,12 @@
 // Messaging, Issues and Repository are the built-in platform's, or a link
 // to the third party's that the harness uses instead. On this computer,
 // before the harness has a repository, the app asks for one.
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { Settings as SettingsIcon } from "lucide-vue-next";
 import { Harness } from "@backend";
 import type { State } from "./types";
 import { Button } from "@ui/components/button";
+import IconButton from "@ui/components/IconButton.vue";
 import { usePoll } from "./poll";
 import { href, route, type Page } from "./router";
 import Home from "@/pages/Home.vue";
@@ -16,6 +18,7 @@ import Repository from "@/pages/Repository.vue";
 import Elsewhere from "@/pages/Elsewhere.vue";
 import Setup from "@/pages/Setup.vue";
 import Needs from "@/components/Needs.vue";
+import Settings from "@/components/Settings.vue";
 
 const empty: State = { repo: "", feeds: {}, agents: [], tasks: [], projects: [], started: "", platforms: {}, needs: [] };
 const state = usePoll(() => Harness.State(), empty, 1000);
@@ -31,6 +34,8 @@ const pages: { id: Page; name: string; part?: string }[] = [
 const page = computed(() => pages.find((p) => p.id === route.value.page) ?? pages[0]);
 const platform = computed(() => (page.value.part ? state.value.value.platforms?.[page.value.part] : undefined));
 const needsSetup = computed(() => setup.value.value.local && !setup.value.value.ready);
+// The part of Settings open over the window, or null when it is closed.
+const settings = ref<string | null>(null);
 </script>
 
 <template>
@@ -48,6 +53,7 @@ const needsSetup = computed(() => setup.value.value.local && !setup.value.value.
         <span class="lbl">Dev</span>
         <Button as="a" :href="fixture.value.value" variant="outline" size="sm">The fixture's story</Button>
       </nav>
+      <span class="settings"><IconButton label="Settings" @click="settings = 'appearance'"><SettingsIcon /></IconButton></span>
     </header>
 
     <Setup v-if="needsSetup" :problem="setup.value.value.problem" @done="setup.reload(); state.reload()" />
@@ -61,6 +67,7 @@ const needsSetup = computed(() => setup.value.value.local && !setup.value.value.
         <Repository v-else-if="page.id === 'repository'" :parts="route.parts" :state="state.value.value" />
       </div>
     </template>
+    <Settings v-model:open="settings" />
   </div>
 </template>
 
@@ -117,6 +124,12 @@ const needsSetup = computed(() => setup.value.value.local && !setup.value.value.
   display: flex;
   align-items: center;
   gap: calc(var(--spacing) * 2);
+}
+.settings {
+  margin-left: auto;
+}
+.sites + .settings {
+  margin-left: 0;
 }
 .sites .lbl {
   font-size: var(--text-caption);

@@ -18,7 +18,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/michaelckearney/monorepo/framework/internal/appstate"
 	"github.com/michaelckearney/monorepo/framework/internal/feature"
 	"github.com/michaelckearney/monorepo/framework/internal/server"
 )
@@ -34,7 +33,8 @@ type message struct {
 
 // capabilities are what a server's page may ask for. The shell's own page
 // has these and its own.
-var capabilities = []string{"openURL", "menu", "contextMenu", "clipboard", "pickFiles", "saveFile", "notify"}
+var capabilities = []string{"openURL", "menu", "contextMenu", "clipboard", "pickFiles", "saveFile", "notify",
+	"servers", "addServer", "removeServer", "switchServer"}
 
 // message takes what a page posts. A page says hello when it loads, and the
 // shell gives it a secret, new for each page the shell loads, by running
@@ -93,17 +93,12 @@ func (s *shell) hello(origin string) {
 	}
 	s.own = own
 	secret := s.secret
-	name := s.shown.Name
-	update := s.update
 	s.mu.Unlock()
 	caps := append(append([]string{}, capabilities...), appFeatures()...)
 	if own {
 		caps = append(caps, "shell")
 	}
 	js := fmt.Sprintf("window.__desktopShell && window.__desktopShell.start(%s, %s);", jsonString(secret), jsonValue(map[string]any{"capabilities": caps}))
-	if !own {
-		js += bar(name, update)
-	}
 	s.win.ExecJS(js)
 	if own {
 		s.first()
@@ -164,13 +159,8 @@ func (s *shell) do(own bool, m message) (any, error) {
 		var a struct{ Title, Body string }
 		json.Unmarshal(m.Args, &a)
 		return nil, notify(s.o.Name, a.Title, a.Body)
-	case "picker":
-		var a struct{ X, Y float64 }
-		json.Unmarshal(m.Args, &a)
-		s.picker(int(a.X), int(a.Y))
-		return nil, nil
-	case "restart":
-		return nil, s.restart()
+	case "servers", "addServer", "removeServer", "switchServer":
+		return s.serverCall(own, m.Cap, m.Args)
 	}
 	if f, ok := feature.Get(m.Cap); ok && !reserved[m.Cap] {
 		return f(context.Background(), shellAPI{s}, m.Args)
@@ -183,8 +173,7 @@ func (s *shell) do(own bool, m message) (any, error) {
 
 // reserved are the names of the shell's own capabilities, which a feature
 // of the app's can't take.
-var reserved = map[string]bool{"hello": true, "shell": true, "picker": true, "restart": true, "state": true, "select": true,
-	"retry": true, "local": true, "add": true, "remove": true, "settings": true, "back": true}
+var reserved = map[string]bool{"hello": true, "shell": true, "state": true, "retry": true, "settings": true, "back": true}
 
 // appFeatures are the native features the app added, but for any that
 // would take a name of the shell's.
@@ -206,32 +195,26 @@ func (a shellAPI) Get(path string) (*http.Response, error) {
 }
 
 func (a shellAPI) Confirm(title, message, button string) bool {
+	return a.s.confirm(title, message, button, "Cancel")
+}
+
+// question asks you a question in a dialog of the system's, over the window,
+// and is whether you chose yes.
+func (s *shell) question(title, message, yes, no string) bool {
 	answer := make(chan bool, 1)
-	d := a.s.app.Dialog.Question().SetTitle(title).SetMessage(message).AttachToWindow(a.s.win)
-	yes := d.AddButton(button).OnClick(func() { answer <- true })
-	no := d.AddButton("Cancel").OnClick(func() { answer <- false })
-	d.SetDefaultButton(yes).SetCancelButton(no)
+	d := s.app.Dialog.Question().SetTitle(title).SetMessage(message).AttachToWindow(s.win)
+	y := d.AddButton(yes).OnClick(func() { answer <- true })
+	n := d.AddButton(no).OnClick(func() { answer <- false })
+	d.SetDefaultButton(y).SetCancelButton(n)
 	d.Show()
 	return <-answer
 }
 
 // doOwn is what only the shell's own page may ask for.
 func (s *shell) doOwn(m message) (any, error) {
-	var a struct{ ID, Name, URL string }
-	json.Unmarshal(m.Args, &a)
 	switch m.Cap {
 	case "state":
 		return s.state(), nil
-	case "select":
-		sv, ok := s.servers.get(a.ID)
-		if !ok {
-			return nil, fmt.Errorf("there is no server %s", a.ID)
-		}
-		if err := s.servers.selectID(a.ID); err != nil {
-			return nil, err
-		}
-		s.show(sv)
-		return nil, nil
 	case "retry":
 		s.mu.Lock()
 		sv := s.shown
@@ -240,42 +223,6 @@ func (s *shell) doOwn(m message) (any, error) {
 			return nil, errors.New("no server is selected")
 		}
 		s.show(sv)
-		return nil, nil
-	case "add":
-		address, err := normalize(a.URL)
-		if err != nil {
-			return nil, err
-		}
-		h, err := hello(context.Background(), address)
-		if err != nil {
-			return nil, err
-		}
-		if h.Project != "" && appstate.Project != "" && h.Project != appstate.Project {
-			return nil, fmt.Errorf("%s is a server of %s, not %s", address, h.App, s.o.Name)
-		}
-		name := strings.TrimSpace(a.Name)
-		if name == "" {
-			u, _ := url.Parse(address)
-			name = strings.Split(u.Hostname(), ".")[0]
-		}
-		if err := s.servers.add(Server{Name: name, URL: address}); err != nil {
-			return nil, err
-		}
-		s.show(s.servers.selected())
-		return nil, nil
-	case "remove":
-		if err := s.servers.remove(a.ID); err != nil {
-			return nil, err
-		}
-		s.mu.Lock()
-		shown := s.shown.ID
-		s.mu.Unlock()
-		if shown == a.ID {
-			s.mu.Lock()
-			s.shown = thisComputer
-			s.mu.Unlock()
-		}
-		s.showPage(view{Page: "settings"})
 		return nil, nil
 	case "settings":
 		s.openSettings()
@@ -313,28 +260,6 @@ func (s *shell) contextMenu(raw json.RawMessage) (any, error) {
 	menu.Update()
 	s.win.OpenContextMenu(&application.ContextMenuData{Id: name, X: int(a.X), Y: int(a.Y)})
 	return <-chosen, nil
-}
-
-// picker opens the menu of servers, from the bar.
-func (s *shell) picker(x, y int) {
-	const name = "desktop:picker"
-	menu := application.NewContextMenu(name)
-	s.mu.Lock()
-	shown := s.shown.ID
-	s.mu.Unlock()
-	for _, sv := range s.servers.list() {
-		item := menu.AddCheckbox(sv.Name, sv.ID == shown)
-		item.OnClick(func(*application.Context) {
-			s.servers.selectID(sv.ID)
-			s.show(sv)
-		})
-	}
-	if len(s.servers.list()) > 0 {
-		menu.AddSeparator()
-	}
-	menu.Add("Servers…").OnClick(func(*application.Context) { s.openSettings() })
-	menu.Update()
-	s.win.OpenContextMenu(&application.ContextMenuData{Id: name, X: x, Y: y})
 }
 
 // target is the server shown, its address and token, for a request the

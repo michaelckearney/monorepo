@@ -180,6 +180,81 @@ export async function pasteText(): Promise<string> {
   return navigator.clipboard.readText();
 }
 
+/** A server the desktop app knows. url is empty for This computer, whose id is "local". */
+export interface DesktopServer {
+  readonly id: string;
+  readonly name: string;
+  readonly url?: string;
+}
+
+/** The servers the desktop app knows, This computer first, and the id of the one in the window. */
+export interface DesktopServers {
+  readonly servers: readonly DesktopServer[];
+  readonly shown: string;
+}
+
+/**
+ * The servers the desktop app knows. The list is the desktop app's, not the
+ * server's whose page this is. It is null in a plain browser, which has none.
+ */
+export async function listServers(): Promise<DesktopServers | null> {
+  if (!(await hasCapability("servers"))) {
+    return null;
+  }
+  return bridge<DesktopServers>("servers");
+}
+
+/**
+ * Adds the server at address to the desktop app's list, once you say yes:
+ * the desktop app asks, since the page asking may be a remote server's. It
+ * resolves to whether it was added, and fails if nothing at address is a
+ * server of this app.
+ */
+export function addServer(address: string, name = ""): Promise<boolean> {
+  return bridge<boolean>("addServer", { url: address, name });
+}
+
+/** Takes a server out of the desktop app's list. This computer stays. */
+export async function removeServer(id: string): Promise<void> {
+  await bridge("removeServer", { id });
+}
+
+/**
+ * Shows another server in the window, once you say yes: the desktop app
+ * asks. It resolves to whether you said yes; then this page is replaced.
+ */
+export function switchServer(id: string): Promise<boolean> {
+  return bridge<boolean>("switchServer", { id });
+}
+
+/**
+ * The desktop app's servers, for the shared Servers part of Settings
+ * (@ui/components/Servers.vue): the list, null in a plain browser, and
+ * add, remove and switchTo, after which the list is read again.
+ */
+export function useServers() {
+  const list = shallowRef<DesktopServers | null>(null);
+  const reload = async () => {
+    list.value = await listServers();
+  };
+  void reload();
+  return {
+    list,
+    async add(address: string, name = "") {
+      await addServer(address, name);
+      await reload();
+    },
+    async remove(id: string) {
+      await removeServer(id);
+      await reload();
+    },
+    async switchTo(id: string) {
+      await switchServer(id);
+      await reload();
+    },
+  };
+}
+
 /** Whether your browser can open url: a web page, or an email to write. */
 const outside = (url: string) => /^(https?|mailto):/i.test(url);
 

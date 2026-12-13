@@ -159,14 +159,14 @@ headless one on the same machine have different data folders.
 
 - **Every app starts its own server,** on this computer, and opens on it.
   There is no welcome screen.
-- **The window shows the selected server's UI,** and only that. A picker in
-  the header switches servers, which loads that server's UI in the same
-  view. Settings ▸ Servers lists them, with "This computer" fixed at the
+- **The window shows the selected server's UI,** and only that. Settings ▸
+  Servers, in the menu and in each app's own Settings, switches servers,
+  which loads that server's UI in the same view. It lists them, with "This computer" fixed at the
   top, and adds and removes the others.
 - **Switching to a remote server** stops the server on this computer and
   keeps its data. Closing the app stops it too.
 - **A server that can't be reached** shows the shell's own page for it, with
-  its address and the error, and the picker.
+  its address and the error, and a way to the servers.
 
 The shell's own screens are built with `@ui`, in the shell's bundled
 frontend. The servers it knows are kept in the shell's data folder.
@@ -218,7 +218,7 @@ The shell updates itself with Wails' updater (`pkg/updater`):
 - **The check** is the zip's SHA-256 from the release's `SHA256SUMS`.
 - **The swap** is Wails': it backs up the app, swaps in the new one, checks
   its code signature, puts the backup back if that fails, and relaunches.
-- **The header** says when a new version is ready, with a Restart button.
+- **A dialog** says when a new version is ready, with Restart and Later.
 
 The server inside the app updates with it. A headless server updates
 separately: Harness's with the launcher, as on the Spark today.
@@ -298,7 +298,7 @@ It is one effort, but each step is tested before the next:
 
 1. Agree on this design.
 2. The server: calls, the socket, events, the token, routes, `serve`.
-3. The shell: servers, picker, the bridge, updates, signing.
+3. The shell: servers, the bridge, updates, signing.
 4. Harness onto it.
 5. Harbor onto it, with its tests and recordings.
 6. The assets renamed, a release, and dgx-spark's pin bumped.
@@ -369,10 +369,11 @@ container where it says so.
 - **The bridge has two more capabilities**, the clipboard and a context
   menu, which LiveView's right-click menu needs: copy and paste in the
   remote page, and the menu itself, drawn by the system.
-- **The bar above a server's page** is the shell's: it adds the bar to the
-  page when the page says hello, in a closed shadow root, and pads the
-  page's `<html>` by its height. So an app fills the window with
-  `height: 100%`, not `100vh`.
+- **Nothing is drawn over a server's page.** A bar above it, with a
+  picker of servers, cost 32 pixels on every screen; the servers moved into
+  a shared Servers part of each app's Settings, which asks the shell
+  through the bridge, and the window's title names a server other than
+  This computer.
 - **Harness's state is polled**, as before, through a service the page
   calls each second, not a live query: the control plane keeps its state in
   memory, not in the app's database.

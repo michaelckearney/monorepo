@@ -132,7 +132,7 @@ func Services() []desktop.Service {
 		h.plane = h.local.server
 	}
 	current = h
-	return []desktop.Service{desktop.NewService(h)}
+	return []desktop.Service{desktop.NewService(h), desktop.NewService(newPreferences(desktop.DataDir()))}
 }
 
 // Harness is the harness this app is served by.

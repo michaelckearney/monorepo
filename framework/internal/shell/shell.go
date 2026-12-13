@@ -5,8 +5,10 @@
 // The window shows the selected server's own page, as the server serves it:
 // this computer's, which the shell runs itself, until you pick another. The
 // shell's own pages, its settings, and the page for a server it can't
-// reach, come from its bundled frontend. Above a server's
-// page, the shell draws a bar of its own with the picker.
+// reach, come from its bundled frontend. Nothing of the shell's is drawn
+// over a server's page: an app's Settings has the shared Servers part,
+// which asks the shell through the bridge (serverbridge.go), and the
+// window's title names the server shown.
 package shell
 
 import (
@@ -79,6 +81,13 @@ type shell struct {
 	// relay stops relaying this computer's security keys to the server
 	// shown.
 	relay context.CancelFunc
+
+	// confirm asks you a question, display shows a server in the window, and
+	// refresh shows the shell's own page its state again: the dialog,
+	// show, and the settings page, but for a test.
+	confirm func(title, message, yes, no string) bool
+	display func(Server)
+	refresh func()
 }
 
 // Run runs the desktop app until its window closes.
@@ -89,6 +98,8 @@ func Run(o Options) {
 	}
 	s := &shell{o: o, servers: loadServers(desktop.DataDir()), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
 	s.view = view{Page: "connecting"}
+	s.confirm, s.display = s.question, s.show
+	s.refresh = func() { s.emit("state", s.state()) }
 	s.app = application.New(application.Options{
 		Name: o.Name,
 		Icon: o.Icon,
@@ -154,6 +165,7 @@ func (s *shell) show(sv Server) {
 	s.mu.Lock()
 	s.shown = sv
 	s.mu.Unlock()
+	s.win.SetTitle(windowTitle(s.o.Title, sv))
 	s.showPage(view{Page: "connecting", Server: &sv})
 	go func() {
 		h, err := hello(context.Background(), sv.URL)
@@ -178,9 +190,10 @@ func (s *shell) show(sv Server) {
 // showLocal starts the server on this computer, once, and shows it.
 func (s *shell) showLocal() {
 	s.mu.Lock()
-	s.shown = Server{ID: Local, Name: "This computer"}
+	s.shown = thisComputer
 	u := s.localURL
 	s.mu.Unlock()
+	s.win.SetTitle(s.o.Title)
 	if u == "" {
 		var err error
 		if u, err = s.startLocalServer(); err != nil {
@@ -295,13 +308,12 @@ type state struct {
 	View    view     `json:"view"`
 	Servers []Server `json:"servers"`
 	Shown   string   `json:"shown"`
-	Update  string   `json:"update"`
 }
 
 func (s *shell) state() state {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return state{App: s.o.Name, View: s.view, Servers: s.servers.list(), Shown: s.shown.ID, Update: s.update}
+	return state{App: s.o.Name, View: s.view, Servers: s.servers.list(), Shown: s.shown.ID}
 }
 
 // emit sends the page in the window an event of the shell's.

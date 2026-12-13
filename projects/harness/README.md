@@ -59,12 +59,15 @@ platform, with its data in the app's data folder. The first time, it asks
 for the repository: start a new one, or bring one in from a folder or an
 address git clones from, such as a GitHub URL, with every branch and tag.
 It asks for Docker, which sessions and CI run in, and for a Claude sign-in
-(what `claude setup-token` prints) only once a bot needs them. Settings ▸
-Servers adds a harness on a server, such as the Spark, by its address: for
-the Spark its name on the tailnet, where Tailscale serves the harness (the
-dgx-spark repo's `harness` role sets that up). The picker switches between
-them; switching to a server stops the harness on this computer, and keeps
-its data.
+(what `claude setup-token` prints) only once a bot needs them.
+
+**Settings**, the gear at the top right, has Appearance: the theme, and
+light, dark or the system's. In the desktop app it also has Servers, which
+adds a harness on a server, such as the Spark, by its address: for the
+Spark its name on the tailnet, where Tailscale serves the harness (the
+dgx-spark repo's `harness` role sets that up). It switches between them,
+and the window's title names the server shown; switching to a server stops
+the harness on this computer, and keeps its data.
 
 The app has four pages:
 

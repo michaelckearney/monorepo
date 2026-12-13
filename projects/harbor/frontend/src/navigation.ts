@@ -35,7 +35,7 @@ export function openServices() {
 }
 
 /** A part of Settings, which its nav lists. */
-export type SettingsSection = "providers" | "appearance" | "logins" | "connections";
+export type SettingsSection = "providers" | "appearance" | "logins" | "connections" | "servers";
 
 /**
  * The part of Settings open over the window, or null when Settings is closed.

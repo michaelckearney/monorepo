@@ -253,10 +253,6 @@ if (post && typeof window !== "undefined") {
         c.reject(new Error(String(value)));
       }
     },
-    // For the shell's own bar above the page.
-    ask(cap: string, args: Record<string, unknown>) {
-      void bridge(cap, args).catch(() => {});
-    },
     event(name: string, data: unknown) {
       for (const fn of [...(shellEvents.get(name) ?? [])]) {
         fn(data);

@@ -217,9 +217,10 @@ them all: the design system (`style.css`: the sizes, spacing, colours, and
 base styles), the built-in themes and what puts one on the window
 (`themes.ts`), shadcn-vue's components (`components/button`, `dialog`,
 `input`, `popover`, …), and the app's own parts built from them: a
-resizable, collapsible side panel, Settings over the window, Markdown, an
-agent's transcript, a theme picker, an icon button, and a tooltip. Desktop
-copies it into `.desktop/ui`, and the frontend imports it as `@ui`:
+resizable, collapsible side panel, Settings over the window, with its
+Appearance and Servers parts, Markdown, an agent's transcript, a theme
+picker, an icon button, and a tooltip. Desktop copies it into
+`.desktop/ui`, and the frontend imports it as `@ui`:
 
 ```ts
 import { Button } from "@ui/components/button";
@@ -260,16 +261,16 @@ keeps its data in `serve/<mode>` in the data folder.
 
 **The desktop app.** It opens on the server on this computer, which it
 runs in its own process, on a port only it knows, behind a token. The
-window shows the selected server's UI, under a bar with the picker, which
-switches servers. Settings ▸ Servers, in the menu or the picker, lists
-them, with "This computer" always first; you add and remove the others
-there. Switching to another server stops the one on this computer, and
-keeps its data for when you come back; quitting the app stops it too. A
-server that can't be reached gets a page of its own, with its address and
-why.
-
-The bar takes the top 32 pixels of the page: fill the window with
-`height: 100%`, as `@ui`'s styles do, not with `100vh`.
+window shows the selected server's UI, and nothing of its own over it: the
+page fills the whole window. The window's title names the server when it
+isn't This computer, as "Harbor — Home server". The servers are in
+Settings: Servers… in the menu opens the desktop app's own list, and each
+app's Settings has the same Servers part (see Servers in Settings). Both
+list them, with "This computer" always first; you add and remove the
+others, and switch, there. Switching to another server stops the one on
+this computer, and keeps its data for when you come back; quitting the app
+stops it too. A server that can't be reached gets a page of its own, with
+its address and why, and a way to the servers.
 
 **The bridge.** A server's page asks the desktop app for what a browser
 can't do, through `@desktop`. In a plain browser each one fails, or does
@@ -283,9 +284,33 @@ without, as said:
 | `saveFile` | a file the server offers, by `desktop.Offer`, saved where you choose |
 | `notify` | a notification |
 | `copyText`, `pasteText` | the clipboard |
+| `listServers`, `addServer`, `removeServer`, `switchServer` | the desktop app's servers (see Servers in Settings); the app asks you before a page adds a server or switches |
 
 Only the page of the server shown may use it, not an iframe inside it: the
 app gives each page load a secret, and drops a message without it.
+
+**Servers in Settings.** The list of servers belongs to the desktop app,
+not to the server whose page is showing, so an app's Settings shows it
+with the shared part `@ui/components/Servers.vue`, filled in from
+`useServers`, as `Appearance.vue` is filled in with the app's themes. In a
+plain browser `list` is null, and the part shows nothing: leave its
+section out of Settings then.
+
+```vue
+<script setup lang="ts">
+import { useServers } from "@desktop";
+import Servers from "@ui/components/Servers.vue";
+const servers = useServers();
+</script>
+
+<template>
+  <Servers :servers="servers.list.value?.servers ?? null" :shown="servers.list.value?.shown ?? ''"
+    :add="servers.add" @switch="servers.switchTo" @remove="servers.remove" />
+</template>
+```
+
+The page asking may be a remote server's, so the desktop app asks you
+before it adds a server or shows another in the window.
 
 **Features of the app's own.** A backend can add a native feature of its
 own: Go that runs in the desktop app, on the computer in front of you,
@@ -318,8 +343,8 @@ one window or browser tab. Each sees its own live queries.
 **Updates.** A release build of the default mode looks for a newer release
 of its project every hour, in the repository it was built from: the newest
 tagged `<project>/v<version>`, its `<project>-desktop-<os>-<arch>` asset,
-checked against the release's `SHA256SUMS`. Once it has one, the bar says
-so, with Restart.
+checked against the release's `SHA256SUMS`. Once it has one, a dialog says
+so, with Restart and Later.
 
 ## Data and the database
 

@@ -128,20 +128,19 @@ func (l *servers) selectID(id string) error {
 	return fmt.Errorf("there is no server %s", id)
 }
 
-// add adds a server at an address, and selects it.
-func (l *servers) add(s Server) error {
+// add adds a server at an address, and returns it. A server already in the
+// list at that address is returned as it is.
+func (l *servers) add(s Server) (Server, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, o := range l.s.Servers {
 		if o.URL == s.URL {
-			l.s.Selected = o.ID
-			return l.save()
+			return o, nil
 		}
 	}
 	s.ID = server.NewToken()[:8]
 	l.s.Servers = append(l.s.Servers, s)
-	l.s.Selected = s.ID
-	return l.save()
+	return s, l.save()
 }
 
 // remove removes a server, other than this computer. If it was selected,

@@ -36,6 +36,14 @@ const tabActions = vi.hoisted(() => ({
   close: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
+// The desktop app's servers, as useServers has them: null in a plain browser.
+const desktopServers = vi.hoisted(() => ({
+  list: null as null | { servers: { id: string; name: string; url?: string }[]; shown: string },
+  add: vi.fn(async (_address: string, _name: string) => {}),
+  remove: vi.fn(async (_id: string) => {}),
+  switchTo: vi.fn(async (_id: string) => {}),
+}));
+
 vi.mock("@desktop", async () => {
   const { defineComponent, h } = await import("vue");
   const blank = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false, opened: [], closed: false };
@@ -57,6 +65,12 @@ vi.mock("@desktop", async () => {
               : ({ ...blank, ...tables.tabs[id()] } as Record<string, unknown>)[key],
       },
     ),
+  useServers: () => ({
+    list: ref(desktopServers.list),
+    add: desktopServers.add,
+    remove: desktopServers.remove,
+    switchTo: desktopServers.switchTo,
+  }),
   sql: (strings: TemplateStringsArray, ...args: unknown[]) => ({ text: strings.join("?"), args }),
   useQuery: (query: () => { text: string } | null) => {
     const q = query();
@@ -258,6 +272,7 @@ globalThis.ResizeObserver = class {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  desktopServers.list = null;
   place.value = null;
   settings.value = null;
   chat.value = "";
@@ -1300,6 +1315,51 @@ describe("settings", () => {
     await button(pane, "Replace").trigger("click");
     await flushPromises();
     expect(pane.get(".token").text()).toBe("fresh");
+  });
+
+  it("has the desktop app's servers, and asks it to add, switch and remove them", async () => {
+    desktopServers.list = {
+      servers: [
+        { id: "local", name: "This computer" },
+        { id: "home", name: "Home server", url: "https://home.example" },
+      ],
+      shown: "local",
+    };
+    openSettings();
+    const app = mountApp();
+    await section(app, "Servers").trigger("click");
+    const pane = app.get('section[aria-label="Servers"]');
+    const rows = pane.findAll("li").map((li) => li.text());
+    expect(rows[0]).toContain("This computer");
+    expect(rows[0]).toContain("Showing");
+    expect(rows[1]).toContain("Home server");
+    expect(pane.find('[aria-label="Remove This computer"]').exists()).toBe(false);
+
+    await pane.get('[aria-label="Switch to Home server"]').trigger("click");
+    expect(desktopServers.switchTo).toHaveBeenCalledWith("home");
+    await pane.get('[aria-label="Remove Home server"]').trigger("click");
+    expect(desktopServers.remove).toHaveBeenCalledWith("home");
+
+    await pane.get('input[aria-label="Address"]').setValue("work.example");
+    await pane.get('input[aria-label="Name"]').setValue("Work");
+    await pane.get("form").trigger("submit");
+    await flushPromises();
+    expect(desktopServers.add).toHaveBeenCalledWith("work.example", "Work");
+    expect((pane.get('input[aria-label="Address"]').element as HTMLInputElement).value).toBe("");
+  });
+
+  it("says why a server was not added, and keeps what you typed", async () => {
+    desktopServers.list = { servers: [{ id: "local", name: "This computer" }], shown: "local" };
+    desktopServers.add.mockRejectedValueOnce(new Error("nothing answers at https://nope.example"));
+    openSettings("servers");
+    const app = mountApp();
+    await flushPromises();
+    const pane = app.get('section[aria-label="Servers"]');
+    await pane.get('input[aria-label="Address"]').setValue("nope.example");
+    await pane.get("form").trigger("submit");
+    await flushPromises();
+    expect(pane.get('[role="alert"]').text()).toBe("nothing answers at https://nope.example");
+    expect((pane.get('input[aria-label="Address"]').element as HTMLInputElement).value).toBe("nope.example");
   });
 
   it("chooses a theme and a mode", async () => {

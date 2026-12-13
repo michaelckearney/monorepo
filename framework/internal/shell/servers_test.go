@@ -18,11 +18,18 @@ func TestServersAlwaysHaveThisComputer(t *testing.T) {
 	if err := l.remove(Local); err == nil {
 		t.Fatal("this computer was removed")
 	}
-	if err := l.add(Server{Name: "spark", URL: "https://spark.example"}); err != nil {
+	spark, err := l.add(Server{Name: "spark", URL: "https://spark.example"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := l.selected(); got.Name != "spark" {
-		t.Fatalf("selected %+v after adding a server, want it", got)
+	if again, _ := l.add(Server{Name: "other", URL: "https://spark.example"}); again.ID != spark.ID || len(l.list()) != 2 {
+		t.Fatalf("adding the same address again: %+v, list %+v", again, l.list())
+	}
+	if got := l.selected(); got.ID != Local {
+		t.Fatalf("selected %+v after adding a server, want this computer still", got)
+	}
+	if err := l.selectID(spark.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// Saved, and read again: this computer comes first, once, whatever
