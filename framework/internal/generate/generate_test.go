@@ -96,7 +96,6 @@ func TestWriteMenu(t *testing.T) {
 	p := &project.Project{
 		Root: root,
 		Config: project.Config{Name: "Notes", Window: project.Window{Title: "t", Width: 1, Height: 2}, Menu: project.Menu{
-			Settings: "open-settings",
 			Menus: []project.Submenu{{Title: `Say "hi"`, Items: []project.MenuItem{
 				{Label: "New…", Key: "CmdOrCtrl+N", Event: "new-note"},
 				{},
@@ -116,7 +115,6 @@ func TestWriteMenu(t *testing.T) {
 	}
 	main, _ := os.ReadFile(filepath.Join(paths.AppDir, "main.go"))
 	for _, want := range []string{
-		`Settings: "open-settings",`,
 		`{Title: "Say \"hi\"", Items: []generated.MenuItem{`,
 		`{Label: "New…", Key: "CmdOrCtrl+N", Event: "new-note"},`,
 		`{Label: "", Key: "", Event: ""},`,
@@ -126,7 +124,7 @@ func TestWriteMenu(t *testing.T) {
 		}
 	}
 	ts, _ := os.ReadFile(filepath.Join(p.DesktopDir, "desktop.ts"))
-	if want := `export type MenuEvent = "open-settings" | "new-note";`; !strings.Contains(string(ts), want) {
+	if want := `export type MenuEvent = "new-note";`; !strings.Contains(string(ts), want) {
 		t.Errorf("desktop.ts is missing %s", want)
 	}
 	if want := "export function openLinksInBrowser()"; !strings.Contains(string(ts), want) {

@@ -2,7 +2,6 @@ package backend
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/michaelckearney/monorepo/framework"
@@ -18,95 +17,35 @@ func setting(t *testing.T, p *Preferences, key string) string {
 
 const tokens = `{"light":{"primary":"red"},"dark":{"primary":"pink"}}`
 
-func names(t *testing.T, p *Preferences) []string {
-	t.Helper()
-	rows, err := p.db.Query(`SELECT name FROM themes ORDER BY name`)
+func TestHandsOverTheThemesItKept(t *testing.T) {
+	p := &Preferences{db: desktop.TestDB(t)}
+	if a, err := p.OldThemes(); err != nil || a.Theme != "" || a.Mode != "" || len(a.Themes) != 0 {
+		t.Fatalf("with none kept: %+v, %v", a, err)
+	}
+	p.set("theme", "Mine")
+	p.set("mode", "dark")
+	if _, err := p.db.Exec(`INSERT INTO themes (name, tokens) VALUES ('Mine', ?)`, tokens); err != nil {
+		t.Fatal(err)
+	}
+	a, err := p.OldThemes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	var got []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, n)
+	if a.Theme != "Mine" || a.Mode != "dark" || len(a.Themes) != 1 || a.Themes[0].Name != "Mine" || a.Themes[0].Dark["primary"] != "pink" {
+		t.Fatalf("kept: %+v", a)
 	}
-	return got
-}
-
-func TestSavesUsesAndDeletesATheme(t *testing.T) {
-	p := &Preferences{db: desktop.TestDB(t)}
-	if err := p.SaveTheme("", "  ", tokens); err == nil {
-		t.Error("saved a theme with no name")
-	}
-	if err := p.SaveTheme("", "Mine", `{"light":{"primary":"red"}}`); err == nil {
-		t.Error("saved a theme with no dark colours")
-	}
-	if err := p.SaveTheme("", "Mine", tokens); err != nil {
+	if err := p.ForgetThemes(); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.SaveTheme("", "Mine", tokens); err == nil {
-		t.Error("saved a new theme with a name that exists")
-	}
-	if got := setting(t, p, "theme"); got != "Mine" {
-		t.Errorf("theme in use = %q", got)
-	}
-	if err := p.DeleteTheme("Mine"); err != nil {
-		t.Fatal(err)
-	}
-	var themes int
-	p.db.QueryRow(`SELECT count(*) FROM themes`).Scan(&themes)
-	if got := setting(t, p, "theme"); got != "" || themes != 0 {
-		t.Errorf("after delete: theme %q, %d themes", got, themes)
+	if a, _ := p.OldThemes(); a.Theme != "" || a.Mode != "" || len(a.Themes) != 0 {
+		t.Fatalf("after forgetting: %+v", a)
 	}
 }
 
-func TestRenamesATheme(t *testing.T) {
+func TestChecksPanel(t *testing.T) {
 	p := &Preferences{db: desktop.TestDB(t)}
-	if err := p.SaveTheme("", "Mine", tokens); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.SaveTheme("", "Ours", tokens); err != nil {
-		t.Fatal(err)
-	}
-	// Renaming moves the row, and the theme setting with it.
-	if err := p.SaveTheme("Ours", "Mine2", tokens); err != nil {
-		t.Fatal(err)
-	}
-	if got := setting(t, p, "theme"); got != "Mine2" {
-		t.Errorf("theme in use = %q", got)
-	}
-	if got := fmt.Sprint(names(t, p)); got != "[Mine Mine2]" {
-		t.Errorf("themes = %s", got)
-	}
-	// It is an error to rename to a name another of yours has.
-	if err := p.SaveTheme("Mine2", "Mine", tokens); err == nil {
-		t.Error("renamed a theme to a name that exists")
-	}
-	if got := setting(t, p, "theme"); got != "Mine2" {
-		t.Errorf("after the failed rename, theme in use = %q", got)
-	}
-	if got := fmt.Sprint(names(t, p)); got != "[Mine Mine2]" {
-		t.Errorf("after the failed rename, themes = %s", got)
-	}
-	// Saving a theme without renaming it keeps it.
-	if err := p.SaveTheme("Mine", "Mine", `{"light":{"primary":"blue"},"dark":{"primary":"navy"}}`); err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(names(t, p)); got != "[Mine Mine2]" {
-		t.Errorf("themes = %s", got)
-	}
-}
-
-func TestChecksModeAndPanel(t *testing.T) {
-	p := &Preferences{db: desktop.TestDB(t)}
-	if p.SetMode("dim") == nil || p.SetPanel("footer", 300, false) == nil || p.SetPanel("agent", 0, true) == nil {
-		t.Error("took a mode or panel that is not one")
-	}
-	if err := p.SetMode("dark"); err != nil {
-		t.Fatal(err)
+	if p.SetPanel("footer", 300, false) == nil || p.SetPanel("agent", 0, true) == nil {
+		t.Error("took a panel that is not one")
 	}
 	if err := p.SetPanel("agent", 480, true); err != nil {
 		t.Fatal(err)
@@ -114,8 +53,8 @@ func TestChecksModeAndPanel(t *testing.T) {
 	if err := p.OpenedDashboard(7); err != nil {
 		t.Fatal(err)
 	}
-	if setting(t, p, "mode") != "dark" || setting(t, p, "agent_panel") != `{"collapsed":true,"width":480}` || setting(t, p, "last_dashboard") != "7" {
-		t.Error("did not save mode, panel, and dashboard")
+	if setting(t, p, "agent_panel") != `{"collapsed":true,"width":480}` || setting(t, p, "last_dashboard") != "7" {
+		t.Error("did not save panel and dashboard")
 	}
 }
 

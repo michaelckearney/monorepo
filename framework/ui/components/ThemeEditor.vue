@@ -15,8 +15,7 @@ import { builtInThemes, colourVariables, complete, draft, parseThemeCSS, type Th
 // (complete) or fixed; their fields show the colour they will have.
 //
 // The themes are the app's (built-in and its own), for "Start from" and for
-// checking a new name against the app's built-ins by name (appName). Saving is
-// the app's: it passes a save function that stores the theme's colours (given
+// checking a new name against the built-ins. Saving is the caller's: it passes a save function that stores the theme's colours (given
 // as JSON) and resolves when they are kept. The editor calls it and, only on
 // success, closes itself, so a rejected save leaves what you typed.
 const props = defineProps<{
@@ -26,8 +25,6 @@ const props = defineProps<{
   original: string;
   /** The theme the fields start with. */
   initial: Theme;
-  /** The app's name, for a clash with one of its built-in themes. */
-  appName: string;
   /** Keeps the theme, given its colours as JSON; resolves once it is kept. */
   save: (original: string, name: string, tokens: string) => PromiseLike<unknown>;
 }>();
@@ -119,7 +116,7 @@ function importCSS() {
 
 function check(): string {
   if (!name.value.trim()) return "A theme needs a name.";
-  if (builtInThemes.some((t) => t.name === name.value)) return `${props.appName} has a theme with this name.`;
+  if (builtInThemes.some((t) => t.name === name.value)) return "A built-in theme has this name.";
   if (props.themes.some((t) => !t.builtIn && t.name === name.value && t.name !== props.original)) return "A theme with this name exists.";
   for (const v of colourVariables) {
     if (v.kind !== "required") continue;

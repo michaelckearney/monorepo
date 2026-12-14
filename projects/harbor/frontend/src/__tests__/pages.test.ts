@@ -4,6 +4,7 @@ import { defineComponent, h, ref } from "vue";
 import { AgentTools, Chats, Documents, MCP, Preferences, Providers, Tools } from "@backend";
 import { chat, devView, open, openChat, openSettings, place, settings } from "../navigation";
 import App from "../App.vue";
+import { current, mode, removeTheme, saveTheme, setMode, themes, useTheme } from "@ui/appearance";
 import type { Use } from "../kit/runtime";
 
 // Live queries answer from these tables, chosen by the query's text.
@@ -17,9 +18,6 @@ const tables = vi.hoisted(() => ({
   liveViews: [] as Record<string, unknown>[],
   logins: [] as Record<string, unknown>[],
   passkeys: [] as Record<string, unknown>[],
-  themes: [] as Record<string, unknown>[],
-  // The themes queries asked, which saving a theme answers again.
-  themesQueries: [] as { value: Record<string, unknown>[] }[],
   dashboardServices: [] as Record<string, unknown>[],
   // The settings queries asked, which saveSettings answers again.
   settingsQueries: [] as { keys: string[]; rows: { value: Record<string, unknown>[] } }[],
@@ -74,11 +72,6 @@ vi.mock("@desktop", async () => {
     }
     if (q.text.includes("FROM service_icons")) {
       return ref([]);
-    }
-    if (q.text.includes("FROM themes")) {
-      const rows = ref(tables.themes);
-      tables.themesQueries.push(rows);
-      return rows;
     }
     if (q.text.includes("SELECT s.service")) {
       return ref(tables.dashboardServices);
@@ -162,21 +155,14 @@ vi.mock("@backend", () => ({
     Call: vi.fn(async () => '{"error":"there is no dashboard named Nope"}'),
   },
   Preferences: {
-    UseTheme: vi.fn(async () => {}),
-    SetMode: vi.fn(async () => {}),
-    SaveTheme: vi.fn(async (original: string, name: string, tokens: string) => {
-      const rows = tables.themes.filter((t) => t.name !== name && t.name !== original).concat({ name, tokens });
-      tables.themes = rows;
-      for (const q of tables.themesQueries) q.value = rows;
-      saveSettings(tables.settings.filter((s) => s.key !== "theme").concat({ key: "theme", value: name }));
-    }),
-    DeleteTheme: vi.fn(async () => {}),
+    OldThemes: vi.fn(async () => ({ theme: "", mode: "", themes: [] })),
+    ForgetThemes: vi.fn(async () => {}),
     OpenedDashboard: vi.fn(async () => {}),
     SetPanel: vi.fn(async () => {}),
   },
   MCP: {
-    Connection: vi.fn(async () => ({ url: "http://127.0.0.1:7331/mcp", token: "secret" })),
-    NewToken: vi.fn(async () => ({ url: "http://127.0.0.1:7331/mcp", token: "fresh" })),
+    Token: vi.fn(async () => "secret"),
+    NewToken: vi.fn(async () => "fresh"),
   },
   Tools: {
     SignedIn: vi.fn(async () => false),
@@ -256,8 +242,13 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  // In a plain browser, as here, the appearance lasts as long as the page:
+  // each test starts from the default.
+  await useTheme("");
+  await setMode("system");
+  for (const t of themes.value.filter((t) => !t.builtIn)) await removeTheme(t.name);
   place.value = null;
   settings.value = null;
   chat.value = "";
@@ -273,8 +264,6 @@ beforeEach(() => {
   tables.tabs = {};
   tables.logins = [];
   tables.passkeys = [];
-  tables.themes = [];
-  tables.themesQueries = [];
   tables.dashboardServices = [];
 });
 
@@ -1274,8 +1263,9 @@ describe("settings", () => {
     expect(app.get('[role="dialog"]').text()).toContain("Settings");
     expect(app.findAll('[role="dialog"] nav button').map((b) => b.text())).toEqual([
       "Providers",
-      "Appearance",
       "Logins & passkeys",
+      "MCP",
+      "Appearance",
       "Connections",
     ]);
     await app.get('[role="dialog"] [aria-label="Close"]').trigger("click");
@@ -1285,17 +1275,19 @@ describe("settings", () => {
   });
 
   it("says how to use Harbor from other agents, and replaces the token", async () => {
-    openSettings("connections");
+    openSettings("mcp");
     const app = mountApp();
     await flushPromises();
-    const pane = app.get('[aria-label="Connections"]');
-    expect(pane.get(".address").text()).toBe("http://127.0.0.1:7331/mcp");
+    const pane = app.get('[aria-label="MCP"]');
+    // At /mcp on the server the page came from.
+    const url = `${location.origin}/mcp`;
+    expect(pane.get(".address").text()).toBe(url);
     // The token shows only when you ask.
     expect(pane.get(".command").text()).not.toContain("secret");
     await pane.get('[aria-label="Show"]').trigger("click");
     expect(pane.get(".token").text()).toBe("secret");
     expect(pane.get(".command").text()).toBe(
-      'claude mcp add --transport http harbor http://127.0.0.1:7331/mcp --header "Authorization: Bearer secret"',
+      `claude mcp add --transport http harbor ${url} --header "Authorization: Bearer secret"`,
     );
     await pane.get('[aria-label="New token"]').trigger("click");
     expect(MCP.NewToken).not.toHaveBeenCalled();
@@ -1310,10 +1302,16 @@ describe("settings", () => {
     await section(app, "Appearance").trigger("click");
     const appearance = app.get('[aria-label="Appearance"]');
     await button(appearance, "Nord").trigger("click");
-    expect(Preferences.UseTheme).toHaveBeenCalledWith("Nord");
+    await flushPromises();
+    expect(current.value.name).toBe("Nord");
+    expect(document.documentElement.style.getPropertyValue("--primary")).toBe("#5e81ac");
     await button(appearance, "Dark").trigger("click");
-    expect(Preferences.SetMode).toHaveBeenCalledWith("dark");
+    await flushPromises();
+    expect(mode.value).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
+
+  const yours = () => themes.value.filter((t) => !t.builtIn).map((t) => t.name);
 
   it("adds a theme from the one in use, renames it, and imports CSS", async () => {
     openSettings();
@@ -1344,11 +1342,7 @@ describe("settings", () => {
     await editor.get('input[aria-label="Theme name"]').setValue("Mine");
     await editor.trigger("submit");
     await flushPromises();
-    expect(Preferences.SaveTheme).toHaveBeenCalledWith("", "Mine", expect.any(String));
-    const saved = JSON.parse(vi.mocked(Preferences.SaveTheme).mock.calls[0][2]) as {
-      light: Record<string, string>;
-      dark: Record<string, string>;
-    };
+    const saved = themes.value.find((t) => t.name === "Mine" && !t.builtIn)!;
     expect(saved.light.primary).toBe("#123456");
     expect(saved.dark.primary).toBe("#fafafa");
     expect(saved.light.input).toBeUndefined(); // what you did not set is not sent
@@ -1364,8 +1358,8 @@ describe("settings", () => {
     await editor.get('input[aria-label="Theme name"]').setValue("Ours");
     await editor.trigger("submit");
     await flushPromises();
-    expect(Preferences.SaveTheme).toHaveBeenLastCalledWith("Mine", "Ours", expect.any(String));
-    expect(tables.themes.map((t) => t.name)).toEqual(["Ours"]);
+    expect(yours()).toEqual(["Ours"]);
+    expect(current.value.name).toBe("Ours");
 
     // Import CSS sets the fields it has and clears the others.
     await app.get('[aria-label="Theme colours"]').get('[aria-label="Edit"]').trigger("click");
@@ -1384,7 +1378,8 @@ describe("settings", () => {
     // A required variable that is empty stops the save.
     await editor.trigger("submit");
     expect(editor.get('[role="alert"]').text()).toBe("Set background in Light.");
-    expect(Preferences.SaveTheme).toHaveBeenCalledTimes(2);
+    expect(yours()).toEqual(["Ours"]);
+    expect(current.value.light.primary).toBe("#123456");
     await button(editor, "Cancel").trigger("click");
     expect(app.find('[aria-label="Theme colours"]').exists()).toBe(true);
     // The window stops wearing the draft.
@@ -1392,12 +1387,10 @@ describe("settings", () => {
   });
 
   it("puts the window in the theme and mode you chose", async () => {
-    tables.settings = [
-      { key: "theme", value: "Mine" },
-      { key: "mode", value: "dark" },
-    ];
-    tables.themes = [{ name: "Mine", tokens: '{"light":{"primary":"red"},"dark":{"primary":"pink","border":"grey"}}' }];
+    await saveTheme("", "Mine", '{"light":{"primary":"red"},"dark":{"primary":"pink","border":"grey"}}');
+    await setMode("dark");
     mountApp();
+    await flushPromises();
     const root = document.documentElement;
     expect(root.classList.contains("dark")).toBe(true);
     expect(root.style.getPropertyValue("--primary")).toBe("pink");
@@ -1462,5 +1455,20 @@ describe("settings", () => {
     await section.get('[aria-label="Delete the passkey for alex on shoebox.localhost"]').trigger("click");
     await button(section, "Yes, delete").trigger("click");
     expect(Tools.DeletePasskey).toHaveBeenCalledWith("k1");
+  });
+});
+
+describe("the themes Harbor kept before", () => {
+  it("stay in its database while no desktop app takes them", async () => {
+    vi.mocked(Preferences.OldThemes).mockResolvedValueOnce({
+      theme: "Mine",
+      mode: "dark",
+      themes: [{ name: "Mine", light: { primary: "red" }, dark: { primary: "pink" } }],
+    });
+    mountApp();
+    await flushPromises();
+    expect(Preferences.OldThemes).toHaveBeenCalled();
+    expect(Preferences.ForgetThemes).not.toHaveBeenCalled();
+    expect(current.value.name).toBe("Graphite");
   });
 });

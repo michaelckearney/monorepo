@@ -36,7 +36,10 @@ func Services() []desktop.Service {
 	})
 	h.icons.start()
 	// One MCP server, for Harbor's agent and for agents outside Harbor.
-	mcpHTTP := startMCP(h.server)
+	mcpHTTP, err := startMCP(h.server)
+	if err != nil {
+		panic("starting Harbor's MCP server: " + err.Error())
+	}
 	services = append(services,
 		desktop.NewService(h.documents),
 		desktop.NewService(h.tools),

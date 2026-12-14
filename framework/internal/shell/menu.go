@@ -19,6 +19,15 @@ type MenuItem struct {
 	Event string
 }
 
+// menuActions are what the menu's own items do.
+type menuActions struct {
+	// event sends an item of the app's to the server's page.
+	event func(string)
+	// settings opens Settings, servers the shell's list of servers, and
+	// restart restarts into an update that is ready.
+	settings, servers, restart func()
+}
+
 // menu is the application menu: the standard menus, with the app's own
 // added. A File or Help menu in project.yaml fills that standard place;
 // any other goes between View and Window, where macOS apps put theirs.
@@ -26,10 +35,13 @@ type MenuItem struct {
 // Wails has a default menu of its own, but its Help menu opens wails.io in
 // the app's window.
 //
-// Choosing an item of the app's calls event with its event name, which the
+// Choosing an item of the app's calls a.event with its event name, which the
 // shell sends to the server's page, where onMenu in @desktop hears it.
-// Servers… opens the shell's settings, where the servers are.
-func menu(name, settings string, menus []Submenu, event func(string), servers func()) *application.Menu {
+// Settings… is every app's, on ⌘,. Servers… opens the shell's list of
+// servers. Restart to Update is hidden until an update is ready: menu
+// returns it, to show then, quietly, with no dialog.
+func menu(name string, menus []Submenu, a menuActions) (*application.Menu, *application.MenuItem) {
+	event := a.event
 	mac := runtime.GOOS == "darwin"
 	var file, help []MenuItem
 	var others []Submenu
@@ -43,16 +55,21 @@ func menu(name, settings string, menus []Submenu, event func(string), servers fu
 			others = append(others, s)
 		}
 	}
+	// The app's own items: Settings…, Servers…, and Restart to Update.
+	var restart *application.MenuItem
+	own := func(m *application.Menu) {
+		m.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { a.settings() })
+		m.Add("Servers…").OnClick(func(*application.Context) { a.servers() })
+		restart = m.Add("Restart to Update").SetHidden(true)
+		restart.OnClick(func(*application.Context) { a.restart() })
+	}
 
 	m := application.NewMenu()
 	if mac {
 		app := m.AddSubmenu(name)
 		app.AddRole(application.About)
 		app.AddSeparator()
-		if settings != "" {
-			addItem(app, MenuItem{Label: "Settings…", Key: "CmdOrCtrl+,", Event: settings}, event)
-		}
-		app.Add("Servers…").OnClick(func(*application.Context) { servers() })
+		own(app)
 		app.AddSeparator()
 		app.AddRole(application.ServicesMenu)
 		app.AddSeparator()
@@ -71,10 +88,7 @@ func menu(name, settings string, menus []Submenu, event func(string), servers fu
 	if mac {
 		f.AddRole(application.CloseWindow)
 	} else {
-		if settings != "" {
-			addItem(f, MenuItem{Label: "Settings…", Key: "CmdOrCtrl+,", Event: settings}, event)
-		}
-		f.Add("Servers…").OnClick(func(*application.Context) { servers() })
+		own(f)
 		f.AddSeparator()
 		f.AddRole(application.Quit)
 	}
@@ -90,7 +104,7 @@ func menu(name, settings string, menus []Submenu, event func(string), servers fu
 	if len(help) > 0 {
 		addItems(m.AddSubmenu("Help"), help, event)
 	}
-	return m
+	return m, restart
 }
 
 func addItems(m *application.Menu, items []MenuItem, event func(string)) {

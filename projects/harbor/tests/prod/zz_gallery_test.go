@@ -81,10 +81,16 @@ func TestSettings(t *testing.T) {
 		e2e.Expect(t, pane).ToBeVisible()
 		e2e.Expect(t, pane.GetByText("Stored unencrypted")).ToBeVisible()
 	})
+	t.Run("mcp", func(t *testing.T) {
+		page := e2e.Open(t)
+		click(t, role(t, page, "button", "Settings"))
+		click(t, role(t, page, "dialog", "Settings").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "MCP"}))
+		e2e.Expect(t, role(t, page, "region", "MCP").GetByText("claude mcp add --transport http harbor")).ToBeVisible()
+	})
 	t.Run("connections", func(t *testing.T) {
 		page := e2e.Open(t)
 		click(t, role(t, page, "button", "Settings"))
 		click(t, role(t, page, "dialog", "Settings").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Connections"}))
-		e2e.Expect(t, role(t, page, "region", "Connections").GetByText("claude mcp add --transport http harbor")).ToBeVisible()
+		e2e.Expect(t, role(t, page, "region", "Connections").GetByText("This server")).ToBeVisible()
 	})
 }
