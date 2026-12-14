@@ -77,6 +77,20 @@ describe("turnItems", () => {
     expect(tools.get(run.steps[1].key)?.output).toBe("package a");
   });
 
+  it("says what each agent's tools did: Codex's and OpenCode's too", () => {
+    const { items, tools } = turnItems([
+      t("agent", { tool: "exec_command", input: '{"cmd":"go test ./...","workdir":"/work"}' }),
+      t("tool", { output: "ok" }),
+      t("agent", { tool: "shell", input: '{"command":["bash","-lc","ls -la"],"workdir":"/work"}' }),
+      t("agent", { tool: "apply_patch", input: "*** Begin Patch\n*** Update File: a.go\n" }),
+      t("agent", { tool: "read", input: '{"filePath":"/work/a.go"}' }),
+    ]);
+    const run = items[0] as TranscriptSteps;
+    expect(run.steps.map((s) => s.text)).toEqual(["exec_command go test ./...", "shell ls -la", "apply_patch *** Begin Patch", "read /work/a.go"]);
+    expect(tools.get(run.steps[0].key)?.output).toBe("ok");
+    expect(tools.get(run.steps[2].key)?.input).toBe("*** Begin Patch\n*** Update File: a.go\n");
+  });
+
   it("leaves out a time the agent did not record", () => {
     const { items } = turnItems([{ role: "agent", text: "hi", time: "0001-01-01T00:00:00Z" }]);
     expect(items[0]).toMatchObject({ kind: "agent", time: undefined });

@@ -101,19 +101,26 @@ export interface ToolCall {
   output: string;
 }
 
-/** The part of a tool's input that says what it did, such as a command or a file. */
+/**
+ * The part of a tool's input that says what it did, such as a command or a
+ * file, in each agent's words: Claude Code's command and file_path,
+ * OpenCode's filePath, Codex's cmd, or its command as a list of words. A
+ * tool given plain text, such as Codex's apply_patch, is its first line.
+ */
 function gist(input: string): string {
   let v: unknown;
   try {
     v = JSON.parse(input);
   } catch {
-    return input;
+    return input.trim().split("\n")[0];
   }
   if (!v || typeof v !== "object") return String(v ?? "");
   const o = v as Record<string, unknown>;
-  const pick = ["command", "file_path", "path", "pattern", "url", "query", "description"].map((k) => o[k]).find((x) => typeof x === "string");
-  const first = pick ?? Object.values(o).find((x) => typeof x === "string") ?? "";
-  return String(first).split("\n")[0];
+  const said = (x: unknown) =>
+    typeof x === "string" ? x : Array.isArray(x) && x.every((w) => typeof w === "string") ? (x.at(-1) ?? "") : undefined;
+  const keys = ["cmd", "command", "file_path", "filePath", "path", "pattern", "url", "query", "description"];
+  const first = keys.map((k) => said(o[k])).find((x) => x) ?? Object.values(o).find((x) => typeof x === "string") ?? "";
+  return String(first).trim().split("\n")[0];
 }
 
 /** A JSON input, laid out to read. */
