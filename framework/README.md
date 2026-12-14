@@ -93,7 +93,6 @@ deps:                     # optional; see Dependencies
     darwin/arm64: https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-macos-arm64
     linux/arm64: https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64
 menu:                     # optional; see The menu
-  settings: open-settings
   Notes:
     - New note: { key: CmdOrCtrl+N, event: new-note }
 browser: true             # optional; see The browser
@@ -218,7 +217,8 @@ base styles), the built-in themes and what puts one on the window
 (`themes.ts`), shadcn-vue's components (`components/button`, `dialog`,
 `input`, `popover`, …), and the app's own parts built from them: a
 resizable, collapsible side panel, Settings over the window, Markdown, an
-agent's transcript, a theme picker, an icon button, and a tooltip. Desktop
+agent's transcript, a theme picker, an icon button, a tooltip, and
+Settings (see Settings below). Desktop
 copies it into `.desktop/ui`, and the frontend imports it as `@ui`:
 
 ```ts
@@ -233,9 +233,9 @@ An app's `frontend/src/style.css` starts with the design system:
 @import "../../.desktop/ui/style.css";
 ```
 
-The shared parts keep nothing themselves: where a panel's width or the
-theme in use is kept is the app's, which passes it in and saves what they
-give back. It is a copy rather than a link, so its imports of npm packages
+The shared parts keep nothing themselves, but for Settings' Appearance
+and Connections, which the desktop app keeps: where a panel's width is
+kept is the app's, which passes it in and saves what they give back. It is a copy rather than a link, so its imports of npm packages
 find the project's `node_modules`; an app that uses a part lists the
 packages it imports (`reka-ui`, `lucide-vue-next`, `markdown-it`, …).
 
@@ -259,17 +259,17 @@ the address in the file `address` in the data folder. A headless server
 keeps its data in `serve/<mode>` in the data folder.
 
 **The desktop app.** It opens on the server on this computer, which it
-runs in its own process, on a port only it knows, behind a token. The
-window shows the selected server's UI, under a bar with the picker, which
-switches servers. Settings ▸ Servers, in the menu or the picker, lists
-them, with "This computer" always first; you add and remove the others
-there. Switching to another server stops the one on this computer, and
+runs in its own process, behind a token, on the port it had last time
+(kept in `port` in the data folder, so each mode has its own), or a new
+one if another program has taken it. The window shows the selected
+server's UI, and nothing over it; its title names the server when it
+isn't This computer, such as "Harbor — Home server". Settings ▸
+Connections lists the servers, with "This computer" always first, and
+switches, adds and removes them, asking you first, since the page may be
+another server's; the Servers… menu item opens the desktop app's own list. Switching to another server stops the one on this computer, and
 keeps its data for when you come back; quitting the app stops it too. A
 server that can't be reached gets a page of its own, with its address and
 why.
-
-The bar takes the top 32 pixels of the page: fill the window with
-`height: 100%`, as `@ui`'s styles do, not with `100vh`.
 
 **The bridge.** A server's page asks the desktop app for what a browser
 can't do, through `@desktop`. In a plain browser each one fails, or does
@@ -318,8 +318,8 @@ one window or browser tab. Each sees its own live queries.
 **Updates.** A release build of the default mode looks for a newer release
 of its project every hour, in the repository it was built from: the newest
 tagged `<project>/v<version>`, its `<project>-desktop-<os>-<arch>` asset,
-checked against the release's `SHA256SUMS`. Once it has one, the bar says
-so, with Restart.
+checked against the release's `SHA256SUMS`. Once it has one, the menu has
+Restart to Update, quietly: nothing pops up.
 
 ## Data and the database
 
@@ -447,7 +447,6 @@ Window. `menu` in `project.yaml` (under `framework:`) adds your own:
 
 ```yaml
 menu:
-  settings: open-settings       # adds Settings… on ⌘, to the app menu
   File:
     - New note: { key: CmdOrCtrl+N, event: new-note }
     - separator
@@ -458,8 +457,9 @@ menu:
 
 Menus appear in the order written. Items in `File` or `Help` go in that
 standard menu; any other menu goes between View and Window. `Edit`, `View`,
-and `Window` are filled by the system and cannot be added to. On Linux,
-Settings… goes in File.
+and `Window` are filled by the system and cannot be added to. Every app
+has Settings… on ⌘, (see Settings), Servers…, and Restart to Update once
+an update is ready, in the app menu on macOS and in File elsewhere.
 
 A shortcut is modifiers and a key joined by `+`. The modifiers are
 `CmdOrCtrl`, `Shift`, `OptionOrAlt`, `Ctrl`, and `Super`. The key is one
@@ -488,6 +488,42 @@ vi.mock("@desktop", () => ({
 }));
 // later: menu.get("new-note")?.();
 ```
+
+## Settings
+
+Settings is the framework's, the same in every app: it opens from
+Settings… in the menu and on ⌘, (Ctrl+, elsewhere, a plain browser too),
+over the window. It has the app's own sections first, then two every app
+has:
+
+- **Appearance**: the themes, built-in and yours, and light, dark or the
+  system's. The desktop app keeps them in its data folder, not a server,
+  so they follow you from server to server and a shared server doesn't
+  collect everyone's. A server opened in a plain browser wears the default
+  theme, and what you choose there lasts until the page reloads.
+- **Connections**: this server's address, and, in the desktop app, its
+  servers, which you switch between, add and remove. The desktop app asks
+  you before it changes them, since the page may be another server's.
+
+An app mounts `@ui`'s `Settings` once, in `App.vue`, with its own sections
+as slots. Mounting it also puts the window in your theme:
+
+```vue
+<script setup lang="ts">
+import { Bot } from "lucide-vue-next";
+import Settings from "@ui/components/Settings.vue";
+import Providers from "./Providers.vue";
+</script>
+
+<template>
+  <Settings :sections="[{ value: 'providers', label: 'Providers', icon: Bot }]">
+    <template #providers><Providers /></template>
+  </Settings>
+</template>
+```
+
+A section is a `SettingsPane`. `openSettings(section)` from
+`@ui/settings` opens Settings at a section, as from a button of the app's.
 
 ## Links
 
@@ -923,7 +959,7 @@ internal/cli/        `harness cli`: builds cli/ and runs it
 internal/pin/        the Wails version, and the Chromium and rcodesign desktop pins
 internal/server/     the app's server: calls, the socket, events, the token, files
 internal/shell/      the desktop app: the window, servers, the bridge, updates
-shell/               the desktop app's own pages: settings, unreachable
+shell/               the desktop app's own pages: its list of servers, unreachable
 internal/services/   the Wails services of desktop's optional packages
 internal/version/    the framework's version
 browser/             headless Chromium for an app with browser: true

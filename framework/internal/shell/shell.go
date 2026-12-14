@@ -5,8 +5,8 @@
 // The window shows the selected server's own page, as the server serves it:
 // this computer's, which the shell runs itself, until you pick another. The
 // shell's own pages, its settings, and the page for a server it can't
-// reach, come from its bundled frontend. Above a server's
-// page, the shell draws a bar of its own with the picker.
+// reach, come from its bundled frontend. The window's title names the
+// server shown when it isn't this computer; there is no bar over its page.
 package shell
 
 import (
@@ -18,7 +18,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -36,7 +38,6 @@ type Options struct {
 	Name, ID, Title string
 	Width, Height   int
 	Icon            []byte
-	Settings        string
 	Menus           []Submenu
 	// UI is the shell's own frontend.
 	UI fs.FS
@@ -56,6 +57,13 @@ type shell struct {
 	app     *application.App
 	win     *application.WebviewWindow
 	servers *servers
+	// appearance is the theme and mode the app wears, on every server.
+	appearance *appearance
+	// ask asks you a question in place of a dialog, in tests.
+	ask func(title, message, button string) bool
+	// restartItem is the menu's Restart to Update, shown once one is ready.
+	menu        *application.Menu
+	restartItem *application.MenuItem
 	// dev is set under harness run, and when a harness runs a branch on
 	// this computer: the shell runs the server on this computer, under
 	// harness run with the UI from Vite, and shows nothing else.
@@ -75,7 +83,6 @@ type shell struct {
 	// shown.
 	stopLocal func()
 	update    string
-	updateErr string
 	// relay stops relaying this computer's security keys to the server
 	// shown.
 	relay context.CancelFunc
@@ -87,7 +94,7 @@ func Run(o Options) {
 		fmt.Fprintf(os.Stderr, "%s: %v\n\nTo run the server alone, with no window: %s serve -addr 127.0.0.1:7400\n", o.Name, err, os.Args[0])
 		os.Exit(1)
 	}
-	s := &shell{o: o, servers: loadServers(desktop.DataDir()), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
+	s := &shell{o: o, servers: loadServers(desktop.DataDir()), appearance: loadAppearance(desktop.DataDir()), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
 	s.view = view{Page: "connecting"}
 	s.app = application.New(application.Options{
 		Name: o.Name,
@@ -103,7 +110,12 @@ func Run(o Options) {
 			ApplicationID: o.ID,
 		},
 	})
-	s.app.Menu.SetApplicationMenu(menu(o.Name, o.Settings, o.Menus, s.menuEvent, s.openSettings))
+	s.menu, s.restartItem = menu(o.Name, o.Menus, menuActions{event: s.menuEvent, settings: s.openSettings, servers: s.openServers, restart: func() {
+		if err := s.restart(); err != nil {
+			log.Printf("%s: restarting to update: %v", o.Name, err)
+		}
+	}})
+	s.app.Menu.SetApplicationMenu(s.menu)
 	s.win = s.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  o.Title,
 		Width:  o.Width,
@@ -154,6 +166,7 @@ func (s *shell) show(sv Server) {
 	s.mu.Lock()
 	s.shown = sv
 	s.mu.Unlock()
+	s.win.SetTitle(windowTitle(s.o.Title, sv))
 	s.showPage(view{Page: "connecting", Server: &sv})
 	go func() {
 		h, err := hello(context.Background(), sv.URL)
@@ -178,9 +191,10 @@ func (s *shell) show(sv Server) {
 // showLocal starts the server on this computer, once, and shows it.
 func (s *shell) showLocal() {
 	s.mu.Lock()
-	s.shown = Server{ID: Local, Name: "This computer"}
+	s.shown = thisComputer
 	u := s.localURL
 	s.mu.Unlock()
+	s.win.SetTitle(windowTitle(s.o.Title, thisComputer))
 	if u == "" {
 		var err error
 		if u, err = s.startLocalServer(); err != nil {
@@ -195,14 +209,14 @@ func (s *shell) showLocal() {
 	s.navigate(u + "/?token=" + tok)
 }
 
-// startLocalServer starts the server on this computer, on a free port with
-// a new token, and returns its address.
+// startLocalServer starts the server on this computer, with a new token, on
+// the port it had last time, and returns its address.
 func (s *shell) startLocalServer() (string, error) {
 	if _, err := server.Start(); err != nil {
 		server.Shutdown()
 		return "", err
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := listenLocal(desktop.DataDir())
 	if err != nil {
 		server.Shutdown()
 		return "", err
@@ -295,13 +309,12 @@ type state struct {
 	View    view     `json:"view"`
 	Servers []Server `json:"servers"`
 	Shown   string   `json:"shown"`
-	Update  string   `json:"update"`
 }
 
 func (s *shell) state() state {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return state{App: s.o.Name, View: s.view, Servers: s.servers.list(), Shown: s.shown.ID, Update: s.update}
+	return state{App: s.o.Name, View: s.view, Servers: s.servers.list(), Shown: s.shown.ID}
 }
 
 // emit sends the page in the window an event of the shell's.
@@ -319,7 +332,22 @@ func (s *shell) menuEvent(event string) {
 	}
 }
 
+// openSettings opens Settings, which is the page's: the framework's, in
+// every app's frontend. On the shell's own page, which has no Settings, it
+// opens the list of servers.
 func (s *shell) openSettings() {
+	s.mu.Lock()
+	own := s.own
+	s.mu.Unlock()
+	if own {
+		s.openServers()
+		return
+	}
+	s.emit("settings", nil)
+}
+
+// openServers shows the shell's own list of servers.
+func (s *shell) openServers() {
 	s.showPage(view{Page: "settings"})
 }
 
@@ -344,4 +372,43 @@ func originOf(s string) string {
 		return ""
 	}
 	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+// windowTitle is the window's title with sv shown: the app's, and the
+// server's name after it when it isn't this computer.
+func windowTitle(title string, sv Server) string {
+	if sv.ID == Local || sv.Name == "" {
+		return title
+	}
+	return title + " — " + sv.Name
+}
+
+// portFile keeps the port of the server on this computer, in the shell's
+// data folder, so its address, such as an MCP server's, stays the same
+// between launches. Each mode has its own data folder, and so its own port.
+const portFile = "port"
+
+// listenLocal listens on this computer, on the port it had last time unless
+// another program has taken it, and keeps the port for next time.
+func listenLocal(dir string) (net.Listener, error) {
+	path := filepath.Join(dir, portFile)
+	var ln net.Listener
+	if b, err := os.ReadFile(path); err == nil {
+		if port, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && port > 0 {
+			ln, _ = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		}
+	}
+	if ln == nil {
+		var err error
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return nil, err
+		}
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := os.MkdirAll(dir, 0o700); err == nil {
+		if err := os.WriteFile(path, []byte(strconv.Itoa(port)+"\n"), 0o600); err != nil {
+			log.Printf("keeping the port of the server on this computer: %v", err)
+		}
+	}
+	return ln, nil
 }

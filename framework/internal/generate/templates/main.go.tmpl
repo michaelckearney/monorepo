@@ -55,7 +55,6 @@ func main() {
 		Width:    {{.Config.Window.Width}},
 		Height:   {{.Config.Window.Height}},
 		Icon:     appIcon,
-		Settings: {{printf "%q" .Config.Menu.Settings}},
 		Menus: []generated.Submenu{
 {{- range .Config.Menu.Menus}}
 			{Title: {{printf "%q" .Title}}, Items: []generated.MenuItem{

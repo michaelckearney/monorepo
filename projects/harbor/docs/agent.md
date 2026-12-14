@@ -99,11 +99,14 @@ how to work: ask which site, browse, find the site's APIs, try code with
 The server is reached two ways:
 
 - **Harbor's agent:** in memory.
-- **Other agents:** streamable HTTP on `127.0.0.1`, with a token in the
-  `Authorization: Bearer` header. The port and the token are kept in
-  `mcp.json` in the data folder, so an agent set up once keeps working. If
-  another program has the port, Harbor takes a new one. A new chat shows the
-  `claude mcp add` command.
+- **Other agents:** streamable HTTP at `/mcp` on Harbor's own server, with
+  a token in the `Authorization: Bearer` header (a route of Harbor's, which
+  the framework leaves outside its own token). The token is kept in
+  `mcp.json` in the data folder, and the desktop app keeps this computer's
+  server on the same port between launches, so an agent set up once keeps
+  working; if another program has taken the port, the address changes. Each
+  server has its own MCP server, with its own services. Settings ▸ MCP shows
+  the `claude mcp add` command for the server connected to.
 
 ## The agent
 
