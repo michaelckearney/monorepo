@@ -59,8 +59,8 @@ func (claude) Provider() string { return "https://api.anthropic.com" }
 // oauthBeta is the anthropic-beta flag a subscription's token needs.
 const oauthBeta = "oauth-2025-04-20"
 
-func (claude) Credential(r *http.Request, secret func(string) (string, error)) error {
-	token, err := secret("claude_code_oauth_token")
+func (claude) Credential(r *http.Request, h Host) error {
+	token, err := h.Secret("claude_code_oauth_token")
 	if err != nil {
 		return err
 	}

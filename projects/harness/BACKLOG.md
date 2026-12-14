@@ -19,9 +19,6 @@ michaelckearney/monorepo. Newest last within each section.
 
 ## Agents
 
-- **Codex.** Its ChatGPT sign-in has an access token that expires and is
-  refreshed with a refresh token. The provider proxy would have to refresh it
-  and send the account id, so Codex isn't wired up yet.
 - **Usage for Claude Code with no session running.** Anthropic has no cheap
   request that reports the subscription's usage, so the harness only learns
   it from a session's replies.

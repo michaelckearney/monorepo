@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no session for this token", http.StatusUnauthorized)
 		return
 	}
+	// The proxy forwards plain HTTP. An agent that asks for a WebSocket,
+	// as Codex does, is told so, and uses HTTP.
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		http.Error(w, "the provider proxy forwards HTTP, not WebSockets", http.StatusUpgradeRequired)
+		return
+	}
 	upstream := s.upstream(name, rt)
 	if upstream == "" {
 		http.Error(w, "harness.yaml: agents."+name+".api is not set, and "+name+" has no provider of its own", http.StatusBadGateway)
@@ -43,7 +50,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			req.Header[k] = vs
 		}
 	}
-	if err := rt.Credential(req, s.secret); err != nil {
+	if err := rt.Credential(req, s.agentHost()); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -80,6 +87,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// agentHost is what an agent's Credential has: the host's secrets, and
+// credentials/ in the harness's folder, which no container mounts.
+func (s *Server) agentHost() agent.Host {
+	return agent.Host{Secret: s.secret, Dir: filepath.Join(s.host.Storage, "credentials")}
 }
 
 func (s *Server) upstream(name string, rt agent.Runtime) string {
@@ -121,7 +134,7 @@ func (s *Server) readUsage(ctx context.Context) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		req, _ := http.NewRequestWithContext(ctx, "GET", up+rt.UsagePath(), nil)
-		if rt.Credential(req, s.secret) != nil {
+		if rt.Credential(req, s.agentHost()) != nil {
 			cancel()
 			continue
 		}
