@@ -43,7 +43,7 @@ type Runtime interface {
 	Provider() string
 	// Credential sets the real credential on a request the proxy
 	// forwards, from the host's secrets.
-	Credential(r *http.Request, secret func(name string) (string, error)) error
+	Credential(r *http.Request, h Host) error
 	// Usage reads what is left of the agent's usage windows from a
 	// provider's reply, in percent, and when the window that leaves the
 	// least resets, zero if the reply doesn't say: ok is false when the
@@ -58,6 +58,14 @@ type Runtime interface {
 	// Seed writes turns, from another agent, as a session in this agent's
 	// own format in state, so that its next run continues it.
 	Seed(state, from string, turns []api.Turn) error
+}
+
+// Host is what Credential has of the host: its secrets, and a folder of
+// the harness's where an agent may keep what it learns about its
+// credential, such as a token it refreshed.
+type Host struct {
+	Secret func(name string) (string, error)
+	Dir    string
 }
 
 var runtimes = map[string]Runtime{}

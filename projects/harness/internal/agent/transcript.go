@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -308,4 +309,123 @@ func base62(n int) string {
 		b[i] = chars[k.Int64()]
 	}
 	return string(b)
+}
+
+// Codex keeps each session as a JSON Lines file,
+// $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl: a session_meta
+// line, then the items sent to and from the model, each a response_item.
+
+type codexLine struct {
+	Timestamp time.Time       `json:"timestamp"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+type codexItem struct {
+	Type      string          `json:"type"`
+	Role      string          `json:"role,omitempty"`
+	Content   []codexContent  `json:"content,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Arguments string          `json:"arguments,omitempty"`
+	Input     string          `json:"input,omitempty"`
+	CallID    string          `json:"call_id,omitempty"`
+	Output    json.RawMessage `json:"output,omitempty"` // a string, or content items
+}
+
+type codexContent struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+// codexContext marks the messages Codex adds to a session itself: its
+// instructions, the AGENTS.md files and the environment, not the user's.
+var codexContext = []string{"<environment_context>", "<user_instructions>", "# AGENTS.md", "<permissions", "<INSTRUCTIONS>", "<skills_instructions>", "<turn_aborted>"}
+
+func (codex) Transcript(state string) ([]api.Turn, error) {
+	files, _ := filepath.Glob(filepath.Join(state, "sessions", "*", "*", "*", "rollout-*.jsonl"))
+	sort.Slice(files, func(i, j int) bool { return modTime(files[i]).Before(modTime(files[j])) })
+	var turns []api.Turn
+	for _, file := range files {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 1<<26)
+		for sc.Scan() {
+			var l codexLine
+			var it codexItem
+			if json.Unmarshal(sc.Bytes(), &l) != nil || l.Type != "response_item" || json.Unmarshal(l.Payload, &it) != nil {
+				continue
+			}
+			switch it.Type {
+			case "message":
+				for _, c := range it.Content {
+					switch {
+					case it.Role == "assistant" && c.Type == "output_text":
+						turns = append(turns, api.Turn{Role: "agent", Text: c.Text, Time: l.Timestamp})
+					case it.Role == "user" && c.Type == "input_text" && !slices.ContainsFunc(codexContext, func(p string) bool { return strings.HasPrefix(strings.TrimSpace(c.Text), p) }):
+						turns = append(turns, api.Turn{Role: "user", Text: c.Text, Time: l.Timestamp})
+					}
+				}
+			case "function_call":
+				turns = append(turns, api.Turn{Role: "agent", Tool: it.Name, Input: it.Arguments, Time: l.Timestamp})
+			case "custom_tool_call":
+				turns = append(turns, api.Turn{Role: "agent", Tool: it.Name, Input: it.Input, Time: l.Timestamp})
+			case "function_call_output", "custom_tool_call_output":
+				turns = append(turns, api.Turn{Role: "tool", Output: codexOutput(it.Output), Time: l.Timestamp})
+			}
+		}
+		f.Close()
+		if err := sc.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return turns, nil
+}
+
+// codexOutput is a tool call's output: a string, or content items.
+func codexOutput(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var cs []codexContent
+	json.Unmarshal(raw, &cs)
+	var parts []string
+	for _, c := range cs {
+		if c.Text != "" {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func (c codex) Seed(state, from string, turns []api.Turn) error {
+	now := time.Now().UTC()
+	dir := filepath.Join(state, "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	id := uuid()
+	var b strings.Builder
+	write := func(t time.Time, typ string, payload any) {
+		p, _ := json.Marshal(payload)
+		line, _ := json.Marshal(codexLine{Timestamp: t, Type: typ, Payload: p})
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	write(now, "session_meta", map[string]any{
+		"session_id": id, "id": id, "timestamp": now.Format(time.RFC3339), "cwd": workdir,
+		"originator": "codex_exec", "cli_version": c.Pin().Version, "source": "exec", "model_provider": "harness",
+	})
+	for i, t := range conversation(from, turns) {
+		it := codexItem{Type: "message", Role: "user", Content: []codexContent{{Type: "input_text", Text: t.Text}}}
+		if t.Role == "agent" {
+			it = codexItem{Type: "message", Role: "assistant", Content: []codexContent{{Type: "output_text", Text: t.Text}}}
+		}
+		write(now.Add(time.Duration(i+1)*time.Millisecond), "response_item", it)
+	}
+	name := fmt.Sprintf("rollout-%s-%s.jsonl", now.Format("2006-01-02T15-04-05"), id)
+	return os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o644)
 }

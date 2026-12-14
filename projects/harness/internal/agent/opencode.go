@@ -66,7 +66,7 @@ func (opencode) Env(s Session) []string {
 func (opencode) Provider() string { return "" }
 
 // Credential sends none: the host's model server is its own.
-func (opencode) Credential(r *http.Request, secret func(string) (string, error)) error { return nil }
+func (opencode) Credential(r *http.Request, h Host) error { return nil }
 
 func (opencode) Usage(h http.Header) (int, time.Time, bool) { return 0, time.Time{}, false }
 

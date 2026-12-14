@@ -9,7 +9,7 @@ internal/server/     control plane, command API, provider proxy, webhooks,
                      merge gate, state.db
 internal/platform/   the built-in platform (messaging, issues, git hosting
                      and CI), and the Discord, Slack and GitHub adapters
-internal/agent/      agent runtimes: Claude Code, opencode, and the mock
+internal/agent/      agent runtimes: Claude Code, Codex, opencode, and the mock
                      (the fixture's only); their transcripts and resume
 internal/workspace/  session containers (docker or podman)
 internal/ci/         harness ci: CI's tests and releases, in the image
@@ -179,6 +179,7 @@ secrets:                          # commands, run each time a secret is needed
   github_app_private_key: cat "$CREDENTIALS_DIRECTORY/github_app_private_key"
   discord_bot_token: cat "$CREDENTIALS_DIRECTORY/discord_bot_token"
   claude_code_oauth_token: cat "$CREDENTIALS_DIRECTORY/claude_code_oauth_token"
+  codex_auth: cat "$CREDENTIALS_DIRECTORY/codex_auth"
   owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, and attachments
 port: 7420
 ```
@@ -217,6 +218,15 @@ port: 7420
 - **Claude Code** runs on a Claude subscription: `claude_code_oauth_token` is
   what `claude setup-token` prints. **opencode** runs on the model server
   `agents.opencode` names.
+- **Codex** runs on a ChatGPT subscription: `codex_auth` is the `auth.json`
+  that `codex login` writes, from a sign-in made for the harness, not one
+  used elsewhere. Its access token expires, and each refresh token works
+  once, so the harness keeps the tokens itself, in `credentials/` in its
+  folder, and refreshes them there; a new sign-in in `codex_auth` replaces
+  them. The container's Codex knows the proxy only as a Responses API
+  provider, with the session's token as its key, and never sees the
+  sign-in. The proxy forwards HTTP only: it answers a WebSocket with 426,
+  and Codex uses HTTP.
 - **Sessions** run in the environment image, which CI builds from the
   repo's `Dockerfile` and pushes to `ghcr.io/michaelckearney/monorepo`,
   tagged by the Dockerfile's contents; the harness pulls it. Each agent's
@@ -273,9 +283,9 @@ it failed or ran out of usage, waits an hour before the next.
 
 An agent with a `min_left` in repo.yaml's `limits` starts nothing while
 less than that percent of its usage is left. The harness reads it from the
-provider's replies. Claude has no request that only reports usage, so its
-reading lasts until the window it comes from resets: then a waiting task
-starts, and its replies give the next reading.
+provider's replies. Claude and Codex have no request that only reports
+usage in its headers, so their reading lasts until the window it comes from
+resets: then a waiting task starts, and its replies give the next reading.
 
 CI tests only the projects a PR changes, when it changes only projects;
 any other change, and every push to main, tests them all. On main, each
