@@ -3,14 +3,12 @@ package backend
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 )
 
-// Preferences are how you like Harbor's window: its theme, and where you
-// left it. The frontend reads them from settings and themes with live
-// queries; the built-in themes are in the frontend (themes.ts).
+// Preferences are where you left Harbor's window. The frontend reads them
+// from settings with live queries. Your themes are the desktop app's: the
+// ones Harbor kept before are handed over (OldThemes, ForgetThemes).
 type Preferences struct {
 	db *sql.DB
 }
@@ -21,80 +19,67 @@ func (p *Preferences) set(key, value string) error {
 	return err
 }
 
-// UseTheme makes the named theme, built-in or yours, the one in use.
-func (p *Preferences) UseTheme(name string) error { return p.set("theme", name) }
-
-// SetMode sets whether the window is light, dark, or follows the system.
-func (p *Preferences) SetMode(mode string) error {
-	switch mode {
-	case "light", "dark", "system":
-		return p.set("mode", mode)
-	}
-	return fmt.Errorf("the mode is light, dark, or system, not %q", mode)
+// OldAppearance is the theme, mode, and themes Harbor kept in its database
+// before the desktop app kept them, as the desktop app takes them.
+type OldAppearance struct {
+	Theme  string     `json:"theme"`
+	Mode   string     `json:"mode"`
+	Themes []OldTheme `json:"themes"`
 }
 
-// SaveTheme saves a theme of yours, and uses it. original is the saved
-// theme you are changing, or "" when adding one; renaming moves its row.
-// tokens is JSON: {"light": {...}, "dark": {...}}, each CSS variables by
-// name without the dashes, such as "primary": "#0e5e6f". It is an error if
-// the name belongs to another theme of yours.
-func (p *Preferences) SaveTheme(original, name, tokens string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return errors.New("a theme needs a name")
+// OldTheme is a theme you added, from the themes table.
+type OldTheme struct {
+	Name  string            `json:"name"`
+	Light map[string]string `json:"light"`
+	Dark  map[string]string `json:"dark"`
+}
+
+// OldThemes is what Harbor kept of its appearance before the desktop app
+// kept it, for the page to hand to the desktop app. It is empty once
+// ForgetThemes has run.
+func (p *Preferences) OldThemes() (OldAppearance, error) {
+	a := OldAppearance{Themes: []OldTheme{}}
+	a.Theme, a.Mode = p.get("theme"), p.get("mode")
+	rows, err := p.db.Query(`SELECT name, tokens FROM themes ORDER BY name`)
+	if err != nil {
+		return a, err
 	}
-	var t struct{ Light, Dark map[string]string }
-	if err := json.Unmarshal([]byte(tokens), &t); err != nil {
-		return fmt.Errorf("the theme's colours are not JSON: %w", err)
+	defer rows.Close()
+	for rows.Next() {
+		var t OldTheme
+		var tokens string
+		if err := rows.Scan(&t.Name, &tokens); err != nil {
+			return a, err
+		}
+		if err := json.Unmarshal([]byte(tokens), &t); err != nil {
+			return a, fmt.Errorf("the theme %s: %w", t.Name, err)
+		}
+		a.Themes = append(a.Themes, t)
 	}
-	if len(t.Light) == 0 || len(t.Dark) == 0 {
-		return errors.New("a theme has light and dark colours")
-	}
+	return a, rows.Err()
+}
+
+// ForgetThemes deletes the appearance Harbor kept, once the desktop app has
+// taken it.
+func (p *Preferences) ForgetThemes() error {
 	tx, err := p.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var exists int
-	if err := tx.QueryRow(`SELECT count(*) FROM themes WHERE name = ?`, name).Scan(&exists); err != nil {
+	if _, err := tx.Exec(`DELETE FROM themes`); err != nil {
 		return err
 	}
-	if exists > 0 && name != original {
-		return errors.New("A theme with this name exists.")
-	}
-	if original != "" && original != name {
-		if _, err := tx.Exec(`DELETE FROM themes WHERE name = ?`, original); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM settings WHERE key = 'theme' AND value = ?`, original); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO themes (name, tokens) VALUES (?, ?)
-		ON CONFLICT (name) DO UPDATE SET tokens = excluded.tokens`, name, tokens); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES ('theme', ?)
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, name); err != nil {
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key IN ('theme', 'mode')`); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// DeleteTheme deletes a theme of yours. If it was in use, Harbor's own is.
-func (p *Preferences) DeleteTheme(name string) error {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM themes WHERE name = ?`, name); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM settings WHERE key = 'theme' AND value = ?`, name); err != nil {
-		return err
-	}
-	return tx.Commit()
+func (p *Preferences) get(key string) string {
+	var v string
+	p.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	return v
 }
 
 // OpenedDashboard remembers the dashboard you opened, which the window

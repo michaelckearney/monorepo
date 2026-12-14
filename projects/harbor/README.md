@@ -53,10 +53,11 @@ paths, such as a `.test.ts` file or a folder of Go tests.
 - `backend/`: the app's Go package. `documents.go` saves services and dashboards;
   `tools.go` runs tools for the frontend, in your browser or the agent's;
   `mcp.go` is Harbor's MCP server, `mcpbrowser.go` its browser tools, and
-  `mcphttp.go` serves it to other agents; `chats.go` is the agent's
+  `mcphttp.go` serves it to other agents, at `/mcp`; `chats.go` is the agent's
   binding; `providers.go` keeps the providers and their settings;
   `agenttools.go` runs the agent's tools for the Tools page;
-  `preferences.go` keeps the theme, and where you left the window;
+  `preferences.go` keeps where you left the window, and hands the themes it
+  kept before to the desktop app;
   `icons.go` keeps each service's favicon; `manifests.go` reads the
   manifest of a service that has none, such as a fixture.
 - `backend/service/`: reads a service file.

@@ -6,6 +6,7 @@ import { Todos } from "@backend";
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
 import { Input } from "@ui/components/input";
+import Settings from "@ui/components/Settings.vue";
 
 type Item = { id: number; text: string; done: boolean };
 
@@ -52,6 +53,7 @@ async function remove(id: number) {
       </li>
     </ul>
   </main>
+  <Settings />
 </template>
 
 <style scoped>

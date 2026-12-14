@@ -401,3 +401,10 @@ container where it says so.
   bridge's. They run in the desktop app on the computer in front of you,
   and ask you first before anything a server should not do unasked.
   Harness runs a branch on your computer with one.
+- **No bar over a server's page, since 2026-12.** The window's title names
+  the server shown when it isn't This computer, Settings ▸ Connections in
+  the page lists and switches the servers (the desktop app asks first), and
+  a ready update is a Restart to Update menu item. The picker and the bar
+  are gone. Settings is the framework's, with the app's own sections, and
+  the themes are the desktop app's, through the bridge's `appearance`.
+  This computer's server keeps its port between launches.

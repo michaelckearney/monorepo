@@ -10,10 +10,9 @@ import (
 )
 
 // Menu is the menu field of project.yaml: the app's own menus, in the order
-// written, and the event the Settings item sends.
+// written. Settings… is the framework's, in every app, so it is not here.
 //
 //	menu:
-//	  settings: open-settings
 //	  File:
 //	    - New note: { key: CmdOrCtrl+N, event: new-note }
 //	    - separator
@@ -23,10 +22,7 @@ import (
 // these are added to them. A menu item sends its event to the frontend, where
 // onMenu in @desktop receives it.
 type Menu struct {
-	// Settings is the event of the Settings… item, which macOS puts in the app
-	// menu on ⌘, and other systems in File. Empty means no Settings item.
-	Settings string
-	Menus    []Submenu
+	Menus []Submenu
 }
 
 type Submenu struct {
@@ -57,7 +53,6 @@ func (m Menu) Events() []string {
 			out = append(out, e)
 		}
 	}
-	add(m.Settings)
 	for _, s := range m.Menus {
 		for _, it := range s.Items {
 			add(it.Event)
@@ -80,11 +75,7 @@ func (m *Menu) UnmarshalYAML(n *yaml.Node) error {
 	for i := 0; i < len(n.Content); i += 2 {
 		k, v := n.Content[i], n.Content[i+1]
 		if k.Value == "settings" {
-			if v.Kind != yaml.ScalarNode || !validEvent.MatchString(v.Value) {
-				return menuFail(v, "settings must be the event the Settings… item sends, like settings: open-settings")
-			}
-			m.Settings = v.Value
-			continue
+			return menuFail(k, "every app has Settings… on ⌘, now, the framework's; remove settings: and add the app's own sections to its Settings")
 		}
 		s, err := submenu(k, v)
 		if err != nil {

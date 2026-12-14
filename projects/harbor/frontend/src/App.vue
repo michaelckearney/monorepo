@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, watch } from "vue";
 import { sql, useQuery } from "@desktop";
 import { devView, open, place } from "./navigation";
-import { applyTheme } from "./themes";
+import { handOverThemes } from "./themes";
 import Sidebar from "./components/Sidebar.vue";
 import AgentPanel from "./components/AgentPanel.vue";
 import ServicePage from "./components/ServicePage.vue";
@@ -14,7 +14,8 @@ import SignInBrowser from "./components/SignInBrowser.vue";
 import Welcome from "./components/Welcome.vue";
 import type { Prompt } from "./prompt";
 
-applyTheme();
+// Themes kept in Harbor's database before the desktop app kept them go to it.
+void handOverThemes();
 
 // What only a dev build has. DESKTOP_MODE is fixed when the app is built, so
 // in any other mode this is null and the bundle leaves the components out.
