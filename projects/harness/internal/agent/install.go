@@ -26,10 +26,12 @@ type Pin struct {
 }
 
 // Build is one download. Archive is a .tar.gz with the program at its
-// root; otherwise the download is the program itself.
+// root, named Member, or the program's own name if Member is empty;
+// otherwise the download is the program itself.
 type Build struct {
 	URL, SHA256 string
 	Archive     bool
+	Member      string
 }
 
 // Path is the program's path under the agents folder, which is mounted at
@@ -62,6 +64,9 @@ func Install(ctx context.Context, agents string, r Runtime) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
+	if b.Member == "" {
+		b.Member = p.Program
+	}
 	if err := download(ctx, b, filepath.Join(tmp, p.Program)); err != nil {
 		return fmt.Errorf("downloading %s %s: %w", r.Name(), p.Version, err)
 	}
@@ -107,9 +112,9 @@ func download(ctx context.Context, b Build, dst string) error {
 		for {
 			hdr, err := tr.Next()
 			if err != nil {
-				return fmt.Errorf("%s: no %s in the archive: %v", b.URL, filepath.Base(dst), err)
+				return fmt.Errorf("%s: no %s in the archive: %v", b.URL, b.Member, err)
 			}
-			if filepath.Clean(hdr.Name) == filepath.Base(dst) {
+			if filepath.Clean(hdr.Name) == b.Member {
 				break
 			}
 		}

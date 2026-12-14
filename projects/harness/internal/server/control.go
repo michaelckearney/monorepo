@@ -847,7 +847,7 @@ func (s *Server) checkReady(ctx context.Context) {
 	for _, name := range agent.Names() {
 		rt, _ := agent.Get(name)
 		req, _ := http.NewRequest("GET", "http://localhost/", nil)
-		ready[name] = rt.Credential(req, s.secret) == nil
+		ready[name] = rt.Credential(req, s.agentHost()) == nil
 	}
 	s.mu.Lock()
 	gained := false
