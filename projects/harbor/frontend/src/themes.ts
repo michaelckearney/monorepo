@@ -1,31 +1,22 @@
-import { computed } from "vue";
-import { sql, useQuery } from "@desktop";
-import { applyTheme as apply, builtInThemes, type Mode, type Theme, type Tokens } from "@ui/themes";
+import { Preferences } from "@backend";
+import { adoptThemes, type Appearance } from "@ui/appearance";
 
 export { builtInThemes, colourVariables, complete, dark, parseThemeCSS } from "@ui/themes";
 export type { Kind, Mode, Theme, Tokens, Variable } from "@ui/themes";
 
-// Harbor's themes are the built-in ones and those you add, which it keeps
-// in its database with the one in use and the mode.
+// The themes, and the one in use, are the desktop app's, which keeps them for
+// every app and server: see @ui/appearance. Harbor kept them in its database
+// before; it hands those to the desktop app, which takes them if it has kept
+// none of its own yet, and then forgets them.
 
-/** The themes, the one in use, and the mode, kept current. */
-export function useThemes() {
-  const settings = useQuery<{ key: string; value: string }>(
-    () => sql`SELECT key, value FROM settings WHERE key IN ('theme', 'mode')`,
-  );
-  const saved = useQuery<{ name: string; tokens: string }>(() => sql`SELECT name, tokens FROM themes ORDER BY name`);
-  const themes = computed<Theme[]>(() => [
-    ...builtInThemes,
-    ...saved.value.map((t) => ({ name: t.name, ...(JSON.parse(t.tokens) as { light: Tokens; dark: Tokens }), builtIn: false })),
-  ]);
-  const value = (key: string) => settings.value.find((s) => s.key === key)?.value;
-  const current = computed(() => themes.value.find((t) => t.name === value("theme")) ?? builtInThemes[0]);
-  const mode = computed(() => (value("mode") ?? "system") as Mode);
-  return { themes, current, mode };
-}
-
-/** Keeps the window in the theme and mode you chose, or the editor's draft while you edit one. */
-export function applyTheme() {
-  const { current, mode } = useThemes();
-  apply(() => current.value, () => mode.value);
+/** Hands the desktop app the themes Harbor kept, and forgets them once it has them. */
+export async function handOverThemes() {
+  const old = await Preferences.OldThemes();
+  const themes = old.themes ?? [];
+  if (!old.theme && !old.mode && themes.length === 0) {
+    return;
+  }
+  if (await adoptThemes({ ...old, themes } as Appearance)) {
+    await Preferences.ForgetThemes();
+  }
 }

@@ -25,7 +25,8 @@ import (
 const checkEvery = time.Hour
 
 // updates keeps the app up to date: it looks for a newer release, and once
-// one is downloaded, checked, and staged, the bar says so, with Restart.
+// one is downloaded, checked, and staged, the menu has Restart to Update:
+// quietly, with no dialog.
 // A build between releases, such as 0.5.0-dev.abc1234, or one with no
 // repository to look in, never looks.
 func (s *shell) updates() {
@@ -49,7 +50,10 @@ func (s *shell) updates() {
 				s.mu.Lock()
 				s.update = rel.Version
 				s.mu.Unlock()
-				s.emit("update", rel.Version)
+				if s.restartItem != nil {
+					s.restartItem.SetHidden(false)
+					s.menu.Update()
+				}
 				cancel()
 				return
 			}

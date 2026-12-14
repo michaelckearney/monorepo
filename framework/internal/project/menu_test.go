@@ -13,7 +13,6 @@ menu:
     - New note: { key: CmdOrCtrl+N, event: new-note }
     - separator
     - Export…: export
-  settings: open-settings
   File:
     - Import…: { event: import }
     - Export again: export
@@ -22,7 +21,6 @@ menu:
 		t.Fatal(err)
 	}
 	want := Menu{
-		Settings: "open-settings",
 		Menus: []Submenu{
 			{Title: "Notes", Items: []MenuItem{
 				{Label: "New note", Key: "CmdOrCtrl+N", Event: "new-note"},
@@ -38,7 +36,7 @@ menu:
 	if !reflect.DeepEqual(p.Config.Menu, want) {
 		t.Fatalf("menu:\n got %+v\nwant %+v", p.Config.Menu, want)
 	}
-	if got := p.Config.Menu.Events(); !reflect.DeepEqual(got, []string{"open-settings", "new-note", "export", "import"}) {
+	if got := p.Config.Menu.Events(); !reflect.DeepEqual(got, []string{"new-note", "export", "import"}) {
 		t.Errorf("events: %v", got)
 	}
 }
@@ -54,7 +52,7 @@ func TestMenuErrors(t *testing.T) {
 		"menu:\n  File:\n    - Go: { key: N, event: go }":         "needs a modifier and a key",
 		"menu:\n  File:\n    - Go: { key: Hyper+N, event: go }":   `"Hyper" is not a modifier`,
 		"menu:\n  File:\n    - Go: { key: Cmd+North, event: go }": `"North" is not a key`,
-		"menu:\n  settings: [a]":                                  "settings must be the event",
+		"menu:\n  settings: open-settings":                        "every app has Settings…",
 		"menu:\n  File:\n    - A: a\n  File:\n    - B: b":         "File appears twice",
 	} {
 		_, err := Load(writeProject(t, "name: Demo\n"+menu+"\n"))
