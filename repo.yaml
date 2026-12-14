@@ -1,24 +1,25 @@
 # The harness's settings for this repo: which agent each bot runs on, in
 # fallback order, and what the bots add to their built-in prompts.
-# Claude Code runs on the Claude subscription; opencode on the Spark's own
-# model, so it costs nothing to keep working.
+# Codex runs on the ChatGPT subscription, which keeps the owner's Claude
+# subscription for their own work; opencode on the Spark's own model, so it
+# costs nothing to keep working.
 version: 1
 bots:
   chat:
-    agents: [claude-code]
+    agents: [codex]
   # Items in one project run on the Spark's model; items for the whole repo,
-  # which change what every project builds on, on Claude Code.
+  # which change what every project builds on, on Codex.
   implementer:
     agents: [opencode]
-    repo_agents: [claude-code]
+    repo_agents: [codex]
   coordinator:
-    agents: [claude-code]
+    agents: [codex]
   # Discovery opens items for improvements no one asked for, at a lower
   # priority than yours, whenever fewer than cap are open: close or merge
-  # one, and it proposes the next. It runs on Claude Code, which can see
+  # one, and it proposes the next. It runs on Codex, which can see
   # screenshots.
   discovery:
-    agents: [claude-code]
+    agents: [codex]
     cap: 3
     tasks:
       design:
@@ -49,4 +50,5 @@ bots:
              once it is fixed.
 limits:
   claude-code: { max_running: 1, min_left: 20 }
+  codex: { max_running: 1, min_left: 20 }
   opencode: { max_running: 1 }
