@@ -65,8 +65,28 @@ func (f *fakeProvider) serve(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(b, &in)
 	fl, _ := w.(http.Flusher)
 	body := string(b)
-	readNow := f.read != "" && strings.Contains(body, f.read) && !strings.Contains(body, "tool_result") && !strings.Contains(body, `"role":"tool"`)
+	readNow := f.read != "" && strings.Contains(body, f.read) && !strings.Contains(body, "tool_result") && !strings.Contains(body, `"role":"tool"`) && !strings.Contains(body, "function_call_output")
+	// The Responses API's stream: a reply of one item, then done.
+	responses := func(item string) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range [][2]string{
+			{"response.created", `{"type":"response.created","response":{"id":"resp_1"}}`},
+			{"response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":` + item + `}`},
+			{"response.completed", `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":2}}}`},
+		} {
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e[0], e[1])
+			fl.Flush()
+		}
+	}
 	switch {
+	case strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
+		// As the harness's proxy does.
+		http.Error(w, "HTTP only", http.StatusUpgradeRequired)
+	case readNow && strings.HasSuffix(r.URL.Path, "/responses"):
+		args, _ := json.Marshal(f.input)
+		responses(`{"type":"function_call","id":"fc_1","call_id":"call_1","name":"` + f.tool + `","arguments":` + string(args) + `}`)
+	case strings.HasSuffix(r.URL.Path, "/responses"):
+		responses(`{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"noted"}]}`)
 	case readNow && strings.HasSuffix(r.URL.Path, "/messages") && in.Stream:
 		w.Header().Set("Content-Type", "text/event-stream")
 		input, _ := json.Marshal(f.input)
@@ -122,7 +142,7 @@ func (f *fakeProvider) lastHas(want string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := len(f.sent) - 1; i >= 0; i-- {
-		if strings.Contains(f.sent[i], `"messages"`) {
+		if strings.Contains(f.sent[i], `"messages"`) || strings.Contains(f.sent[i], `"input"`) {
 			return strings.Contains(f.sent[i], want)
 		}
 	}
@@ -189,7 +209,7 @@ func TestResume(t *testing.T) {
 	// mount: in CI, the tests run in a container that shares only the
 	// temp folder and the checkout with the Docker that runs the agents.
 	agents := filepath.Join(os.TempDir(), "harness-test-agents")
-	for _, name := range []string{"claude-code", "opencode"} {
+	for _, name := range []string{"claude-code", "opencode", "codex"} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := Get(name)
 			if err := Install(context.Background(), agents, r); err != nil {
@@ -239,8 +259,11 @@ func TestResume(t *testing.T) {
 			fake.mu.Lock()
 			fake.read = workdir + "/shot.png"
 			fake.tool, fake.input = "Read", `{"file_path":"`+fake.read+`"}`
-			if name == "opencode" {
+			switch name {
+			case "opencode":
 				fake.tool, fake.input = "read", `{"filePath":"`+fake.read+`"}`
+			case "codex":
+				fake.tool, fake.input = "view_image", `{"path":"`+fake.read+`"}`
 			}
 			fake.mu.Unlock()
 			run(t, r, agents, t.TempDir(), proxy, "Look at "+fake.read+".", false)
