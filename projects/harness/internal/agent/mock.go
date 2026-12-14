@@ -30,8 +30,8 @@ func (mock) Env(s Session) []string {
 // Provider has no default: only the fixture's fake model speaks for mock.
 func (mock) Provider() string { return "" }
 
-func (mock) Credential(r *http.Request, secret func(string) (string, error)) error {
-	key, err := secret("mock_key")
+func (mock) Credential(r *http.Request, h Host) error {
+	key, err := h.Secret("mock_key")
 	if err != nil {
 		return err
 	}

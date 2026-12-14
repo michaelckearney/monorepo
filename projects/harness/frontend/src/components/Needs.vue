@@ -47,7 +47,11 @@ async function signIn() {
       </template>
       <span v-else>The server's harness.yaml needs claude_code_oauth_token under secrets.</span>
     </div>
-    <div v-for="n in needs.filter((x) => !['docker', 'podman', 'claude-code'].includes(x))" :key="n" class="need">
+    <div v-if="needs.includes('codex')" class="need">
+      <b>Sign in to ChatGPT for Codex.</b>
+      <span>The server's harness.yaml needs codex_auth under secrets: the auth.json that <code>codex login</code> writes.</span>
+    </div>
+    <div v-for="n in needs.filter((x) => !['docker', 'podman', 'claude-code', 'codex'].includes(x))" :key="n" class="need">
       <b>{{ n }} needs signing in</b> <span>on the server, in its harness.yaml.</span>
     </div>
   </div>
