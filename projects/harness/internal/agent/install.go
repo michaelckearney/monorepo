@@ -21,17 +21,16 @@ import (
 // read-only into the containers, so the session image has no agent in it.
 type Pin struct {
 	Version string
-	Program string // the program's name in its folder
+	Program string // the program's path in its folder
 	Builds  map[string]Build
 }
 
-// Build is one download. Archive is a .tar.gz with the program at its
-// root, named Member, or the program's own name if Member is empty;
-// otherwise the download is the program itself.
+// Build is one download. Archive is a .tar.gz, unpacked whole into the
+// folder, with the program in it at the Pin's Program; otherwise the
+// download is the program itself.
 type Build struct {
 	URL, SHA256 string
 	Archive     bool
-	Member      string
 }
 
 // Path is the program's path under the agents folder, which is mounted at
@@ -57,23 +56,29 @@ func Install(ctx context.Context, agents string, r Runtime) error {
 	if !ok {
 		return fmt.Errorf("%s %s has no build for linux/%s", r.Name(), p.Version, runtime.GOARCH)
 	}
-	dir := filepath.Dir(path)
+	dir := filepath.Join(agents, r.Name(), p.Version)
 	tmp := dir + ".tmp"
 	os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if b.Member == "" {
-		b.Member = p.Program
-	}
-	if err := download(ctx, b, filepath.Join(tmp, p.Program)); err != nil {
+	if err := download(ctx, b, tmp, p.Program); err != nil {
 		return fmt.Errorf("downloading %s %s: %w", r.Name(), p.Version, err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, p.Program)); err != nil {
+		return fmt.Errorf("%s %s: no %s in %s", r.Name(), p.Version, p.Program, b.URL)
+	}
+	// A folder without the program is an older install of this version.
+	if err := os.RemoveAll(dir); err != nil {
+		return err
 	}
 	return os.Rename(tmp, dir)
 }
 
-func download(ctx context.Context, b Build, dst string) error {
+// download fetches b into dir, checking its checksum: unpacked, if it is
+// an archive, or as dir/program.
+func download(ctx context.Context, b Build, dir, program string) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", b.URL, nil)
 	if err != nil {
 		return err
@@ -86,7 +91,7 @@ func download(ctx context.Context, b Build, dst string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: %s", b.URL, resp.Status)
 	}
-	raw, err := os.CreateTemp(filepath.Dir(dst), "download-")
+	raw, err := os.CreateTemp(dir, "download-")
 	if err != nil {
 		return err
 	}
@@ -102,25 +107,45 @@ func download(ctx context.Context, b Build, dst string) error {
 	if _, err := raw.Seek(0, 0); err != nil {
 		return err
 	}
-	var src io.Reader = raw
-	if b.Archive {
-		gz, err := gzip.NewReader(raw)
+	if !b.Archive {
+		return write(filepath.Join(dir, program), raw, 0o755)
+	}
+	gz, err := gzip.NewReader(raw)
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		tr := tar.NewReader(gz)
-		for {
-			hdr, err := tr.Next()
-			if err != nil {
-				return fmt.Errorf("%s: no %s in the archive: %v", b.URL, b.Member, err)
-			}
-			if filepath.Clean(hdr.Name) == b.Member {
-				break
-			}
+		name := filepath.Clean(hdr.Name)
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("%s: %s is outside the archive", b.URL, hdr.Name)
 		}
-		src = tr
+		path := filepath.Join(dir, name)
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			err = os.MkdirAll(path, 0o755)
+		case tar.TypeReg:
+			if err = os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
+				err = write(path, tr, os.FileMode(hdr.Mode).Perm())
+			}
+		default:
+			err = fmt.Errorf("%s: %s is neither a file nor a folder", b.URL, hdr.Name)
+		}
+		if err != nil {
+			return err
+		}
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+}
+
+func write(path string, src io.Reader, mode os.FileMode) error {
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
