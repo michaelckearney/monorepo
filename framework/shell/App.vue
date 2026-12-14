@@ -3,7 +3,7 @@
 // the window. It asks the shell for its state through the bridge, and the
 // shell sends it again whenever it changes.
 import { computed, onMounted, ref } from "vue";
-import { ChevronDown, Server as ServerIcon } from "lucide-vue-next";
+import { Server as ServerIcon } from "lucide-vue-next";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { bridge, onShell } from "../runtime";
@@ -18,7 +18,6 @@ interface State {
   view: { page: "connecting" | "settings" | "unreachable"; server?: Server; error?: string };
   servers: Server[];
   shown: string;
-  update: string;
 }
 
 const state = ref<State | null>(null);
@@ -31,17 +30,11 @@ onShell("state", (s) => {
   state.value = s as State;
   problem.value = "";
 });
-onShell("update", (v) => {
-  if (state.value) {
-    state.value = { ...state.value, update: String(v) };
-  }
-});
 onMounted(async () => {
   state.value = await bridge<State>("state");
 });
 
 const page = computed(() => state.value?.view.page ?? "connecting");
-const shown = computed(() => state.value?.servers.find((s) => s.id === state.value?.shown));
 
 async function ask(cap: string, args: Record<string, unknown> = {}) {
   busy.value = true;
@@ -63,27 +56,10 @@ async function connect() {
     address.value = "";
   }
 }
-
-function picker(e: MouseEvent) {
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  void bridge("picker", { x: Math.round(r.left), y: Math.round(r.bottom) });
-}
 </script>
 
 <template>
   <div class="flex h-full flex-col bg-background text-foreground">
-    <header class="flex h-8 shrink-0 items-center gap-2 border-b bg-muted px-2">
-      <Button v-if="state" variant="ghost" size="xs" aria-label="Server" @click="picker">
-        {{ shown?.name ?? "Servers" }}
-        <ChevronDown aria-hidden="true" />
-      </Button>
-      <span class="flex-1" />
-      <template v-if="state?.update">
-        <span class="text-small text-muted-foreground">Version {{ state.update }} is ready</span>
-        <Button size="xs" @click="ask('restart')">Restart</Button>
-      </template>
-    </header>
-
     <main class="flex flex-1 items-center justify-center overflow-auto p-6">
       <p v-if="page === 'connecting'" class="text-muted-foreground" role="status">
         {{ state?.view.server ? `Connecting to ${state.view.server.name}…` : "Starting…" }}

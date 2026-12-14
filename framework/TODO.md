@@ -9,9 +9,9 @@ See `docs/server.md` for the design these come from.
   plugged in after the server was shown is not relayed until it is shown
   again.
 - **Look at the desktop shell on a Windows desktop.** On Windows, with no
-  one signed in, the bridge, the bar, self-update, and Harbor on "this
+  one signed in, the bridge, self-update, and Harbor on "this
   computer" were tried, but nothing was drawn to look at. The look of the
-  shell's pages and the bar, and the picker's menu, were tried only on
+  shell's pages were tried only on
   macOS and Linux, and the system's file dialogs on neither Windows nor
   Linux.
 - **Notifications on Windows.** `notify` fails there. Wails' notifications

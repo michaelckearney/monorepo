@@ -32,9 +32,7 @@ type App struct {
 	Name, ID, Title string
 	Width, Height   int
 	Icon            []byte
-	// Settings is the event of the Settings… item, or "".
-	Settings string
-	Menus    []Submenu
+	Menus           []Submenu
 	// UI is the app's built frontend, and ShellUI the shell's.
 	UI, ShellUI fs.FS
 	// Services is the backend's Services; Routes and Command its own
@@ -80,7 +78,7 @@ func Main(a App) {
 	}
 	shell.Run(shell.Options{
 		Name: a.Name, ID: a.ID, Title: Title(a.Title), Width: a.Width, Height: a.Height, Icon: a.Icon,
-		Settings: a.Settings, Menus: a.Menus, UI: a.ShellUI,
+		Menus: a.Menus, UI: a.ShellUI,
 	})
 }
 

@@ -1,29 +1,27 @@
 <script setup lang="ts">
-import { Bot, Cable, KeyRound, Palette } from "lucide-vue-next";
-import SettingsDialog from "@ui/components/SettingsDialog.vue";
-import { settings, type SettingsSection } from "../navigation";
-import Appearance from "./Appearance.vue";
-import Connections from "./Connections.vue";
+import { Bot, KeyRound, Plug } from "lucide-vue-next";
+import Settings from "@ui/components/Settings.vue";
 import Logins from "./Logins.vue";
+import MCPSettings from "./MCPSettings.vue";
 import ProviderSettings from "./ProviderSettings.vue";
 
-// Harbor's Settings. hidden keeps it closed while something else must be on
-// top, such as a sign-in's live view, and it comes back as it was after.
+// Harbor's Settings: the framework's, with Harbor's own sections before its
+// Appearance and Connections. hidden keeps it closed while something else
+// must be on top, such as a sign-in's live view, and it comes back as it was
+// after.
 defineProps<{ hidden?: boolean }>();
 
-const sections: { value: SettingsSection; label: string; icon: typeof Bot }[] = [
+const sections = [
   { value: "providers", label: "Providers", icon: Bot },
-  { value: "appearance", label: "Appearance", icon: Palette },
   { value: "logins", label: "Logins & passkeys", icon: KeyRound },
-  { value: "connections", label: "Connections", icon: Cable },
+  { value: "mcp", label: "MCP", icon: Plug },
 ];
 </script>
 
 <template>
-  <SettingsDialog :sections="sections" :open="settings" :hidden="hidden" @update:open="(s) => (settings = s as SettingsSection | null)">
+  <Settings :sections="sections" :hidden="hidden">
     <template #providers><ProviderSettings /></template>
-    <template #appearance><Appearance /></template>
     <template #logins><Logins /></template>
-    <template #connections><Connections /></template>
-  </SettingsDialog>
+    <template #mcp><MCPSettings /></template>
+  </Settings>
 </template>

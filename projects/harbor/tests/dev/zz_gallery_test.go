@@ -91,7 +91,8 @@ throw new Error("the gallery dashboard has no data")
 
 // The parts of Settings, each as it shows on opening: Providers with a
 // provider in use, Appearance with the themes, Logins empty and then with a
-// saved login, and Connections with its address and token.
+// saved login, MCP with its address and token, and Connections with this
+// server's address.
 func TestSettings(t *testing.T) {
 	t.Run("providers", func(t *testing.T) {
 		page := e2e.Open(t)
@@ -151,11 +152,17 @@ func TestSettings(t *testing.T) {
 		e2e.Expect(t, list).ToContainText("alex")
 		e2e.Expect(t, list.GetByLabel("With authenticator")).ToBeVisible()
 	})
+	t.Run("mcp", func(t *testing.T) {
+		page := e2e.Open(t)
+		openSettings(t, page)
+		pane := setting(t, page, "MCP")
+		e2e.Expect(t, pane.GetByText("claude mcp add --transport http harbor")).ToBeVisible()
+	})
 	t.Run("connections", func(t *testing.T) {
 		page := e2e.Open(t)
 		openSettings(t, page)
 		pane := setting(t, page, "Connections")
-		e2e.Expect(t, pane.GetByText("claude mcp add --transport http harbor")).ToBeVisible()
+		e2e.Expect(t, pane.GetByText("This server")).ToBeVisible()
 	})
 	t.Run("providerForm", func(t *testing.T) {
 		page := e2e.Open(t)

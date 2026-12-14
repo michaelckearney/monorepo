@@ -16,6 +16,7 @@ import Repository from "@/pages/Repository.vue";
 import Elsewhere from "@/pages/Elsewhere.vue";
 import Setup from "@/pages/Setup.vue";
 import Needs from "@/components/Needs.vue";
+import Settings from "@ui/components/Settings.vue";
 
 const empty: State = { repo: "", feeds: {}, agents: [], tasks: [], projects: [], started: "", platforms: {}, needs: [] };
 const state = usePoll(() => Harness.State(), empty, 1000);
@@ -61,6 +62,7 @@ const needsSetup = computed(() => setup.value.value.local && !setup.value.value.
         <Repository v-else-if="page.id === 'repository'" :parts="route.parts" :state="state.value.value" />
       </div>
     </template>
+    <Settings />
   </div>
 </template>
 
