@@ -38,9 +38,11 @@ func (codex) Name() string { return "codex" }
 func (codex) Pin() Pin {
 	const v = "0.177.4"
 	const rel = "https://github.com/openai/codex/releases/download/rust-v" + v + "/"
-	return Pin{Version: v, Program: "codex", Builds: map[string]Build{
-		"arm64": {URL: rel + "codex-aarch64-unknown-linux-musl.tar.gz", SHA256: "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff", Archive: true, Member: "codex-aarch64-unknown-linux-musl"},
-		"amd64": {URL: rel + "codex-x86_64-unknown-linux-musl.tar.gz", SHA256: "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c", Archive: true, Member: "codex-x86_64-unknown-linux-musl"},
+	// The package, not the bare program: the models run their tools
+	// through codex-code-mode-host, which Codex finds next to itself.
+	return Pin{Version: v, Program: "bin/codex", Builds: map[string]Build{
+		"arm64": {URL: rel + "codex-package-aarch64-unknown-linux-musl.tar.gz", SHA256: "708fa553af00bb0ced3695b4d461517a27274aa95bb0d4431061e71f962c0f94", Archive: true},
+		"amd64": {URL: rel + "codex-package-x86_64-unknown-linux-musl.tar.gz", SHA256: "5723c51c71532ed4b14f842a1378b1662ec893164613f639aa61a6bdb13248e9", Archive: true},
 	}}
 }
 
