@@ -8,9 +8,11 @@ import IconButton from "@ui/components/IconButton.vue";
 import SettingsPane from "@ui/components/SettingsPane.vue";
 
 // How to use Harbor from an agent outside it, such as Claude Code, through
-// Harbor's MCP server. Harbor keeps the address and the token when it
-// restarts; a new token shuts out every agent given the old one.
-const url = ref("");
+// the MCP server at /mcp on the server this page came from: each server has
+// its own, with its own services. Harbor keeps the token when it restarts,
+// and this computer's server keeps its port; a new token shuts out every
+// agent given the old one.
+const url = `${location.origin}/mcp`;
 const token = ref("");
 const problem = ref("");
 // The token lets an agent use your services, so it shows only when you ask.
@@ -19,7 +21,7 @@ const renewing = ref(false);
 
 onMounted(async () => {
   try {
-    ({ url: url.value, token: token.value } = await MCP.Connection());
+    token.value = await MCP.Token();
   } catch (e) {
     problem.value = e instanceof Error ? e.message : String(e);
   }
@@ -28,22 +30,22 @@ onMounted(async () => {
 async function renew() {
   renewing.value = false;
   try {
-    ({ url: url.value, token: token.value } = await MCP.NewToken());
+    token.value = await MCP.NewToken();
   } catch (e) {
     problem.value = e instanceof Error ? e.message : String(e);
   }
 }
 
 const mask = "•".repeat(12);
-const command = (t: string) => `claude mcp add --transport http harbor ${url.value} --header "Authorization: Bearer ${t}"`;
+const command = (t: string) => `claude mcp add --transport http harbor ${url} --header "Authorization: Bearer ${t}"`;
 const field = "min-w-0 flex-1 rounded-md border bg-muted px-3 py-1.5 font-mono text-small";
 const visible = computed(() => (shown.value ? token.value : mask));
 </script>
 
 <template>
-  <SettingsPane title="Connections">
+  <SettingsPane title="MCP">
     <p v-if="problem" class="text-destructive" role="alert">Harbor's MCP server did not start: {{ problem }}</p>
-    <template v-else-if="url">
+    <template v-else-if="token">
       <div class="grid gap-1.5">
         <span class="font-medium">Address</span>
         <div class="flex items-center gap-1">

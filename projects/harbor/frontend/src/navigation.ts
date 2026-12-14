@@ -1,7 +1,8 @@
-import { computed, effectScope, ref, type ComputedRef } from "vue";
+import { computed, effectScope, ref, type ComputedRef, type Ref } from "vue";
 import { sql, useQuery } from "@desktop";
 import { Preferences } from "@backend";
 import type { Panel } from "@ui/panels";
+import { openSettings as openFrameworkSettings, settingsOpen } from "@ui/settings";
 
 export type Kind = "service" | "dashboard";
 
@@ -34,17 +35,18 @@ export function openServices() {
   place.value = { kind: "services" };
 }
 
-/** A part of Settings, which its nav lists. */
-export type SettingsSection = "providers" | "appearance" | "logins" | "connections";
+/** A part of Settings: Harbor's own, or the framework's Appearance and Connections. */
+export type SettingsSection = "providers" | "logins" | "mcp" | "appearance" | "connections";
 
 /**
  * The part of Settings open over the window, or null when Settings is closed.
- * Settings opens over the place, which stays as it was underneath.
+ * Settings is the framework's (@ui/settings); it opens over the place, which
+ * stays as it was underneath.
  */
-export const settings = ref<SettingsSection | null>(null);
+export const settings = settingsOpen as Ref<SettingsSection | null>;
 
 export function openSettings(section: SettingsSection = "providers") {
-  settings.value = section;
+  openFrameworkSettings(section);
 }
 
 export function close() {

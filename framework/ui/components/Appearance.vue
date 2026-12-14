@@ -16,15 +16,13 @@ import type { Mode, Theme } from "../themes";
 //
 // What the themes are, where they are kept, and what choosing, adding and
 // deleting one does are the app's: this only shows them and asks, so the app
-// saves what it is told. current is the theme in use; appName names the app to
-// the editor when a new name clashes with one of its built-in themes; save
+// saves what it is told. current is the theme in use; save
 // keeps a theme (given its colours as JSON) and resolves once it is kept, so
 // the editor closes on success and keeps what you typed when it fails.
 const props = defineProps<{
   themes: Theme[];
   current: Theme;
   mode: Mode;
-  appName: string;
   save: (original: string, name: string, tokens: string) => PromiseLike<unknown>;
 }>();
 const emit = defineEmits<{
@@ -84,7 +82,6 @@ const variants = computed(() => [
       :themes="themes"
       :original="editing.original"
       :initial="editing.initial"
-      :app-name="appName"
       :save="save"
       @close="editing = null"
     />

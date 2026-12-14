@@ -49,6 +49,6 @@ func TestStartsAChatAndSetsUpAProvider(t *testing.T) {
 
 	// Settings says how to reach Harbor from other agents.
 	click(t, role(page, "button", "Settings"))
-	click(t, role(page, "dialog", "Settings").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Connections"}))
-	e2e.Expect(t, role(page, "region", "Connections").GetByText("claude mcp add --transport http harbor")).ToBeVisible()
+	click(t, role(page, "dialog", "Settings").GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "MCP"}))
+	e2e.Expect(t, role(page, "region", "MCP").GetByText("claude mcp add --transport http harbor")).ToBeVisible()
 }
