@@ -1,27 +1,29 @@
-// Package live keeps the frontend's useQuery results current.
+// Package live keeps the results of a page's live functions current.
 //
-// A live query is an ordinary SELECT. When the frontend subscribes, the
-// engine runs it on a read-only connection, asks SQLite which tables it reads
-// (EXPLAIN), and remembers the result. Hooks on every connection record which
-// tables each committed transaction wrote. The engine reruns only the
-// queries that read one of them, compares each new result with the last, and
-// sends just the rows that differ, as one splice.
+// A live function is any method of the app's services. When a page watches
+// one (useLive), the engine calls it with a context that records what it
+// reads: the tables its desktop.Query calls read (found with EXPLAIN), and
+// the keys it names with desktop.Watch. Hooks on every database connection
+// record which tables each committed transaction wrote, and desktop.Changed
+// names keys that changed. The engine calls again only the functions that
+// read one of them, compares each new result with the last, and sends the
+// page what differs: for a list, one splice of its items; for anything
+// else, the whole new value.
 //
 // The hooks say which tables changed; PRAGMA data_version says when that
 // change is visible to other connections. A commit hook fires before the
-// commit is complete, so a query rerun from it could read the data as it was
-// and conclude nothing changed. Waiting for data_version to move avoids that,
-// and the same counter catches writes from another process, which no hook in
-// this one sees: those rerun every query.
+// commit is complete, so a function called from it could read the data as
+// it was and conclude nothing changed. Waiting for data_version to move
+// avoids that, and the same counter catches writes from another process,
+// which no hook in this one sees: those call every function again.
 package live
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"log"
-	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,7 +31,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-// Event is the Wails event every update is sent on.
+// Event is the event every update is sent on.
 const Event = "desktop:live"
 
 // Polling intervals. tick bounds how late a write from another process shows;
@@ -40,68 +42,86 @@ const (
 	settleStep = 2 * time.Millisecond
 	settleMax  = 100 * time.Millisecond
 	// A client that has not been heard from in clientTTL is a window that
-	// closed or reloaded; its queries are dropped. The frontend checks in
-	// every 15 seconds, and resubscribes if it was dropped anyway, such as
+	// closed or reloaded; its functions are dropped. The page checks in
+	// every 15 seconds, and watches again if it was dropped anyway, such as
 	// after the machine slept.
 	clientTTL = time.Minute
 )
 
-// Update is one change to one subscription. Rows replace Delete rows at
-// Start: the frontend applies it as rows.splice(Start, Delete, ...Rows).
-// Version is one more than the last version the frontend saw; anything else
-// means an update was lost, and it subscribes again.
+// Update is one change to one watch. For a list, Items replace Delete items
+// at Start: the page applies it as list.splice(Start, Delete, ...Items).
+// Otherwise Value is the whole new result. Version is one more than the
+// last version the page saw; anything else means an update was lost, and it
+// watches again.
 type Update struct {
 	Client  string            `json:"client"`
 	ID      string            `json:"id"`
 	Version int               `json:"version"`
+	List    bool              `json:"list"`
 	Start   int               `json:"start"`
 	Delete  int               `json:"delete"`
-	Rows    []json.RawMessage `json:"rows"`
+	Items   []json.RawMessage `json:"items,omitempty"`
+	Value   json.RawMessage   `json:"value,omitempty"`
 	Error   string            `json:"error,omitempty"`
 }
 
-// Snapshot is a subscription's first result.
+// Snapshot is a watch's first result.
 type Snapshot struct {
-	Version int               `json:"version"`
-	Rows    []json.RawMessage `json:"rows"`
+	Version int             `json:"version"`
+	Value   json.RawMessage `json:"value"`
 }
+
+// Call calls a method of the app's services by its ID, with its arguments
+// as JSON.
+type Call func(ctx context.Context, method uint32, args []json.RawMessage) (any, error)
 
 type key struct{ client, id string }
 
 type sub struct {
-	key   key
-	query string
-	args  []any
+	key    key
+	method uint32
+	args   []json.RawMessage
 
-	// mu is held while the query runs, so a rerun never overlaps the first
-	// run or another rerun. Lock order: sub.mu, then Engine.mu.
+	// mu is held while the function runs, so a rerun never overlaps the
+	// first run or another rerun. Lock order: sub.mu, then Engine.mu.
 	mu      sync.Mutex
 	closed  bool
-	rows    []string
+	result  value
 	version int
-
 	// Guarded by Engine.mu.
-	tables map[string]bool
-	all    bool // reads something the engine cannot track, so every change reruns it
+	reads *Reads
 }
 
-// Engine is the live queries of one database.
+// value is a result as the page has it: a list's items, each as JSON, or
+// one JSON value.
+type value struct {
+	list  bool
+	items []string
+	whole string
+}
+
+// Engine is the live functions of one database.
 type Engine struct {
-	reader *sql.DB
-	conn   *sql.Conn // for data_version, which counts other connections' commits
+	reader *sql.DB // read-only, for EXPLAIN
+	conn   *sql.Conn
 	emit   func(Update)
+	call   Call
 
 	mu      sync.Mutex
 	subs    map[key]*sub
 	clients map[string]time.Time
 	pending map[string]bool
 	wake    chan struct{}
-	stop    chan struct{}
-	running sync.WaitGroup
+	// The keys Changed named since the last rerun for them.
+	pendingKeys map[string]bool
+	keyWake     chan struct{}
+	stop        chan struct{}
+	running     sync.WaitGroup
 }
 
-// current is the running engine, which the connection hooks report to. Nil
-// means no engine, such as in a Go test, and the hooks do nothing.
+// current is the running engine, which the connection hooks and Changed
+// report to. Nil means no engine, such as in a Go test, and they do
+// nothing.
 var current atomic.Pointer[Engine]
 
 func init() {
@@ -139,11 +159,9 @@ func init() {
 	})
 }
 
-// Start opens path read-only for live queries and starts watching it. emit
-// sends an update to the frontend.
-func Start(path string, emit func(Update)) (*Engine, error) {
-	// query_only makes a live query that tries to write fail, rather than
-	// write: the frontend can read anything, and change nothing.
+// Start starts watching the database at path. call calls a live function;
+// emit sends an update to its page.
+func Start(path string, call Call, emit func(Update)) (*Engine, error) {
 	reader, err := sql.Open("sqlite", path+"?_pragma=query_only(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
@@ -154,18 +172,22 @@ func Start(path string, emit func(Update)) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{
-		reader:  reader,
-		conn:    conn,
-		emit:    emit,
-		subs:    map[key]*sub{},
-		clients: map[string]time.Time{},
-		pending: map[string]bool{},
-		wake:    make(chan struct{}, 1),
-		stop:    make(chan struct{}),
+		reader:      reader,
+		conn:        conn,
+		emit:        emit,
+		call:        call,
+		subs:        map[key]*sub{},
+		clients:     map[string]time.Time{},
+		pending:     map[string]bool{},
+		wake:        make(chan struct{}, 1),
+		pendingKeys: map[string]bool{},
+		keyWake:     make(chan struct{}, 1),
+		stop:        make(chan struct{}),
 	}
 	current.Store(e)
-	e.running.Add(2)
+	e.running.Add(3)
 	go e.loop()
+	go e.keyLoop()
 	go e.sweep()
 	return e, nil
 }
@@ -194,10 +216,61 @@ func (e *Engine) changed(tables map[string]bool) {
 	}
 }
 
+// Changed calls again every live function that named one of keys with
+// Watch. It only records the keys: a burst of changes calls each function
+// again once, at most every keyGap.
+func Changed(keys ...string) {
+	e := current.Load()
+	if e == nil || len(keys) == 0 {
+		return
+	}
+	e.mu.Lock()
+	for _, k := range keys {
+		e.pendingKeys[k] = true
+	}
+	e.mu.Unlock()
+	select {
+	case e.keyWake <- struct{}{}:
+	default:
+	}
+}
+
+// keyGap is the least time between two reruns for changed keys.
+const keyGap = 100 * time.Millisecond
+
+func (e *Engine) keyLoop() {
+	defer e.running.Done()
+	for {
+		select {
+		case <-e.keyWake:
+		case <-e.stop:
+			return
+		}
+		e.mu.Lock()
+		keys := e.pendingKeys
+		e.pendingKeys = map[string]bool{}
+		var due []*sub
+		for _, s := range e.subs {
+			if s.reads.watches(keys) {
+				due = append(due, s)
+			}
+		}
+		e.mu.Unlock()
+		for _, s := range due {
+			e.rerun(s)
+		}
+		select {
+		case <-time.After(keyGap):
+		case <-e.stop:
+			return
+		}
+	}
+}
+
 func (e *Engine) dataVersion() int64 {
 	var v int64
 	if err := e.conn.QueryRowContext(context.Background(), "PRAGMA data_version").Scan(&v); err != nil {
-		log.Printf("desktop: live queries: %v", err)
+		log.Printf("desktop: live functions: %v", err)
 	}
 	return v
 }
@@ -230,8 +303,7 @@ func (e *Engine) loop() {
 		e.pending = map[string]bool{}
 		e.mu.Unlock()
 		// No tables means the change came from somewhere the hooks cannot
-		// see: another process, or a schema change. Rerun everything, and
-		// look again at what each query reads.
+		// see: another process, or a schema change. Call everything again.
 		e.refresh(tables, len(tables) == 0)
 	}
 }
@@ -240,64 +312,62 @@ func (e *Engine) refresh(tables map[string]bool, everything bool) {
 	e.mu.Lock()
 	var due []*sub
 	for _, s := range e.subs {
-		if everything || s.all || intersects(s.tables, tables) {
+		if everything || s.reads.reads(tables) {
 			due = append(due, s)
 		}
 	}
 	e.mu.Unlock()
 	for _, s := range due {
-		e.rerun(s, everything)
+		e.rerun(s)
 	}
 }
 
-func intersects(a, b map[string]bool) bool {
-	for t := range a {
-		if b[t] {
-			return true
-		}
+// run calls s's function, and records what it read.
+func (e *Engine) run(s *sub) (value, error) {
+	r := newReads()
+	ctx := context.WithValue(context.Background(), readsKey{}, r)
+	v, err := e.call(ctx, s.method, s.args)
+	e.mu.Lock()
+	s.reads = r
+	e.mu.Unlock()
+	if err != nil {
+		return value{}, err
 	}
-	return false
+	return encode(v)
 }
 
-func (e *Engine) rerun(s *sub, redepend bool) {
+func (e *Engine) rerun(s *sub) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return
 	}
-	if redepend {
-		e.depend(s)
-	}
-	rows, err := e.run(s.query, s.args)
+	next, err := e.run(s)
 	if err != nil {
-		// The last good rows stay as they are, and later updates are
-		// relative to them.
+		// The last good result stays as it is, and later updates are
+		// relative to it.
 		s.version++
 		e.emit(Update{Client: s.key.client, ID: s.key.id, Version: s.version, Error: err.Error()})
 		return
 	}
-	start, del, ins, changed := diff(s.rows, rows)
+	u, changed := delta(s.result, next)
 	if !changed {
 		return
 	}
-	s.rows = rows
+	s.result = next
 	s.version++
-	e.emit(Update{Client: s.key.client, ID: s.key.id, Version: s.version, Start: start, Delete: del, Rows: raw(ins)})
+	u.Client, u.ID, u.Version = s.key.client, s.key.id, s.version
+	e.emit(u)
 }
 
-// Subscribe starts a live query for a client and returns its first result.
-// Subscribing again with the same id replaces the query.
-func (e *Engine) Subscribe(client, id, query string, args []any) (Snapshot, error) {
-	args, err := normalize(args)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	s := &sub{key: key{client, id}, query: query, args: args}
+// Subscribe starts watching a live function for a client and returns its
+// first result. Watching again with the same id replaces the watch.
+func (e *Engine) Subscribe(client, id string, method uint32, args []json.RawMessage) (Snapshot, error) {
+	s := &sub{key: key{client, id}, method: method, args: args, reads: newReads()}
 	// Locked before it is visible, so no rerun can start ahead of the first
 	// result.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	e.mu.Lock()
 	e.clients[client] = time.Now()
 	if old := e.subs[s.key]; old != nil {
@@ -306,23 +376,22 @@ func (e *Engine) Subscribe(client, id, query string, args []any) (Snapshot, erro
 	}
 	e.subs[s.key] = s
 	e.mu.Unlock()
-
-	e.depend(s)
-	rows, err := e.run(query, args)
+	v, err := e.run(s)
 	if err != nil {
 		s.closed = true
 		e.mu.Lock()
-		delete(e.subs, s.key)
+		if e.subs[s.key] == s {
+			delete(e.subs, s.key)
+		}
 		e.mu.Unlock()
 		return Snapshot{}, err
 	}
-	s.rows = rows
+	s.result = v
 	s.version++
-	return Snapshot{Version: s.version, Rows: raw(rows)}, nil
+	return Snapshot{Version: s.version, Value: v.json()}, nil
 }
 
-// Unsubscribe ends a live query. Ending one that does not exist does
-// nothing.
+// Unsubscribe ends a watch. Ending one that does not exist does nothing.
 func (e *Engine) Unsubscribe(client, id string) {
 	e.mu.Lock()
 	s := e.subs[key{client, id}]
@@ -340,7 +409,7 @@ func (e *Engine) close(s *sub) {
 }
 
 // Keep records that a client is still there. It returns false if the client
-// was already dropped, so the frontend knows to subscribe again.
+// was already dropped, so the page knows to watch again.
 func (e *Engine) Keep(client string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -357,56 +426,106 @@ func (e *Engine) sweep() {
 	defer ticker.Stop()
 	for {
 		select {
-		case <-ticker.C:
 		case <-e.stop:
 			return
-		}
-		e.mu.Lock()
-		var gone []*sub
-		for client, seen := range e.clients {
-			if time.Since(seen) < clientTTL {
-				continue
-			}
-			delete(e.clients, client)
-			for k, s := range e.subs {
-				if k.client == client {
-					delete(e.subs, k)
-					gone = append(gone, s)
+		case now := <-ticker.C:
+			e.mu.Lock()
+			var gone []*sub
+			for client, seen := range e.clients {
+				if now.Sub(seen) < clientTTL {
+					continue
+				}
+				delete(e.clients, client)
+				for k, s := range e.subs {
+					if k.client == client {
+						delete(e.subs, k)
+						gone = append(gone, s)
+					}
 				}
 			}
-		}
-		e.mu.Unlock()
-		for _, s := range gone {
-			e.close(s)
-		}
-	}
-}
-
-// normalize turns the frontend's arguments into values SQLite binds as
-// expected. JSON has one number type, so 20 arrives as 20.0, which SQLite
-// would bind as a real: LIMIT refuses one.
-func normalize(args []any) ([]any, error) {
-	out := make([]any, len(args))
-	for i, a := range args {
-		switch v := a.(type) {
-		case float64:
-			if v == math.Trunc(v) && math.Abs(v) < 1<<53 {
-				out[i] = int64(v)
-			} else {
-				out[i] = v
+			e.mu.Unlock()
+			for _, s := range gone {
+				e.close(s)
 			}
-		case nil, string, bool:
-			out[i] = v
-		default:
-			return nil, fmt.Errorf("query value %d is a %T; a value in a query must be a string, number, boolean, or null", i+1, a)
 		}
 	}
-	return out, nil
 }
 
-func raw(rows []string) []json.RawMessage {
-	out := make([]json.RawMessage, len(rows))
-	for i, r := range rows {
+// encode turns a result into what the page gets: a list's items, or the
+// whole value. A nil list is an empty one.
+func encode(v any) (value, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return value{}, err
+	}
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || b[0] != '[' {
+		if isNilSlice(v) {
+			return value{list: true, items: []string{}}, nil
+		}
+		return value{whole: string(b)}, nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(b, &items); err != nil {
+		return value{}, err
+	}
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = string(it)
+	}
+	return value{list: true, items: out}, nil
+}
+
+func (v value) json() json.RawMessage {
+	if !v.list {
+		return json.RawMessage(v.whole)
+	}
+	var b bytes.Buffer
+	b.WriteByte('[')
+	for i, it := range v.items {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(it)
+	}
+	b.WriteByte(']')
+	return b.Bytes()
+}
+
+// delta is what changed from old to next, as one update.
+func delta(old, next value) (Update, bool) {
+	if old.list && next.list {
+		start, del, ins, changed := diff(old.items, next.items)
+		return Update{List: true, Start: start, Delete: del, Items: raw(ins)}, changed
+	}
+	if !old.list && !next.list && old.whole == next.whole {
+		return Update{}, false
+	}
+	return Update{Value: next.json()}, true
+}
+
+// diff finds the one splice that turns old into new: the items between the
+// longest common prefix and the longest common suffix. An append, an insert,
+// a delete, or an edit of one item is exactly that item. Changes far apart
+// send everything between them, which is still correct.
+func diff(old, new []string) (start, del int, ins []string, changed bool) {
+	for start < len(old) && start < len(new) && old[start] == new[start] {
+		start++
+	}
+	oldEnd, newEnd := len(old), len(new)
+	for oldEnd > start && newEnd > start && old[oldEnd-1] == new[newEnd-1] {
+		oldEnd--
+		newEnd--
+	}
+	if oldEnd == start && newEnd == start {
+		return 0, 0, nil, false
+	}
+	return start, oldEnd - start, new[start:newEnd], true
+}
+
+func raw(items []string) []json.RawMessage {
+	out := make([]json.RawMessage, len(items))
+	for i, r := range items {
 		out[i] = json.RawMessage(r)
 	}
 	return out

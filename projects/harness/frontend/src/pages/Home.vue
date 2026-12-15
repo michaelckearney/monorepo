@@ -3,7 +3,8 @@
 // and the providers on the left, the tasks in the middle, and the details
 // of the one you pick on the right.
 import { computed, ref } from "vue";
-import { Cpu, GitPullRequest, MessagesSquare, SquareKanban } from "lucide-vue-next";
+import { Cpu, GitPullRequest, ListChecks, MessagesSquare, SquareKanban } from "lucide-vue-next";
+import SidePanel from "@ui/components/SidePanel.vue";
 import type { State, Task } from "@/types";
 import TaskRow from "@/components/TaskRow.vue";
 import DetailPanel from "@/components/DetailPanel.vue";
@@ -47,55 +48,11 @@ const selected = ref<string | null>(null);
 const current = computed(() => tasks.value.find((t: Task) => t.id === selected.value) ?? null);
 const tab = ref<"issue" | "pr" | "prompt" | "history" | "logs">("issue");
 
-// The details sidebar's width: drag its left edge; double-click puts it
-// back. This computer remembers it.
-const initialWidth = 420;
-const minWidth = 320;
-const read = () => {
-  try {
-    return Number(localStorage.getItem("harness.detailWidth")) || initialWidth;
-  } catch {
-    return initialWidth;
-  }
-};
-const width = ref(read());
-const dragging = ref(false);
-const setWidth = (w: number) => {
-  // The tasks column keeps at least 400px, beside the 290px platforms.
-  width.value = Math.round(Math.max(minWidth, Math.min(w, window.innerWidth - 290 - 400 - 60)));
-  try {
-    localStorage.setItem("harness.detailWidth", String(width.value));
-  } catch {
-    // Not remembered, then.
-  }
-};
-function drag(down: PointerEvent) {
-  down.preventDefault();
-  const handle = down.currentTarget as HTMLElement;
-  handle.setPointerCapture(down.pointerId);
-  const from = width.value;
-  dragging.value = true;
-  const move = (e: PointerEvent) => setWidth(from - (e.clientX - down.clientX));
-  const up = () => {
-    dragging.value = false;
-    handle.removeEventListener("pointermove", move);
-  };
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", up, { once: true });
-  handle.addEventListener("pointercancel", up, { once: true });
-}
-function key(e: KeyboardEvent) {
-  const step = ({ ArrowLeft: 16, ArrowRight: -16 } as Record<string, number>)[e.key];
-  if (step) {
-    e.preventDefault();
-    setWidth(width.value + step);
-  }
-}
 </script>
 
 <template>
   <div class="home">
-    <main :class="{ 'with-detail': current, dragging }" :style="{ '--dw': width + 'px' }">
+    <main>
       <section class="col left">
         <div class="colh">Platforms</div>
         <div v-for="p in platforms" :key="p.id" class="box">
@@ -144,22 +101,25 @@ function key(e: KeyboardEvent) {
         </div>
       </section>
 
-      <section v-if="current" class="col detail">
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the details"
-          :aria-valuenow="width"
-          tabindex="0"
-          :class="['resize', { on: dragging }]"
-          @pointerdown="drag"
-          @dblclick="setWidth(initialWidth)"
-          @keydown="key"
-        />
-        <div class="colh">Details</div>
-        <DetailPanel v-model:tab="tab" :task="current" :projects="state.projects ?? []" @close="selected = null" />
-      </section>
     </main>
+    <!-- The details of the task you pick, on the right. -->
+    <SidePanel
+      v-if="current"
+      side="right"
+      name="harness.details"
+      :initial="{ width: 420, collapsed: false }"
+      element="aside"
+      landmark="Details"
+      label="the details"
+      :icon="ListChecks"
+      :minimum="320"
+      shortcut="i"
+    >
+      <template #title>Details</template>
+      <div class="detail">
+        <DetailPanel v-model:tab="tab" :task="current" :projects="state.projects ?? []" @close="selected = null" />
+      </div>
+    </SidePanel>
   </div>
 </template>
 
@@ -168,10 +128,10 @@ function key(e: KeyboardEvent) {
   height: 100%;
   min-height: 0;
   display: flex;
-  flex-direction: column;
 }
 main {
   flex: 1;
+  min-width: 0;
   height: 100%;
   min-height: 0;
   display: grid;
@@ -179,34 +139,12 @@ main {
   gap: calc(var(--spacing) * 3);
   padding: calc(var(--spacing) * 3);
 }
-main.with-detail {
-  grid-template-columns: 290px minmax(400px, 1fr) var(--dw);
-}
-main.dragging {
-  cursor: col-resize;
-  user-select: none;
-}
 .detail {
-  position: relative;
-}
-.resize {
-  position: absolute;
-  inset: 0 auto 0 calc(var(--spacing) * -3);
-  width: calc(var(--spacing) * 3);
-  cursor: col-resize;
+  flex: 1;
+  min-height: 0;
   display: flex;
-  justify-content: center;
-  outline: none;
-}
-.resize::after {
-  content: "";
-  width: 2px;
-  border-radius: 1px;
-}
-.resize:hover::after,
-.resize:focus-visible::after,
-.resize.on::after {
-  background: var(--ring);
+  flex-direction: column;
+  padding: calc(var(--spacing) * 3);
 }
 .col {
   min-height: 0;

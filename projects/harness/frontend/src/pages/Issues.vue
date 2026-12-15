@@ -12,7 +12,7 @@ import Conversation from "@/components/Conversation.vue";
 import type { Detail } from "@/types";
 import { when } from "@/assets";
 import { go, href } from "@/router";
-import { usePoll } from "@/poll";
+import { useLive } from "@desktop";
 
 const props = defineProps<{ parts: string[] }>();
 const number = computed(() => (props.parts[0] && props.parts[0] !== "new" ? Number(props.parts[0]) : 0));
@@ -21,11 +21,11 @@ const creating = computed(() => props.parts[0] === "new");
 const filter = ref<"open" | "closed">("open");
 const words = ref("");
 const query = computed(() => `is:issue is:${filter.value} ${words.value}`);
-const list = usePoll(() => Harness.Issues(query.value), [], 2000);
-watch(query, () => list.reload());
+type Summary = NonNullable<Awaited<ReturnType<typeof Harness.Issues>>>[number];
+const list = useLive<Summary[]>(() => Harness.Issues(query.value), []);
 
-const detail = usePoll(() => (number.value ? Harness.Issue(number.value) : Promise.resolve(null as Detail | null)), null as Detail | null, 2000);
-watch(number, () => detail.reload());
+const detailError = ref("");
+const detail = useLive<Detail | null>(() => (number.value ? Harness.Issue(number.value) : null), null, detailError);
 
 const title = ref("");
 const body = ref("");
@@ -36,7 +36,6 @@ async function create() {
     const n = await Harness.NewIssue(title.value, body.value);
     title.value = "";
     body.value = "";
-    await list.reload();
     go("issues", n);
   } catch (e) {
     error.value = String(e instanceof Error ? e.message : e);
@@ -57,7 +56,7 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
         <Button as="a" :href="href('issues', 'new')" size="sm"><Plus :size="13" /> New issue</Button>
       </div>
       <ul class="list">
-        <li v-for="i in list.value.value ?? []" :key="i.number" :class="{ on: i.number === number }">
+        <li v-for="i in list ?? []" :key="i.number" :class="{ on: i.number === number }">
           <a :href="href('issues', i.number)">
             <component :is="i.state === 'open' ? CircleDot : CircleCheck" :size="14" :class="['ic', i.state]" />
             <span class="t">{{ i.title }}</span>
@@ -66,7 +65,7 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
             <span v-if="(i.labels ?? []).length" class="lb"><span v-for="l in i.labels ?? []" :key="l" class="chip">{{ l }}</span></span>
           </a>
         </li>
-        <li v-if="!(list.value.value ?? []).length" class="empty">No {{ filter }} issues.</li>
+        <li v-if="!(list ?? []).length" class="empty">No {{ filter }} issues.</li>
       </ul>
     </section>
 
@@ -78,8 +77,8 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
         <Button type="submit" :disabled="!title.trim()">Open issue</Button>
         <p v-if="error" class="err">{{ error }}</p>
       </form>
-      <Conversation v-else-if="detail.value.value" :detail="detail.value.value" @changed="detail.reload(); list.reload()" />
-      <p v-else-if="detail.error.value" class="err">{{ detail.error.value }}</p>
+      <Conversation v-else-if="detail" :detail="detail" />
+      <p v-else-if="detailError" class="err">{{ detailError }}</p>
       <p v-else class="empty">Pick an issue to see it here.</p>
     </section>
   </div>

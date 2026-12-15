@@ -59,6 +59,8 @@ type shell struct {
 	servers *servers
 	// appearance is the theme and mode the app wears, on every server.
 	appearance *appearance
+	// layout is how you left the window and its side panels.
+	layout *layout
 	// ask asks you a question in place of a dialog, in tests.
 	ask func(title, message, button string) bool
 	// restartItem is the menu's Restart to Update, shown once one is ready.
@@ -94,7 +96,7 @@ func Run(o Options) {
 		fmt.Fprintf(os.Stderr, "%s: %v\n\nTo run the server alone, with no window: %s serve -addr 127.0.0.1:7400\n", o.Name, err, os.Args[0])
 		os.Exit(1)
 	}
-	s := &shell{o: o, servers: loadServers(desktop.DataDir()), appearance: loadAppearance(desktop.DataDir()), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
+	s := &shell{o: o, servers: loadServers(desktop.DataDir()), appearance: loadAppearance(desktop.DataDir()), layout: loadLayout(desktop.DataDir()), dev: os.Getenv(appstate.EnvVite) != "" || os.Getenv(appstate.EnvRun) != ""}
 	s.view = view{Page: "connecting"}
 	s.app = application.New(application.Options{
 		Name: o.Name,
@@ -122,6 +124,7 @@ func Run(o Options) {
 		Height: o.Height,
 		URL:    "/",
 	})
+	s.keepFrame(s.win)
 	// What the app's features started, such as a branch Harness runs, and
 	// the server on this computer stop as the app quits: here, since on
 	// macOS quitting ends the process before Run returns.

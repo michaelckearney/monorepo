@@ -7,9 +7,9 @@ run:
 test:
   command: go test ./...
 build:
-  command: go build -o /tmp/out/hello .
+  command: go build -o out/hello .
   artifacts:
-    - source: /tmp/out/hello
+    - source: out/hello
       target: hello
 framework:
   kind: go

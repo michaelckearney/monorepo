@@ -7,9 +7,9 @@ import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { useProviders } from "../providerStatus";
 import IconButton from "@ui/components/IconButton.vue";
-import SettingsList from "./SettingsList.vue";
+import SettingsList from "@ui/components/SettingsList.vue";
 import SettingsPane from "@ui/components/SettingsPane.vue";
-import SettingsRow from "./SettingsRow.vue";
+import SettingsRow from "@ui/components/SettingsRow.vue";
 
 // The providers Harbor's agent can use, a row each. A provider's settings
 // open in place of the list. Saving one makes it the one the agent uses.

@@ -129,7 +129,29 @@ function dispatch(name: string, data: unknown): void {
   }
 }
 
+// While captureCall runs its function, a call is not sent: it is noted, for
+// useLive to watch instead.
+let capturing: { target: { id?: number; name?: string }; args: unknown[] } | null | undefined;
+
+/**
+ * The call fn makes, as a generated binding would make it, without making
+ * it: which method, and with what. Null if fn makes none.
+ */
+export function captureCall(fn: () => unknown): { target: { id?: number; name?: string }; args: unknown[] } | null {
+  capturing = null;
+  try {
+    fn();
+    return capturing;
+  } finally {
+    capturing = undefined;
+  }
+}
+
 function call(target: { id?: number; name?: string }, args: unknown[]): CancellablePromise<any> {
+  if (capturing !== undefined) {
+    capturing = { target, args };
+    return new CancellablePromise<any>(() => {});
+  }
   if (!socket && typeof window !== "undefined") {
     connect();
   }

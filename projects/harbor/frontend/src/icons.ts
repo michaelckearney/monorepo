@@ -1,5 +1,6 @@
 import { computed, effectScope, ref, watch, type ComputedRef } from "vue";
-import { sql, useQuery } from "@desktop";
+import { useLive } from "@desktop";
+import { Views } from "@backend";
 import { dark } from "./themes";
 
 /**
@@ -34,10 +35,9 @@ let icons: ComputedRef<(url: string) => string> | undefined;
 export function useServiceIcons(): ComputedRef<(url: string) => string> {
   // One query for the whole window, whichever component asks first.
   icons ??= effectScope(true).run(() => {
-    const rows = useQuery<{ origin: string; mime_type: string; bytes: string; dark_mime_type: string | null; dark_bytes: string | null }>(
-      () => sql`
-        SELECT origin, mime_type, bytes, dark_mime_type, dark_bytes FROM service_icons
-        WHERE status = 'ok' AND bytes IS NOT NULL`,
+    const rows = useLive<{ origin: string; mime_type: string; bytes: string; dark_mime_type: string | null; dark_bytes: string | null }[]>(
+      () => Views.Icons(),
+      [],
     );
     // New bytes may draw where the old would not.
     watch(rows, () => (broken.value = new Set()));

@@ -3,11 +3,11 @@
 // Messaging, Issues and Repository are the built-in platform's, or a link
 // to the third party's that the harness uses instead. On this computer,
 // before the harness has a repository, the app asks for one.
-import { computed } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { BookOpen } from "lucide-vue-next";
 import { Harness } from "@backend";
+import { useLive } from "@desktop";
 import type { State } from "./types";
-import { Button } from "@ui/components/button";
-import { usePoll } from "./poll";
 import { href, route, type Page } from "./router";
 import Home from "@/pages/Home.vue";
 import Messaging from "@/pages/Messaging.vue";
@@ -16,12 +16,16 @@ import Repository from "@/pages/Repository.vue";
 import Elsewhere from "@/pages/Elsewhere.vue";
 import Setup from "@/pages/Setup.vue";
 import Needs from "@/components/Needs.vue";
-import Settings from "@ui/components/Settings.vue";
+import Frame from "@ui/components/Frame.vue";
 
 const empty: State = { repo: "", feeds: {}, agents: [], tasks: [], projects: [], started: "", platforms: {}, needs: [] };
-const state = usePoll(() => Harness.State(), empty, 1000);
-const setup = usePoll(() => Harness.Setup(), { local: false, ready: true, problem: "" }, 2000);
-const fixture = usePoll(() => Harness.Fixture(), "", 60_000);
+const stateError = ref("");
+const state = useLive<State>(() => Harness.State(), empty, stateError);
+const setup = useLive(() => Harness.Setup(), { local: false, ready: true, problem: "" });
+// In dev, the developer bar links to the fixture's story.
+const fixture = ref("");
+onMounted(async () => (fixture.value = await Harness.Fixture()));
+const dev = computed(() => (fixture.value ? [{ label: "The fixture's story", icon: BookOpen, href: fixture.value }] : []));
 
 const pages: { id: Page; name: string; part?: string }[] = [
   { id: "home", name: "Home" },
@@ -30,40 +34,37 @@ const pages: { id: Page; name: string; part?: string }[] = [
   { id: "repository", name: "Repository", part: "git" },
 ];
 const page = computed(() => pages.find((p) => p.id === route.value.page) ?? pages[0]);
-const platform = computed(() => (page.value.part ? state.value.value.platforms?.[page.value.part] : undefined));
-const needsSetup = computed(() => setup.value.value.local && !setup.value.value.ready);
+const platform = computed(() => (page.value.part ? state.value.platforms?.[page.value.part] : undefined));
+const needsSetup = computed(() => setup.value.local && !setup.value.ready);
 </script>
 
 <template>
+  <Frame :dev="dev">
   <div class="shell">
     <header class="top">
       <h1>Harness</h1>
-      <span class="repo">{{ state.value.value.repo }}</span>
+      <span class="repo">{{ state.repo }}</span>
       <nav v-if="!needsSetup" class="pages" aria-label="Pages">
         <a v-for="p in pages" :key="p.id" :href="href(p.id)" :class="{ on: page.id === p.id }" :aria-current="page.id === p.id ? 'page' : undefined">
           {{ p.name }}
         </a>
       </nav>
-      <span v-if="state.error.value && !needsSetup" class="err">{{ state.error.value }}</span>
-      <nav v-if="fixture.value.value" class="sites">
-        <span class="lbl">Dev</span>
-        <Button as="a" :href="fixture.value.value" variant="outline" size="sm">The fixture's story</Button>
-      </nav>
+      <span v-if="stateError && !needsSetup" class="err">{{ stateError }}</span>
     </header>
 
-    <Setup v-if="needsSetup" :problem="setup.value.value.problem" @done="setup.reload(); state.reload()" />
+    <Setup v-if="needsSetup" :problem="setup.problem" />
     <template v-else>
-      <Needs :needs="state.value.value.needs ?? []" :local="setup.value.value.local" />
+      <Needs :needs="state.needs ?? []" :local="setup.local" />
       <div class="body">
-        <Home v-if="page.id === 'home'" :state="state.value.value" />
+        <Home v-if="page.id === 'home'" :state="state" />
         <Elsewhere v-else-if="platform && !platform.builtin" :page="page.name" :platform="platform" />
         <Messaging v-else-if="page.id === 'messaging'" :parts="route.parts" />
         <Issues v-else-if="page.id === 'issues'" :parts="route.parts" />
-        <Repository v-else-if="page.id === 'repository'" :parts="route.parts" :state="state.value.value" />
+        <Repository v-else-if="page.id === 'repository'" :parts="route.parts" :state="state" />
       </div>
     </template>
-    <Settings />
   </div>
+  </Frame>
 </template>
 
 <style scoped>
@@ -113,19 +114,6 @@ const needsSetup = computed(() => setup.value.value.local && !setup.value.value.
 .err {
   color: var(--destructive);
   font-size: var(--text-small);
-}
-.sites {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: calc(var(--spacing) * 2);
-}
-.sites .lbl {
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 700;
 }
 .body {
   flex: 1;

@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
-import { sql, useQuery } from "@desktop";
-import { Tools } from "@backend";
+import { useLive } from "@desktop";
+import { Tools, Views } from "@backend";
 
 /** A service, and the logins Harbor last found you are not through. */
 export interface ServiceStatus {
@@ -18,21 +18,17 @@ export interface ServiceStatus {
 
 /** Every service and what it needs from you, kept current. */
 export function useServices() {
-  const rows = useQuery<{
-    id: number;
-    name: string;
-    title: string;
-    url: string;
-    error: string;
-    tool: string | null;
-    heading: string | null;
-  }>(
-    () => sql`
-      SELECT s.id, s.name, coalesce(json_extract(s.manifest, '$.title'), s.name) AS title,
-        coalesce(json_extract(s.manifest, '$.url'), '') AS url, coalesce(s.manifest_error, '') AS error, n.tool, n.heading
-      FROM services s LEFT JOIN sign_ins_needed n ON n.service = s.name
-      ORDER BY title COLLATE NOCASE, n.tool`,
-  );
+  const rows = useLive<
+    {
+      id: number;
+      name: string;
+      title: string;
+      url: string;
+      error: string;
+      tool: string | null;
+      heading: string | null;
+    }[]
+  >(() => Views.Services(), []);
   const services = computed(() => {
     const byID = new Map<number, ServiceStatus>();
     for (const r of rows.value) {
