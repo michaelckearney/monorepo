@@ -1,7 +1,6 @@
 import { computed, effectScope, ref, type ComputedRef, type Ref } from "vue";
-import { sql, useQuery } from "@desktop";
 import { Preferences } from "@backend";
-import type { Panel } from "@ui/panels";
+import { panelOf, savePanel, type Panel } from "@ui/panels";
 import { openSettings as openFrameworkSettings, settingsOpen } from "@ui/settings";
 
 export type Kind = "service" | "dashboard";
@@ -59,39 +58,22 @@ export const chat = ref("");
 /** A side panel of the window, which you resize by dragging its inner edge. */
 export type Side = "sidebar" | "agent";
 
-export type { Panel };
-
+/** How wide each side panel starts. The desktop app keeps them as you leave them. */
 export const defaultPanels: Record<Side, Panel> = {
   sidebar: { width: 240, collapsed: false },
   agent: { width: 384, collapsed: false },
 };
 
-let panels: ComputedRef<Record<Side, Panel>> | undefined;
-
-export function sidePanels(): ComputedRef<Record<Side, Panel>> {
-  // One query for the whole window, whichever component asks first.
-  panels ??= effectScope(true).run(() => {
-    const rows = useQuery<{ key: string; value: string }>(
-      () => sql`SELECT key, value FROM settings WHERE key IN ('sidebar_panel', 'agent_panel')`,
-    );
-    const saved = (side: Side) => rows.value.find((r) => r.key === `${side}_panel`)?.value;
-    return computed(() => ({
-      sidebar: JSON.parse(saved("sidebar") ?? "null") ?? defaultPanels.sidebar,
-      agent: JSON.parse(saved("agent") ?? "null") ?? defaultPanels.agent,
-    }));
-  })!;
-  return panels;
-}
-
-export function setPanel(side: Side, panel: Panel) {
-  void Preferences.SetPanel(side, Math.round(panel.width), panel.collapsed);
+/** A side panel, as you left it. */
+export function sidePanel(side: Side): Panel {
+  return panelOf(side, defaultPanels[side]);
 }
 
 /** Opens a side panel collapsed to its strip, at the width it had. */
 export function expand(side: Side) {
-  const panel = sidePanels().value[side];
+  const panel = sidePanel(side);
   if (panel.collapsed) {
-    setPanel(side, { ...panel, collapsed: false });
+    void savePanel(side, { ...panel, collapsed: false });
   }
 }
 

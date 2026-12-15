@@ -15,7 +15,6 @@ import type { Detail } from "@/types";
 
 
 const props = defineProps<{ detail: Detail }>();
-const emit = defineEmits<{ changed: [] }>();
 
 const state = computed(() => {
   const d = props.detail;
@@ -35,7 +34,6 @@ async function act(f: () => Promise<unknown>) {
   error.value = "";
   try {
     await f();
-    emit("changed");
     return true;
   } catch (e) {
     error.value = String(e instanceof Error ? e.message : e);

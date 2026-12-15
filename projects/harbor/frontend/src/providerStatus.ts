@@ -1,6 +1,6 @@
 import { computed, onMounted, ref } from "vue";
-import { sql, useQuery } from "@desktop";
-import { Providers } from "@backend";
+import { useLive } from "@desktop";
+import { Providers, Views } from "@backend";
 import { providerProblem, type Provider } from "./providers";
 
 /**
@@ -10,10 +10,8 @@ import { providerProblem, type Provider } from "./providers";
 export function useProviders() {
   const providers = ref<Provider[]>([]);
   const failure = ref("");
-  const active = useQuery<{ value: string }>(() => sql`SELECT value FROM settings WHERE key = 'provider'`);
-  const values = useQuery<{ provider: string; key: string; value: string }>(
-    () => sql`SELECT provider, key, value FROM provider_settings`,
-  );
+  const active = useLive<{ value: string }[]>(() => Views.Provider(), []);
+  const values = useLive<{ provider: string; key: string; value: string }[]>(() => Views.ProviderSettings(), []);
   const inUse = computed(() => active.value[0]?.value);
   const status = computed(() => (providers.value.length ? providerProblem(providers.value, inUse.value, values.value) : ""));
   onMounted(async () => {

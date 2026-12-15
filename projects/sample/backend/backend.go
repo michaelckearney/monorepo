@@ -3,6 +3,7 @@
 package backend
 
 import (
+	"context"
 	"strings"
 	"sync"
 
@@ -27,26 +28,31 @@ type Todos struct {
 	next  int
 }
 
-// List is every item.
-func (t *Todos) List() []Item {
+// List is every item. A page watches it with useLive, and gets the new list
+// whenever it changes.
+func (t *Todos) List(ctx context.Context) []Item {
+	desktop.Watch(ctx, "todos")
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return append([]Item{}, t.items...)
 }
 
+// changed tells the pages watching List.
+func (t *Todos) changed() { desktop.Changed("todos") }
+
 // Add adds an item, unless its text is blank.
-func (t *Todos) Add(text string) []Item {
+func (t *Todos) Add(text string) {
 	t.mu.Lock()
 	if text = strings.TrimSpace(text); text != "" {
 		t.next++
 		t.items = append(t.items, Item{ID: t.next, Text: text})
 	}
 	t.mu.Unlock()
-	return t.List()
+	t.changed()
 }
 
 // Toggle marks an item done, or not done again.
-func (t *Todos) Toggle(id int) []Item {
+func (t *Todos) Toggle(id int) {
 	t.mu.Lock()
 	for i := range t.items {
 		if t.items[i].ID == id {
@@ -54,11 +60,11 @@ func (t *Todos) Toggle(id int) []Item {
 		}
 	}
 	t.mu.Unlock()
-	return t.List()
+	t.changed()
 }
 
 // Remove takes an item off the list.
-func (t *Todos) Remove(id int) []Item {
+func (t *Todos) Remove(id int) {
 	t.mu.Lock()
 	for i := range t.items {
 		if t.items[i].ID == id {
@@ -67,5 +73,5 @@ func (t *Todos) Remove(id int) []Item {
 		}
 	}
 	t.mu.Unlock()
-	return t.List()
+	t.changed()
 }

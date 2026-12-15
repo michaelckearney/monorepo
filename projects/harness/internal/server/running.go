@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"time"
 )
@@ -16,18 +17,17 @@ type Running struct {
 	done chan struct{}
 }
 
-// Start starts the harness for the harness.yaml in dir: the control plane,
-// and its routes, for the containers, on its port.
-func Start(ctx context.Context, dir string) (*Running, error) {
+// Start starts the harness for the harness.yaml in dir, keeping its data
+// in db: the control plane, and its routes, for the containers, on its port.
+func Start(ctx context.Context, dir string, db *sql.DB) (*Running, error) {
 	ctx, stop := context.WithCancel(ctx)
-	s, err := New(ctx, dir)
+	s, err := New(ctx, dir, db)
 	if err != nil {
 		stop()
 		return nil, err
 	}
 	lns, err := s.Listen()
 	if err != nil {
-		s.db.db.Close()
 		s.closeBuiltin()
 		stop()
 		return nil, err

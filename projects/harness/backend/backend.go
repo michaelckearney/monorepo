@@ -75,7 +75,10 @@ func start(ctx context.Context) error {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "harness: runtime", desktop.Version())
-	s, err := server.New(ctx, dir)
+	// The app's database, with the harness's tables, is the server's, in
+	// its folder.
+	desktop.UseDataDir(dir)
+	s, err := server.New(ctx, dir, desktop.DB())
 	if err != nil {
 		return err
 	}
@@ -122,7 +125,7 @@ func Services() []desktop.Service {
 	case started != nil:
 		h.plane = func() *server.Server { return started }
 	case desktop.Mode() == "dev":
-		f, err := fixture.Start(filepath.Join(desktop.DataDir(), "fixture"), os.Stderr)
+		f, err := fixture.Start(filepath.Join(desktop.DataDir(), "fixture"), desktop.DB(), os.Stderr)
 		if err != nil {
 			log.Fatalf("the fixture: %v", err)
 		}
@@ -157,8 +160,9 @@ func (h *Harness) server() (*server.Server, error) {
 var errSetup = errors.New("the harness on this computer needs a repository first")
 
 // Setup is whether the harness on this computer is set up: Local is false
-// for a harness on a server.
-func (h *Harness) Setup() Setup {
+// for a harness on a server. A page watches it with useLive.
+func (h *Harness) Setup(ctx context.Context) Setup {
+	desktop.Watch(ctx, server.StateKey)
 	if h.local == nil {
 		return Setup{Ready: true}
 	}
@@ -185,8 +189,10 @@ func (h *Harness) SignIn(agent, token string) error {
 	return h.local.signIn(agent, token)
 }
 
-// State is everything the harness is doing.
-func (h *Harness) State() (api.State, error) {
+// State is everything the harness is doing. A page watches it with
+// useLive, and gets it again whenever it changes.
+func (h *Harness) State(ctx context.Context) (api.State, error) {
+	desktop.Watch(ctx, server.StateKey)
 	s, err := h.server()
 	if err != nil {
 		return api.State{}, err
@@ -195,8 +201,10 @@ func (h *Harness) State() (api.State, error) {
 }
 
 // Item is a work item's issue and pull request, as the platforms have them
-// now.
+// now. A page watches it with useLive, and gets it again whenever the
+// harness hears of a change to the item.
 func (h *Harness) Item(ctx context.Context, n int) (api.Item, error) {
+	desktop.Watch(ctx, server.ItemKey(n))
 	s, err := h.server()
 	if err != nil {
 		return api.Item{}, err

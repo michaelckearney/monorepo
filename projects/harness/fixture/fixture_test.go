@@ -1,9 +1,14 @@
 package fixture
 
 import (
+	desktop "github.com/michaelckearney/monorepo/framework"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/builtin"
+
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +20,7 @@ func TestStory(t *testing.T) {
 	if exec.Command("docker", "info").Run() != nil {
 		t.Skip("needs docker")
 	}
-	f, err := Start(t.TempDir(), os.Stderr)
+	f, err := Start(t.TempDir(), desktop.TestDB(t), os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,5 +46,44 @@ func TestStory(t *testing.T) {
 	}
 	if greet, _ := f.git("show", "main:projects/hello/greet.go"); !strings.Contains(greet, `"Hi, "`) {
 		t.Errorf("main's greet.go does not say Hi:\n%s", greet)
+	}
+
+	// Each merge runs main's CI, which releases hello: every run passes.
+	p, err := builtin.Open(filepath.Join(f.dir, "host", "platform"), "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	ctx := context.Background()
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(2 * time.Second) {
+		runs, err := p.Runs(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		going, failed := false, []string{}
+		for _, r := range runs {
+			if r.Ref != "main" {
+				continue
+			}
+			switch r.State {
+			case "pending", "running":
+				going = true
+			case "failure":
+				log, _ := p.RunLog(ctx, r.ID)
+				failed = append(failed, r.Subject+":\n"+log)
+			}
+		}
+		if len(failed) > 0 {
+			t.Fatalf("main's CI failed on:\n%s", strings.Join(failed, "\n\n"))
+		}
+		if !going {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("main's CI was still running after 5 minutes")
+		}
+	}
+	if releases, err := p.Releases(ctx); err != nil || len(releases) == 0 {
+		t.Errorf("nothing was released (%v)", err)
 	}
 }

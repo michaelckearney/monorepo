@@ -1,54 +1,90 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
+	desktop "github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
-	_ "modernc.org/sqlite"
 )
 
-// store is state.db: what the harness keeps that the platforms cannot.
-// Items and the task queue could be rebuilt from the platforms; the audit
-// log and the session records could not.
-type store struct{ db *sql.DB }
+// store is the harness's tables in the app's database (database/ has
+// them): what the harness keeps that the platforms cannot. Items and the
+// task queue could be rebuilt from the platforms; the audit log and the
+// session records could not. Every write tells the pages showing State.
+type store struct {
+	db      *sql.DB
+	changed func()
+}
 
-const schema = `
-CREATE TABLE IF NOT EXISTS items (issue INTEGER PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL);
--- The audit log, append-only: every event and every change, with the item
--- and the platform it belongs to. Item histories and the platform feeds are
--- views of it.
-CREATE TABLE IF NOT EXISTS audit (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	time TEXT NOT NULL, actor TEXT NOT NULL, platform TEXT NOT NULL,
-	item INTEGER NOT NULL, text TEXT NOT NULL, link TEXT NOT NULL, session TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS audit_item ON audit (item);
-CREATE INDEX IF NOT EXISTS audit_platform ON audit (platform);
--- One record per session: the prompt as sent, the harness commands it
--- called, and what it printed.
-CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-`
+// tables are the harness's tables, in the order an import copies them.
+var storeTables = []string{"items", "tasks", "audit", "sessions", "meta"}
 
-func openStore(path string) (*store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+// importOld copies a state.db from before the harness kept its tables in
+// the app's database into db, if db has none of its own yet, and renames
+// the file to state.db.imported, so it is only ever read once.
+func importOld(db *sql.DB, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	for _, t := range storeTables {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM " + t).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return fmt.Errorf("%s is from before the harness kept its data in the app's database, and the database already has the harness's data; move one aside", path)
+		}
+	}
+	conn, err := db.Conn(context.Background())
 	if err != nil {
-		return nil, err
+		return err
 	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
-		return nil, fmt.Errorf("state.db: %v", err)
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "ATTACH DATABASE ? AS old", path); err != nil {
+		return err
 	}
-	return &store{db: db}, nil
+	defer conn.ExecContext(context.Background(), "DETACH DATABASE old")
+	tx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, t := range storeTables {
+		if _, err := tx.Exec("INSERT INTO main." + t + " SELECT * FROM old." + t); err != nil {
+			return fmt.Errorf("importing %s from %s: %w", t, path, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	conn.ExecContext(context.Background(), "DETACH DATABASE old")
+	return os.Rename(path, path+".imported")
+}
+
+// ItemKey is what Item depends on for item n: the page showing its issue
+// and pull request watches it with desktop.Watch.
+func ItemKey(n int) string { return fmt.Sprintf("item:%d", n) }
+
+// Reset deletes everything the harness keeps in db, for a harness that
+// starts over, as the fixture's does on every start.
+func Reset(db *sql.DB) error {
+	for _, t := range storeTables {
+		if _, err := db.Exec("DELETE FROM " + t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (st *store) saveItem(it *Item) {
 	b, _ := json.Marshal(it)
-	must(st.db.Exec("INSERT INTO items (issue, data) VALUES (?, ?) ON CONFLICT (issue) DO UPDATE SET data = excluded.data", it.Issue, string(b)))
+	st.must(st.db.Exec("INSERT INTO items (issue, data) VALUES (?, ?) ON CONFLICT (issue) DO UPDATE SET data = excluded.data", it.Issue, string(b)))
 }
 
 func (st *store) loadItems() []*Item {
@@ -71,11 +107,11 @@ func (st *store) loadItems() []*Item {
 
 func (st *store) saveTask(t *Task) {
 	b, _ := json.Marshal(t)
-	must(st.db.Exec("INSERT INTO tasks (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", t.ID, string(b)))
+	st.must(st.db.Exec("INSERT INTO tasks (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", t.ID, string(b)))
 }
 
 func (st *store) deleteTask(id string) {
-	must(st.db.Exec("DELETE FROM tasks WHERE id = ?", id))
+	st.must(st.db.Exec("DELETE FROM tasks WHERE id = ?", id))
 }
 
 func (st *store) loadTasks() []*Task {
@@ -107,7 +143,11 @@ type entry struct {
 }
 
 func (st *store) audit(e entry) {
-	must(st.db.Exec("INSERT INTO audit (time, actor, platform, item, text, link, session) VALUES (?, ?, ?, ?, ?, ?, ?)",
+	if e.Item != 0 {
+		// What the platforms have of the item may have changed too.
+		defer desktop.Changed(ItemKey(e.Item))
+	}
+	st.must(st.db.Exec("INSERT INTO audit (time, actor, platform, item, text, link, session) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		time.Now().Format(time.RFC3339), e.Actor, e.Platform, e.Item, e.Text, e.Link, e.Session))
 }
 
@@ -185,7 +225,7 @@ func (st *store) feed(platform string, n int) []api.Feed {
 
 func (st *store) saveSession(d *api.Detail) {
 	b, _ := json.Marshal(d)
-	must(st.db.Exec("INSERT INTO sessions (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", d.Session, string(b)))
+	st.must(st.db.Exec("INSERT INTO sessions (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", d.Session, string(b)))
 }
 
 func (st *store) session(id string) *api.Detail {
@@ -205,15 +245,16 @@ func (st *store) get(key string) string {
 }
 
 func (st *store) set(key, value string) {
-	must(st.db.Exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value))
+	st.must(st.db.Exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value))
 }
 
-// must logs a failed write: the harness keeps running on what it has in
-// memory.
-func must(_ sql.Result, err error) {
+// must logs a failed write, since the harness keeps running on what it has
+// in memory, and tells the pages showing State.
+func (st *store) must(_ sql.Result, err error) {
 	if err != nil {
-		log.Printf("state.db: %v", err)
+		log.Printf("the harness's database: %v", err)
 	}
+	st.changed()
 }
 
 // doneSessions are the last n finished chat, discovery and coordinator

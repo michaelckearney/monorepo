@@ -58,7 +58,7 @@ describe("tokens", () => {
   });
 
   it("draws surfaces with borders, and shadows only under what floats", () => {
-    const floating = ["components/SettingsDialog.vue"];
+    const floating: string[] = [];
     const shadows = found(/(?<![\w-])shadow(?:-[a-z0-9]+)?(?![\w-])|(?<![\w-])box-shadow:/g).filter(
       (f) => !floating.some((file) => f.startsWith(`${file}:`)),
     );

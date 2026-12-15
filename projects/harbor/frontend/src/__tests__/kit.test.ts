@@ -68,6 +68,26 @@ describe("the dashboard runtime", () => {
     expect(s.other).toBeUndefined();
   });
 
+  it("starts the dashboard again when a read it made as it started has something new", async () => {
+    const r = runtime({ call: async () => ({ t: "57°" }), needsSignIn() {}, shown() {} });
+    r.setUses([{ service: "s", tool: "get", title: "Get", read: true, destructive: false }]);
+    const s = r.useService("s");
+    let got: { t: string } | undefined;
+    const c = r.started({ setup: () => void (got = s.get()) }) as { setup: (p: unknown, c: unknown) => void };
+    // Vue gives the context only to a setup that takes it.
+    expect(c.setup.length).toBe(2);
+    c.setup({}, {});
+    expect(() => got!.t).toThrow("s.get is still loading");
+    const at = r.version.value;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(r.version.value).toBe(at + 1);
+    c.setup({}, {});
+    expect(got!.t).toBe("57°");
+    // Starting again with what is there asks for nothing new.
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(r.version.value).toBe(at + 1);
+  });
+
   it("runs a write only from a widget", async () => {
     const r = runtime({ call: async () => ({}), needsSignIn() {}, shown() {} });
     r.setUses([{ service: "s", tool: "close", title: "Close", read: false, destructive: false }]);
