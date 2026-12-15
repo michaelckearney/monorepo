@@ -32,6 +32,7 @@ import {
   ref,
   shallowReactive,
   watch,
+  type Component,
   type ComputedGetter,
   type PropType,
   type WritableComputedOptions,
@@ -209,6 +210,12 @@ export function runtime(host: Host) {
   const readsByTool = new Map<string, Set<Read>>();
   const round = ref(0);
   const bounds = new Set<Mounted>();
+  // Reads a dashboard makes as it starts, outside a computed, as in
+  // `const w = s.tool()`: what they returned stays what it was, so the
+  // dashboard starts again whenever one has something new.
+  let starting = 0;
+  const startReads = new Set<Read>();
+  const version = ref(0);
   // Writes under way and failed, by tool, for each widget's spinner and notices.
   const writes = reactive({ running: new Map<string, number>(), failed: new Map<string, string>() });
 
@@ -243,10 +250,16 @@ export function runtime(host: Host) {
       r.pending = false;
       r.state.loading = false;
       r.state.settled++;
+      if (startReads.has(r)) {
+        version.value++;
+      }
       if (r.every) {
         r.timer = setTimeout(() => {
           r.stale = true;
           r.state.tick++;
+          if (startReads.has(r)) {
+            version.value++;
+          }
         }, r.every * 1000);
       }
     });
@@ -272,6 +285,9 @@ export function runtime(host: Host) {
     }
     if (every) {
       r.every = every;
+    }
+    if (starting > 0) {
+      startReads.add(r);
     }
     if (r.round < at || r.stale) {
       fetch(r);
@@ -326,6 +342,9 @@ export function runtime(host: Host) {
   function refresh() {
     writes.failed.clear();
     round.value++;
+    if (startReads.size > 0) {
+      version.value++;
+    }
   }
 
   /**
@@ -507,10 +526,32 @@ export function runtime(host: Host) {
     useService,
     Bound,
     refresh,
+    /** Goes up when the dashboard must start again: a read it made as it started has something new. */
+    version,
+    /** The dashboard's component, with the reads its setup makes noted as such. */
+    started(c: Component): Component {
+      const setup = (c as { setup?: (props: unknown, context: unknown) => unknown }).setup;
+      if (!setup) {
+        return c;
+      }
+      return {
+        ...c,
+        // Two parameters, as Vue gives the context only to a setup that takes it.
+        setup(props: unknown, context: unknown) {
+          starting++;
+          try {
+            return setup(props, context);
+          } finally {
+            starting--;
+          }
+        },
+      } as Component;
+    },
     /** Stops the reads that run again every so often, once the dashboard is gone. */
     dispose() {
       reads.forEach((r) => clearTimeout(r.timer));
       reads.clear();
+      startReads.clear();
     },
     /** The tools the dashboard uses, before it runs. */
     setUses(u: Use[]) {

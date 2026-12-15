@@ -18,6 +18,12 @@ const shell = vi.hoisted(() => ({
 }));
 
 vi.mock("@wailsio/runtime", () => ({
+  // No server: useLive watches nothing, and the list stays empty.
+  captureCall: () => null,
+  client: "test",
+  Events: { On: () => () => {} },
+  Call: { ByName: async () => null },
+  onReconnect: () => () => {},
   inShell: true,
   hasCapability: async (cap: string) => shell.inDesktop && ["appearance", "servers"].includes(cap),
   onShell: (name: string, fn: (data: unknown) => void) => {

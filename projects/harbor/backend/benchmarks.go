@@ -422,3 +422,25 @@ func (b *Benchmarks) save(id int64, t *benchmark.Trial) error {
 		score, t.Seconds, t.Usage.InputTokens, t.Usage.OutputTokens, t.Error, string(result), id)
 	return err
 }
+
+// Runs is every run, the newest first. A page watches it with useLive.
+func (b *Benchmarks) Runs(ctx context.Context) ([]desktop.Row, error) {
+	return desktop.Query[desktop.Row](ctx, b.db, `SELECT id, grader, status, started_at FROM benchmark_runs ORDER BY id DESC`)
+}
+
+// Going is how many runs have not ended.
+func (b *Benchmarks) Going(ctx context.Context) ([]desktop.Row, error) {
+	return desktop.Query[desktop.Row](ctx, b.db, `SELECT COUNT(*) AS n FROM benchmark_runs WHERE ended_at IS NULL`)
+}
+
+// Trials is a run's trials, in order.
+func (b *Benchmarks) Trials(ctx context.Context, run int64) ([]desktop.Row, error) {
+	return desktop.Query[desktop.Row](ctx, b.db, `
+		SELECT id, scenario, model, n, status, score, seconds, input_tokens, output_tokens, error, started_at
+		FROM benchmark_trials WHERE run_id = ? ORDER BY id`, run)
+}
+
+// Trial is one trial's result and its chat so far.
+func (b *Benchmarks) Trial(ctx context.Context, id int64) ([]desktop.Row, error) {
+	return desktop.Query[desktop.Row](ctx, b.db, `SELECT result, transcript FROM benchmark_trials WHERE id = ?`, id)
+}

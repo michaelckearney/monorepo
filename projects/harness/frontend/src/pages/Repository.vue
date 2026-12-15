@@ -18,7 +18,7 @@ import Conversation from "@/components/Conversation.vue";
 import Diff from "@/components/Diff.vue";
 import { image, when } from "@/assets";
 import { go, href } from "@/router";
-import { usePoll } from "@/poll";
+import { useLive } from "@desktop";
 import type { Detail, State } from "@/types";
 
 const props = defineProps<{ parts: string[]; state: State }>();
@@ -32,12 +32,12 @@ const tabs = [
 const tab = computed(() => (tabs.some((t) => t.id === props.parts[0]) ? props.parts[0] : "code"));
 const rest = computed(() => props.parts.slice(1));
 
-const repo = usePoll(() => Harness.Repository(), null as Awaited<ReturnType<typeof Harness.Repository>> | null, 5000);
-const branches = computed(() => repo.value.value?.branches ?? []);
+const repo = useLive<Awaited<ReturnType<typeof Harness.Repository>> | null>(() => Harness.Repository(), null);
+const branches = computed(() => repo.value?.branches ?? []);
 const branch = computed(() => (tab.value === "code" || tab.value === "commits" ? rest.value[0] : "") || "main");
 const dir = computed(() => (tab.value === "code" ? rest.value.slice(1).join("/") : ""));
 const cloneFrom = computed(() => {
-  const r = repo.value.value;
+  const r = repo.value;
   if (!r) return "";
   return r.folder || `${location.origin}/git/${r.name}.git`;
 });
@@ -76,19 +76,18 @@ watch(
 );
 
 // Commits, and the diff of the one you open.
-const commits = usePoll(() => (tab.value === "commits" ? Harness.Commits(branch.value) : Promise.resolve([])), [], 5000);
-watch(() => tab.value + branch.value, () => commits.reload());
+type Commit = NonNullable<Awaited<ReturnType<typeof Harness.Commits>>>[number];
+const commits = useLive<Commit[]>(() => (tab.value === "commits" ? Harness.Commits(branch.value) : null), []);
 const openCommit = computed(() => (tab.value === "commits" ? rest.value[1] ?? "" : ""));
 const commitFiles = ref<NonNullable<Awaited<ReturnType<typeof Harness.Diff>>>>([]);
 watch(openCommit, async (sha) => (commitFiles.value = sha ? ((await Harness.Diff(sha).catch(() => [])) ?? []) : []), { immediate: true });
 
 // Pull requests.
 const prFilter = ref<"open" | "closed">("open");
-const prs = usePoll(() => (tab.value === "pulls" ? Harness.Issues(`is:pr is:${prFilter.value}`) : Promise.resolve([])), [], 2000);
-watch(() => tab.value + prFilter.value, () => prs.reload());
+type Summary = NonNullable<Awaited<ReturnType<typeof Harness.Issues>>>[number];
+const prs = useLive<Summary[]>(() => (tab.value === "pulls" ? Harness.Issues(`is:pr is:${prFilter.value}`) : null), []);
 const prNumber = computed(() => (tab.value === "pulls" ? Number(rest.value[0] ?? 0) : 0));
-const pr = usePoll(() => (prNumber.value ? Harness.Issue(prNumber.value) : Promise.resolve(null as Detail | null)), null as Detail | null, 2000);
-watch(prNumber, () => pr.reload());
+const pr = useLive<Detail | null>(() => (prNumber.value ? Harness.Issue(prNumber.value) : null), null);
 const review = ref("");
 const busy = ref(false);
 const prError = ref("");
@@ -98,7 +97,6 @@ async function act(f: () => Promise<unknown>) {
   try {
     await f();
     review.value = "";
-    await pr.reload();
   } catch (e) {
     prError.value = String(e instanceof Error ? e.message : e);
   } finally {
@@ -109,11 +107,10 @@ const ciIcon = (s?: string) => (s === "success" ? CircleCheck : s === "failure" 
 const ciText = (s?: string) => ({ success: "passed", failure: "failed", running: "running", pending: "waiting to run" })[s ?? ""] ?? "has not run";
 
 // CI.
-const runs = usePoll(() => (tab.value === "ci" ? Harness.Runs() : Promise.resolve([])), [], 2000);
-watch(tab, () => runs.reload());
+type Run = NonNullable<Awaited<ReturnType<typeof Harness.Runs>>>[number];
+const runs = useLive<Run[]>(() => (tab.value === "ci" ? Harness.Runs() : null), []);
 const runID = computed(() => (tab.value === "ci" ? Number(rest.value[0] ?? 0) : 0));
-const log = usePoll(() => (runID.value ? Harness.RunLog(runID.value) : Promise.resolve("")), "", 1500);
-watch(runID, () => log.reload());
+const log = useLive<string>(() => (runID.value ? Harness.RunLog(runID.value) : null), "");
 
 async function save(tag: string, name: string) {
   const f = await Harness.SaveAsset(tag, name);
@@ -141,7 +138,7 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
         <select :value="branch" class="sel" aria-label="Branch" @change="go('repository', 'code', ($event.target as HTMLSelectElement).value)">
           <option v-for="b in branches" :key="b.name" :value="b.name">{{ b.name }}</option>
         </select>
-        <a :href="href('repository', 'code', branch)">{{ repo.value.value?.name }}</a>
+        <a :href="href('repository', 'code', branch)">{{ repo?.name }}</a>
         <template v-for="c in crumbs" :key="c.path">
           <ChevronRight :size="13" /><a :href="href('repository', 'code', branch, c.path)">{{ c.name }}</a>
         </template>
@@ -171,7 +168,7 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
           <option v-for="b in branches" :key="b.name" :value="b.name">{{ b.name }}</option>
         </select>
         <ul class="rows">
-          <li v-for="c in commits.value.value" :key="c.sha" :class="{ on: c.sha === openCommit }">
+          <li v-for="c in commits" :key="c.sha" :class="{ on: c.sha === openCommit }">
             <a :href="href('repository', 'commits', branch, c.sha)">
               <component :is="ciIcon(c.ci)" v-if="c.ci" :size="13" :class="['ci', c.ci]" :title="`CI ${ciText(c.ci)}`" />
               <span class="t">{{ c.subject }}</span>
@@ -194,31 +191,31 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
           <button :class="{ on: prFilter === 'closed' }" @click="prFilter = 'closed'">Closed</button>
         </div>
         <ul class="rows">
-          <li v-for="p in prs.value.value" :key="p.number" :class="{ on: p.number === prNumber }">
+          <li v-for="p in prs" :key="p.number" :class="{ on: p.number === prNumber }">
             <a :href="href('repository', 'pulls', p.number)">
               <component :is="p.state === 'merged' ? GitMerge : GitPullRequest" :size="13" :class="['ic', p.state, { draft: p.draft }]" />
               <span class="t">{{ p.title }}</span>
               <span class="meta">#{{ p.number }} {{ p.head }} by {{ user(p.user) }} · {{ when(p.updated) }}{{ p.draft ? " · draft" : "" }}</span>
             </a>
           </li>
-          <li v-if="!(prs.value.value ?? []).length" class="mut empty">No {{ prFilter }} pull requests.</li>
+          <li v-if="!(prs ?? []).length" class="mut empty">No {{ prFilter }} pull requests.</li>
         </ul>
       </div>
       <div class="scroll">
-        <Conversation v-if="pr.value.value" :detail="pr.value.value" @changed="pr.reload(); prs.reload()">
+        <Conversation v-if="pr" :detail="pr">
           <section class="sec">
             <h3>Checks</h3>
-            <div v-if="pr.value.value.ci" :class="['row', pr.value.value.ci.state]">
-              <component :is="ciIcon(pr.value.value.ci.state)" :size="15" /> CI {{ ciText(pr.value.value.ci.state) }}
-              <a :href="href('repository', 'ci', pr.value.value.ci.id)">Details</a>
+            <div v-if="pr.ci" :class="['row', pr.ci.state]">
+              <component :is="ciIcon(pr.ci.state)" :size="15" /> CI {{ ciText(pr.ci.state) }}
+              <a :href="href('repository', 'ci', pr.ci.id)">Details</a>
             </div>
             <div v-else class="row mut">CI has not run on this commit yet.</div>
           </section>
           <section class="sec">
-            <h3>Files changed <span class="mut">{{ pr.value.value.files?.length ?? 0 }}</span></h3>
-            <Diff :files="pr.value.value.files ?? []" />
+            <h3>Files changed <span class="mut">{{ pr.files?.length ?? 0 }}</span></h3>
+            <Diff :files="pr.files ?? []" />
           </section>
-          <section v-if="pr.value.value.state === 'open'" class="sec">
+          <section v-if="pr.state === 'open'" class="sec">
             <h3>Review</h3>
             <Textarea v-model="review" rows="2" placeholder="What to change, if anything" aria-label="Review" />
             <div class="acts">
@@ -237,21 +234,21 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
     <!-- CI -->
     <section v-else-if="tab === 'ci'" class="pane split">
       <ul class="rows">
-        <li v-for="r in runs.value.value" :key="r.id" :class="{ on: r.id === runID }">
+        <li v-for="r in runs" :key="r.id" :class="{ on: r.id === runID }">
           <a :href="href('repository', 'ci', r.id)">
             <component :is="ciIcon(r.state)" :size="13" :class="['ci', r.state]" />
             <span class="t">{{ r.subject || r.sha.slice(0, 7) }}</span>
             <span class="meta"><code>{{ r.sha.slice(0, 7) }}</code> {{ r.ref === "main" ? "main: tests, then releases" : "tests" }} · {{ ciText(r.state) }} · {{ when(r.started) }}</span>
           </a>
         </li>
-        <li v-if="!(runs.value.value ?? []).length" class="mut empty">CI runs on each push to a pull request's branch, and on main.</li>
+        <li v-if="!(runs ?? []).length" class="mut empty">CI runs on each push to a pull request's branch, and on main.</li>
       </ul>
       <div class="scroll">
         <template v-if="runID">
           <div class="acts">
-            <Button size="sm" variant="outline" @click="Harness.Rerun(runID).then(() => runs.reload())"><RotateCw :size="13" /> Run again</Button>
+            <Button size="sm" variant="outline" @click="Harness.Rerun(runID)"><RotateCw :size="13" /> Run again</Button>
           </div>
-          <pre class="code">{{ log.value.value || "Waiting to start…" }}</pre>
+          <pre class="code">{{ log || "Waiting to start…" }}</pre>
         </template>
         <p v-else class="mut">Pick a run to see what it printed.</p>
       </div>
@@ -260,14 +257,14 @@ const user = (u: string) => (u === "harness" ? "harness[bot]" : u);
     <!-- Releases -->
     <section v-else class="pane">
       <ul class="rels">
-        <li v-for="r in repo.value.value?.releases ?? []" :key="r.tag">
+        <li v-for="r in repo?.releases ?? []" :key="r.tag">
           <h3>{{ r.tag }} <span class="mut">{{ when(r.time) }} · <code>{{ r.sha.slice(0, 7) }}</code></span></h3>
           <Markdown class="md" :text="r.notes" />
           <div class="assets">
             <Button v-for="a in r.assets ?? []" :key="a" size="xs" variant="outline" @click="save(r.tag, a)"><Download :size="12" /> {{ a }}</Button>
           </div>
         </li>
-        <li v-if="!(repo.value.value?.releases ?? []).length" class="mut empty">
+        <li v-if="!(repo?.releases ?? []).length" class="mut empty">
           No releases yet. When CI passes on main, each project with a build command that changed is released.
         </li>
       </ul>

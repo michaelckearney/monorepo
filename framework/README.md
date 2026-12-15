@@ -313,7 +313,7 @@ anything a server should not do unasked asks you first, with the `Shell`'s
 
 **Who called.** A service method that takes a `context.Context` first gets
 one for the call, and `desktop.Client(ctx)` is the page load it came from:
-one window or browser tab. Each sees its own live queries.
+one window or browser tab. Each watches its own live functions.
 
 **Updates.** A release build of the default mode looks for a newer release
 of its project every hour, in the repository it was built from: the newest
@@ -391,54 +391,80 @@ func TestNotes(t *testing.T) {
 `desktop.DataDir` also works in Go tests run by `harness test`, where it is an
 empty folder. In a plain `go test`, it panics: use `t.TempDir()`.
 
-## Live queries
+## Live functions
 
-The frontend can read the database directly, and the result stays current:
+A page can watch any of the app's Go methods: it gets the method's result,
+and gets it again whenever it changes.
 
-```ts
-import { sql, useQuery } from "@desktop";
-
-const folder = ref("inbox");
-const notes = useQuery<Note>(() =>
-  sql`SELECT id, body FROM notes WHERE folder = ${folder.value} ORDER BY id`
-);
+```go
+// List is what the page shows. Reading with desktop.Query records the
+// tables it reads, so a write to them calls it again.
+func (n *Notes) List(ctx context.Context, folder string) ([]Note, error) {
+	return desktop.Query[Note](ctx, n.db, `SELECT id, body FROM notes WHERE folder = ? ORDER BY id`, folder)
+}
 ```
 
-`notes.value` is the rows. Like `computed`, the query runs again when a value
-in it changes, such as `folder`. Unlike `computed`, it also runs again when the
-data under it changes, whatever wrote it: a Go method the frontend called, a
-goroutine in the background, or another program writing to the file. It works
-the same in a component and in a Pinia store. The getter can return `null` to
-have no query, and no rows.
+```ts
+import { Notes } from "@backend";
+import { useLive } from "@desktop";
 
-- Each `${value}` is sent as a parameter, never pasted into the SQL. Write it
-  bare, not in quotes: `WHERE name = ${name}`, and
-  `LIKE ${"%" + text + "%"}`.
-- Live queries run on a read-only connection. They can read anything and
-  change nothing; save data through Go methods.
-- Rows are objects keyed by column name. Give two columns with the same name
-  different names with `AS`. A BLOB arrives as a base64 string.
-- The array is read-only and replaced on every change. Rows that did not
-  change keep the same objects, so Vue does not redraw them.
-- A query that fails logs the error and the query to the console, and keeps
-  its last rows.
+const folder = ref("inbox");
+const notes = useLive(() => Notes.List(folder.value), [] as Note[]);
+```
+
+`notes.value` is the result, or the second argument until it arrives. Like
+`computed`, the call is made again when a value in it changes, such as
+`folder`. The server also calls the method again when something it read
+changes, whatever changed it: a method the page called, a goroutine, or
+another program writing to the database. The getter can return `null` to
+watch nothing. Pages never send SQL: what a page can read is what the app's
+methods give it.
+
+- **What a method reads.** Its first argument is a `context.Context`.
+  `desktop.Query[T](ctx, db, query, args...)` reads rows into `T` (a struct
+  with `json` tags, or `desktop.Row`) and records the tables the query read.
+  For data that is not in the database, such as a platform's, the method
+  names keys with `desktop.Watch(ctx, "github")`, and the app calls
+  `desktop.Changed("github")` when it changes. Bursts of `Changed` are
+  coalesced, at most ten a second.
+- **What is sent.** A list result is compared with the last one, item by
+  item, and only the items that differ are sent; anything else is sent
+  whole when it changes. A result that did not change sends nothing. Items
+  that did not change keep the same objects, so Vue does not redraw them.
+- **Errors.** A call that fails logs the error to the console and keeps the
+  last result. Pass a `Ref<string>` as the third argument to show why.
 
 Unit tests mock `@desktop`, as they mock `@backend`:
 
 ```ts
-vi.mock("@desktop", () => ({
-  sql: (s: TemplateStringsArray, ...args: unknown[]) => ({ text: s.join("?"), args }),
-  useQuery: () => ref([{ id: 1, body: "hi" }]),
-}));
+vi.mock("@desktop", () => ({ useLive: () => ref([{ id: 1, body: "hi" }]) }));
 ```
 
 How it works: desktop asks SQLite which tables each query reads (with
 `EXPLAIN`, which sees through joins and views), and hooks on every connection
-record which tables each committed write changed. Only the queries that read
-a changed table run again. Each new result is compared with the last one, row
-by row, and only the rows that differ are sent; a result that did not change
-sends nothing. A write from another program is noticed within a quarter of a
-second, and reruns every query.
+record which tables each committed write changed. Only the methods that read
+a changed table, or watch a changed key, are called again. A write from
+another program is noticed within a quarter of a second, and calls every
+method again.
+
+## The frame
+
+`@ui/components/Frame.vue` goes around an app's page. It has what every app
+has, the same in each:
+
+- **Settings**, with Appearance and Connections, and the app's own sections
+  in named slots (`sections` lists them). `SettingsList` and `SettingsRow`
+  are the parts for a section's rows.
+- **The update banner**: when a new version is ready, it says so, with a
+  Restart button. ✕ hides it until the next launch or the next version.
+  Restart to Update stays in the app menu.
+- **The developer bar**, in dev mode: the app's links and views (`dev`, a
+  list of `DevItem`).
+
+**Remembered layout.** `SidePanel` keeps its width and whether it is
+collapsed, by its `name`, and the desktop app keeps the window's size and
+position: the same on every server. A plain browser keeps the panels in
+its own storage.
 
 ## The menu
 
@@ -915,7 +941,7 @@ The program runs as the app does under `harness run`: on the same data
 folder, `.desktop/data/<mode>/`, so `desktop.DB()` is the database the
 running app has, with the mode's migrations applied; `desktop.DataDir()`,
 `desktop.Dep`, `desktop.NewDB`, and `desktop.Mode()` work as they do in the
-app. Live queries notice what the program writes, so the running app shows
+app. Live functions notice what the program writes, so the running app shows
 it. The program is a server build, with no cgo and no window.
 
 `-mode` must come first; everything after it, or after `--`, is the
@@ -943,7 +969,7 @@ internal/generate/   writes .desktop/ from templates/
 ui/                  the frontend every app shares, which the frontend imports as @ui
 internal/deps/       downloads dependencies and keeps desktop.lock
 internal/migrate/    checks and renders database/, and applies a mode's migrations
-internal/live/       live queries: hooks, reruns, and the rows that changed
+internal/live/       live functions: hooks, calls again, and what changed
 internal/appstate/   what the command and the generated main tell package desktop
 internal/unpack/     unpacks a dependency's download, for the command and a built app
 e2e/                 the package e2e tests drive the app with

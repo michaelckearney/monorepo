@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { Plus } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
+import { useLive } from "@desktop";
 import { Benchmarks } from "@backend";
 import { Button } from "@ui/components/button";
 import type { Run } from "../benchmarks";
@@ -11,7 +11,7 @@ import PageHeader from "./PageHeader.vue";
 
 // The developer bar's Benchmarks page: each run on the left, newest first,
 // and the one chosen, or a new run's form.
-const runs = useQuery<Run>(() => sql`SELECT id, grader, status, started_at FROM benchmark_runs ORDER BY id DESC`);
+const runs = useLive<Run[]>(() => Benchmarks.Runs(), []);
 const chosen = ref<number | null>(null);
 const creating = ref(false);
 // A run just started may not be in the query yet; the newest shows until it
@@ -21,7 +21,7 @@ const run = computed(() => runs.value.find((r) => r.id === chosen.value) ?? runs
 // A run going in another process, such as Harbor's command-line program's,
 // is ended by that process; this ends one whose process quit first, so it
 // does not look as if it were going.
-const going = useQuery<{ n: number }>(() => sql`SELECT COUNT(*) AS n FROM benchmark_runs WHERE ended_at IS NULL`);
+const going = useLive<{ n: number }[]>(() => Benchmarks.Going(), []);
 let checking: ReturnType<typeof setInterval> | undefined;
 watch(
   () => (going.value[0]?.n ?? 0) > 0,

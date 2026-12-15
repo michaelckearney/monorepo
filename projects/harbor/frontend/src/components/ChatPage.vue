@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { ArrowUp, Square } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
-import { Chats } from "@backend";
+import { useLive } from "@desktop";
+import { Chats, Views } from "@backend";
 import { Button } from "@ui/components/button";
 import { chatItems, describe, type ToolStep } from "../chat";
 import { openChat, openSettings, prefill, settings } from "../navigation";
@@ -16,12 +16,8 @@ import Markdown from "@ui/components/Markdown.vue";
 // tells the agent.
 const props = defineProps<{ id: string; looking: string | null }>();
 
-const chats = useQuery<{ working: number; draft: string; error: string }>(() =>
-  props.id ? sql`SELECT working, draft, error FROM chats WHERE id = ${props.id}` : null,
-);
-const messages = useQuery<{ seq: number; role: string; parts: string }>(() =>
-  props.id ? sql`SELECT seq, role, parts FROM messages WHERE chat_id = ${props.id} ORDER BY seq` : null,
-);
+const chats = useLive<{ working: number; draft: string; error: string }[]>(() => (props.id ? Views.Chat(props.id) : null), []);
+const messages = useLive<{ seq: number; role: string; parts: string }[]>(() => (props.id ? Views.Messages(props.id) : null), []);
 const chat = computed(() => chats.value[0]);
 const items = computed(() => chatItems(messages.value));
 // Why the agent cannot run yet, if it cannot.

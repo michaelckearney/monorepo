@@ -40,7 +40,7 @@ const (
 type Platform struct {
 	dir  string
 	name string // the repository's name, such as monorepo
-	db   *sql.DB
+	db   store
 	ci   *ci
 	msg  Messaging
 
@@ -116,7 +116,7 @@ func Open(dir, name string) (*Platform, error) {
 		db.Close()
 		return nil, fmt.Errorf("platform.db: %v", err)
 	}
-	p := &Platform{dir: dir, name: name, db: db}
+	p := &Platform{dir: dir, name: name, db: store{db}}
 	p.ci = &ci{p: p}
 	p.msg.p = p
 	for _, ch := range []string{"general"} {

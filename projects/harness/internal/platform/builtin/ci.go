@@ -257,6 +257,7 @@ type lockedWriter struct {
 func (l *lockedWriter) Write(b []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	defer changed() // the log of a run going now is shown as it grows
 	return l.w.Write(b)
 }
 

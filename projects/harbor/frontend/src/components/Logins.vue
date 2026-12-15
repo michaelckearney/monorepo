@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { KeyRound, Pencil, Plus, ShieldCheck, TriangleAlert } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
-import { Tools } from "@backend";
+import { useLive } from "@desktop";
+import { Tools, Views } from "@backend";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import DeleteButton from "@ui/components/DeleteButton.vue";
 import IconButton from "@ui/components/IconButton.vue";
-import SettingsList from "./SettingsList.vue";
+import SettingsList from "@ui/components/SettingsList.vue";
 import SettingsPane from "@ui/components/SettingsPane.vue";
-import SettingsRow from "./SettingsRow.vue";
+import SettingsRow from "@ui/components/SettingsRow.vue";
 import Tip from "@ui/components/Tip.vue";
 
 // The logins Harbor types in for you when a site signs you out, by site, and
@@ -19,9 +19,9 @@ import Tip from "@ui/components/Tip.vue";
 // an authenticator app keeps. Harbor asks you before it uses a passkey,
 // unless you let it use one without asking. Both are kept unencrypted.
 type Login = { origin: string; username: string; password: string; totp_secret: string };
-const logins = useQuery<Login>(() => sql`SELECT origin, username, password, totp_secret FROM logins ORDER BY origin`);
+const logins = useLive<Login[]>(() => Views.Logins(), []);
 type Passkey = { id: string; rp_id: string; user_name: string; auto: number };
-const passkeys = useQuery<Passkey>(() => sql`SELECT id, rp_id, user_name, auto FROM passkeys ORDER BY rp_id, created`);
+const passkeys = useLive<Passkey[]>(() => Views.Passkeys(), []);
 
 // A long list gets a filter.
 const filter = ref("");

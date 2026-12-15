@@ -225,3 +225,18 @@ const n = ref<number>(1)
 		t.Errorf("the scoped style did not apply: color is %v", color)
 	}
 }
+
+func TestDeletingADashboardShowsAnother(t *testing.T) {
+	page := e2e.Open(t)
+	click(t, newDashboardButton(page))
+	e2e.Do(t, page.GetByLabel("Dashboard name").Fill("Short-lived"))
+	click(t, role(page, "button", "Save"))
+	e2e.Expect(t, heading(page, "Short-lived")).ToBeVisible()
+
+	click(t, role(page, "button", "Delete Short-lived"))
+	click(t, role(page, "button", "Yes, delete"))
+	e2e.Expect(t, sidebarItem(page, "Dashboards", "Short-lived")).ToHaveCount(0)
+	// The window shows another dashboard, not nothing.
+	e2e.Expect(t, role(page, "region", "Dashboard")).ToBeVisible()
+	e2e.Expect(t, heading(page, "Short-lived")).ToHaveCount(0)
+}

@@ -1,22 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { ChevronLeft, ChevronRight } from "lucide-vue-next";
-import type { Panel } from "../panels";
+import { otherPanel, panelOf, savePanel, type Panel } from "../panels";
 import Tip from "./Tip.vue";
 
 // A side panel of the window, on the left or the right. You resize it by
 // dragging its inner edge, and collapse it by dragging it narrower than it
 // can be, to a strip with its icon and a button that opens it again at the
 // width it had. Its header is the same on both sides: the icon, a title,
-// and what you can do there. Where the panel's width is kept is the app's:
-// it passes the saved panel, and saves what save gives it.
+// and what you can do there. The desktop app keeps its width, by name, as
+// you left it.
 const props = defineProps<{
   side: "left" | "right";
-  /** The panel as saved. */
-  panel: Panel;
-  /** The other side's panel, which the middle of the window leaves room for. */
-  other: Panel;
-  /** What a double click on the edge puts it back to. */
+  /** The panel's name, which its width is kept under. */
+  name: string;
+  /** The other side's panel, by name, which the middle of the window leaves room for. */
+  other?: string;
+  /** How wide it starts, and what a double click on the edge puts it back to. */
   initial: Panel;
   /** The panel is this landmark, named this. */
   element: "nav" | "aside";
@@ -31,7 +31,7 @@ const props = defineProps<{
   /** Something in the panel needs you: a dot on the strip's icon, and this as its title. */
   alert?: string;
 }>();
-const emit = defineEmits<{ save: [panel: Panel] }>();
+const savedPanel = computed(() => panelOf(props.name, props.initial));
 
 const strip = 48;
 // The middle of the window is never narrower than this.
@@ -42,15 +42,15 @@ const windowWidth = ref(window.innerWidth);
 // The panel as a drag has it, until the saved one catches up.
 const dragged = ref<Panel | null>(null);
 const dragging = ref(false);
-const panel = computed(() => dragged.value ?? props.panel);
+const panel = computed(() => dragged.value ?? savedPanel.value);
 const shown = computed(() => (panel.value.collapsed ? strip : panel.value.width));
 const maximum = computed(() => {
-  const other = props.other;
+  const other = otherPanel(props.other);
   return Math.max(props.minimum, windowWidth.value - middle - (other.collapsed ? strip : other.width));
 });
 
 watch(
-  () => props.panel,
+  savedPanel,
   () => {
     if (!dragging.value) {
       dragged.value = null;
@@ -62,9 +62,9 @@ watch(
 const open = (width: number): Panel => ({ width: Math.min(Math.max(width, props.minimum), maximum.value), collapsed: false });
 
 function save(next: Panel) {
-  const saved = props.panel;
+  const saved = savedPanel.value;
   if (next.width !== saved.width || next.collapsed !== saved.collapsed) {
-    emit("save", { width: Math.round(next.width), collapsed: next.collapsed });
+    savePanel(props.name, { width: Math.round(next.width), collapsed: next.collapsed }).catch(console.error);
   }
 }
 
@@ -77,7 +77,7 @@ function drag(down: PointerEvent) {
   const handle = down.currentTarget as HTMLElement;
   handle.setPointerCapture(down.pointerId);
   const from = shown.value;
-  const kept = props.panel.width;
+  const kept = savedPanel.value.width;
   dragging.value = true;
   const move = (e: PointerEvent) => {
     const width = from + (e.clientX - down.clientX) * inward;
@@ -89,7 +89,7 @@ function drag(down: PointerEvent) {
     if (dragged.value) {
       save(dragged.value);
     }
-    const saved = props.panel;
+    const saved = savedPanel.value;
     if (dragged.value?.width === saved.width && dragged.value.collapsed === saved.collapsed) {
       dragged.value = null;
     }

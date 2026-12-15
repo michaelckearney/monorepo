@@ -12,6 +12,7 @@ package fixture
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"fmt"
 	"io"
@@ -58,6 +59,7 @@ type Fixture struct {
 	Server string
 
 	dir      string
+	db       *sql.DB
 	logs     io.Writer
 	srv      *http.Server
 	world    *world
@@ -74,8 +76,12 @@ type Fixture struct {
 
 // Start resets dir and starts everything in it. The harness's output goes
 // to logs, line by line.
-func Start(dir string, logs io.Writer) (*Fixture, error) {
+func Start(dir string, db *sql.DB, logs io.Writer) (*Fixture, error) {
 	os.RemoveAll(dir)
+	// The story starts over each time, in the database too.
+	if err := server.Reset(db); err != nil {
+		return nil, err
+	}
 	for _, d := range []string{"host/agents/harness", "host/agents/mock"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return nil, err
@@ -113,7 +119,7 @@ func Start(dir string, logs io.Writer) (*Fixture, error) {
 	}
 
 	w := &world{}
-	f := &Fixture{URL: base, Server: server, dir: dir, logs: logs, world: w, provider: &provider{world: w, left: 80}}
+	f := &Fixture{URL: base, Server: server, dir: dir, db: db, logs: logs, world: w, provider: &provider{world: w, left: 80}}
 	f.player = &player{f: f, status: "ready"}
 	mux := http.NewServeMux()
 	f.provider.routes(mux)
@@ -152,7 +158,7 @@ port: %[3]d
 // would, serving its own routes on its port.
 func (f *Fixture) startHarness() error {
 	ctx, stop := context.WithCancel(context.Background())
-	h, err := server.New(ctx, filepath.Join(f.dir, "host"))
+	h, err := server.New(ctx, filepath.Join(f.dir, "host"), f.db)
 	if err != nil {
 		stop()
 		return err

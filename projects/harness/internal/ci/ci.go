@@ -131,6 +131,9 @@ func inImage(ctx context.Context, root, image, cache, name, command string, env 
 		}
 		args = append(args, "-v", host+":"+v)
 	}
+	// Git trusts the checkout, which Docker on a Mac shows as owned by
+	// someone else; a Go build reads its status to stamp the binary.
+	env = append([]string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=" + root}, env...)
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}

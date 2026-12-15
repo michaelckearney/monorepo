@@ -1,26 +1,18 @@
 <script setup lang="ts">
 import { Anchor, LayoutGrid, MessageSquare, Plug, Plus, Settings } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
+import { useLive } from "@desktop";
+import { Views } from "@backend";
 import { useServices } from "../services";
-import { chat, defaultPanels, open, openChat, openServices, openSettings, place, setPanel, settings, sidePanels } from "../navigation";
+import { chat, defaultPanels, open, openChat, openServices, openSettings, place, settings } from "../navigation";
 import SidePanel from "@ui/components/SidePanel.vue";
 import Tip from "@ui/components/Tip.vue";
 
 // A dashboard is marked when a service it used last time needs you to sign in.
-const dashboards = useQuery<{ id: number; name: string; needs: number }>(
-  () => sql`
-    SELECT d.id, d.name, EXISTS (
-      SELECT 1 FROM dashboard_services s JOIN sign_ins_needed n ON n.service = s.service
-      WHERE s.dashboard_id = d.id) AS needs
-    FROM dashboards d ORDER BY d.name COLLATE NOCASE`,
-);
+const dashboards = useLive<{ id: number; name: string; needs: number }[]>(() => Views.Dashboards(), []);
 
 // The newest first. A chat is named after its first message.
-const chats = useQuery<{ id: string; title: string }>(
-  () => sql`SELECT id, title FROM chats ORDER BY updated_at DESC LIMIT 30`,
-);
+const chats = useLive<{ id: string; title: string }[]>(() => Views.Chats(), []);
 const { needYou } = useServices();
-const panels = sidePanels();
 
 const isOpen = (kind: string, id?: number) =>
   place.value?.kind === kind && (id === undefined || ("id" in place.value && place.value.id === id));
@@ -35,8 +27,8 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
 <template>
   <SidePanel
     side="left"
-    :panel="panels.sidebar"
-    :other="panels.agent"
+    name="sidebar"
+    other="agent"
     :initial="defaultPanels.sidebar"
     element="nav"
     landmark="Harbor"
@@ -45,7 +37,6 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
     :minimum="180"
     shortcut="b"
     :alert="needYou.length ? 'A service needs you to sign in' : undefined"
-    @save="(p) => setPanel('sidebar', p)"
   >
     <template #title>Harbor</template>
     <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-3">

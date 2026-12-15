@@ -48,6 +48,7 @@ func Services() []desktop.Service {
 		desktop.NewService(h.chats),
 		desktop.NewService(&AgentTools{server: h.server, confirm: confirmer(db)}),
 		desktop.NewService(&Preferences{db: db}),
+		desktop.NewService(&Views{db: db}),
 		desktop.NewService(h.icons),
 	)
 	// The developer bar's Benchmarks page; only a dev build has its tables.

@@ -6,6 +6,7 @@ import { chat, devView, open, openChat, openSettings, place, settings } from "..
 import App from "../App.vue";
 import { current, mode, removeTheme, saveTheme, setMode, themes, useTheme } from "@ui/appearance";
 import type { Use } from "../kit/runtime";
+import { savePanel } from "@ui/panels";
 
 // Live queries answer from these tables, chosen by the query's text.
 const tables = vi.hoisted(() => ({
@@ -18,7 +19,6 @@ const tables = vi.hoisted(() => ({
   liveViews: [] as Record<string, unknown>[],
   logins: [] as Record<string, unknown>[],
   passkeys: [] as Record<string, unknown>[],
-  dashboardServices: [] as Record<string, unknown>[],
   // The settings queries asked, which saveSettings answers again.
   settingsQueries: [] as { keys: string[]; rows: { value: Record<string, unknown>[] } }[],
   // The browser's tabs, by ID, as useTab has them.
@@ -55,48 +55,56 @@ vi.mock("@desktop", async () => {
               : ({ ...blank, ...tables.tabs[id()] } as Record<string, unknown>)[key],
       },
     ),
-  sql: (strings: TemplateStringsArray, ...args: unknown[]) => ({ text: strings.join("?"), args }),
-  useQuery: (query: () => { text: string } | null) => {
-    const q = query();
-    if (!q) {
-      return ref([]);
+  // A live function is a call to Views, which the fake backend below answers
+  // with which view it was; the view's rows are the fake tables'.
+  useLive: (fn: () => { view: string; args: unknown[] } | null, initial: unknown) => {
+    const c = fn();
+    if (!c) {
+      return ref(initial);
     }
-    if (q.text.includes("FROM messages")) {
-      return ref(tables.messages);
-    }
-    if (q.text.includes("FROM settings")) {
-      const keys = [...(q.text.match(/key (?:= |IN \()([^)]*)/)?.[1] ?? "").matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    const settings = (keys: string[]) => {
       const rows = ref(tables.settings.filter((s) => keys.includes(s.key as string)));
       tables.settingsQueries.push({ keys, rows });
       return rows;
+    };
+    switch (c.view) {
+      case "Messages":
+        return ref(tables.messages);
+      case "LastDashboard":
+        return settings(["last_dashboard"]);
+      case "Provider":
+        return settings(["provider"]);
+      case "Icons":
+        return ref([]);
+      case "ProviderSettings":
+        return ref(tables.providerSettings);
+      case "Chats":
+      case "Chat":
+        return ref(tables.chats);
+      case "LiveView":
+        return ref(tables.liveViews);
+      case "Logins":
+        return ref(tables.logins);
+      case "Passkeys":
+        return ref(tables.passkeys);
+      case "Services":
+      case "ServiceDetails":
+      case "Service":
+        return ref(tables.services);
+      case "Source":
+        return ref(c.args[0] === "service" ? tables.services : tables.dashboards);
+      default:
+        return ref(tables.dashboards);
     }
-    if (q.text.includes("FROM service_icons")) {
-      return ref([]);
-    }
-    if (q.text.includes("SELECT s.service")) {
-      return ref(tables.dashboardServices);
-    }
-    if (q.text.includes("FROM provider_settings")) {
-      return ref(tables.providerSettings);
-    }
-    if (q.text.includes("FROM chats")) {
-      return ref(tables.chats);
-    }
-    if (q.text.includes("FROM live_views")) {
-      return ref(tables.liveViews);
-    }
-    if (q.text.includes("FROM logins")) {
-      return ref(tables.logins);
-    }
-    if (q.text.includes("FROM passkeys")) {
-      return ref(tables.passkeys);
-    }
-    return ref(q.text.includes("FROM services") ? tables.services : tables.dashboards);
   },
   };
 });
 
 vi.mock("@backend", () => ({
+  Views: new Proxy(
+    {},
+    { get: (_, view: string) => (...args: unknown[]) => ({ view, args }) },
+  ),
   Documents: {
     ServiceStarter: vi.fn(async () => "starter"),
     DashboardStarter: vi.fn(async () => "<template><p>new</p></template>"),
@@ -158,7 +166,6 @@ vi.mock("@backend", () => ({
     OldThemes: vi.fn(async () => ({ theme: "", mode: "", themes: [] })),
     ForgetThemes: vi.fn(async () => {}),
     OpenedDashboard: vi.fn(async () => {}),
-    SetPanel: vi.fn(async () => {}),
   },
   MCP: {
     Token: vi.fn(async () => "secret"),
@@ -264,7 +271,6 @@ beforeEach(async () => {
   tables.tabs = {};
   tables.logins = [];
   tables.passkeys = [];
-  tables.dashboardServices = [];
 });
 
 describe("the window", () => {
@@ -1080,36 +1086,38 @@ describe("a chat", () => {
 });
 
 describe("the side panels", () => {
+  // Outside the desktop app, as here, the page keeps them itself.
+  const kept = () => JSON.parse(localStorage.getItem("desktop:panels") ?? "{}");
   beforeEach(() => {
     window.innerWidth = 1600;
   });
-  afterEach(() => {
-    saveSettings([]);
+  afterEach(async () => {
+    await savePanel("sidebar", { width: 240, collapsed: false });
+    await savePanel("agent", { width: 384, collapsed: false });
   });
 
   it("collapse and open from the keyboard, and keep their width", async () => {
-    saveSettings([{ key: "sidebar_panel", value: '{"width":300,"collapsed":false}' }]);
+    await savePanel("sidebar", { width: 300, collapsed: false });
     const app = mountApp();
     const sidebar = app.get('[role="separator"][aria-label="Resize the sidebar"]');
     expect(sidebar.attributes("aria-valuenow")).toBe("300");
     await sidebar.trigger("keydown", { key: "ArrowRight" });
-    expect(Preferences.SetPanel).toHaveBeenCalledWith("sidebar", 316, false);
+    expect(kept().sidebar).toEqual({ width: 316, collapsed: false });
     await app.get('[role="separator"][aria-label="Resize the agent"]').trigger("keydown", { key: "Enter" });
-    expect(Preferences.SetPanel).toHaveBeenCalledWith("agent", 384, true);
+    expect(kept().agent).toEqual({ width: 384, collapsed: true });
   });
 
   it("collapse to a strip, with a button that opens them", async () => {
-    saveSettings([
-      { key: "sidebar_panel", value: '{"width":300,"collapsed":true}' },
-      { key: "agent_panel", value: '{"width":500,"collapsed":true}' },
-    ]);
+    await savePanel("sidebar", { width: 300, collapsed: true });
+    await savePanel("agent", { width: 500, collapsed: true });
     const app = mountApp();
+    await flushPromises();
     expect(app.get('aside[aria-label="Agent panel"] form').isVisible()).toBe(false);
     await app.get('[aria-label="Show the sidebar"]').trigger("click");
-    expect(Preferences.SetPanel).toHaveBeenCalledWith("sidebar", 300, false);
+    expect(kept().sidebar).toEqual({ width: 300, collapsed: false });
     // Opening a chat opens the agent.
     openChat();
-    expect(Preferences.SetPanel).toHaveBeenCalledWith("agent", 500, false);
+    expect(kept().agent).toEqual({ width: 500, collapsed: false });
   });
 });
 
