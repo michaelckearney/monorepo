@@ -33,7 +33,7 @@ type message struct {
 
 // capabilities are what a server's page may ask for. The shell's own page
 // has these and its own.
-var capabilities = []string{"openURL", "menu", "contextMenu", "clipboard", "pickFiles", "saveFile", "notify", "appearance", "servers"}
+var capabilities = []string{"openURL", "menu", "contextMenu", "clipboard", "pickFiles", "saveFile", "notify", "appearance", "servers", "update", "layout"}
 
 // message takes what a page posts. A page says hello when it loads, and the
 // shell gives it a secret, new for each page the shell loads, by running
@@ -161,6 +161,10 @@ func (s *shell) do(own bool, m message) (any, error) {
 		return s.appearanceOp(m.Args)
 	case "servers":
 		return s.serversOp(m.Args, !own)
+	case "update":
+		return s.updateOp(m.Args)
+	case "layout":
+		return s.layoutOp(m.Args)
 	}
 	if f, ok := feature.Get(m.Cap); ok && !reserved[m.Cap] {
 		return f(context.Background(), shellAPI{s}, m.Args)

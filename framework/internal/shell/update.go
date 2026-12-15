@@ -25,8 +25,8 @@ import (
 const checkEvery = time.Hour
 
 // updates keeps the app up to date: it looks for a newer release, and once
-// one is downloaded, checked, and staged, the menu has Restart to Update:
-// quietly, with no dialog.
+// one is downloaded, checked, and staged, the page shows a banner saying so,
+// with a button to restart, and the menu has Restart to Update.
 // A build between releases, such as 0.5.0-dev.abc1234, or one with no
 // repository to look in, never looks.
 func (s *shell) updates() {
@@ -54,6 +54,7 @@ func (s *shell) updates() {
 					s.restartItem.SetHidden(false)
 					s.menu.Update()
 				}
+				s.emit("update", rel.Version)
 				cancel()
 				return
 			}
@@ -278,4 +279,17 @@ func parts(v string) []int {
 		out[i] = n
 	}
 	return out
+}
+
+// updateOp is the page's banner: which version is ready, or "", and
+// {"restart": true} to restart to it.
+func (s *shell) updateOp(args json.RawMessage) (any, error) {
+	var a struct{ Restart bool }
+	json.Unmarshal(args, &a)
+	if a.Restart {
+		return nil, s.restart()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.update, nil
 }

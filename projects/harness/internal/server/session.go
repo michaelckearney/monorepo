@@ -383,6 +383,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	s.mu.Lock()
 	sess.mu.Lock()
 	sess.Record.Prompt = prompt
+	s.changed()
 	sess.mu.Unlock()
 	s.db.saveSession(sess.Record)
 	s.sessions[sess.Token] = sess
@@ -414,6 +415,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if turns, terr := rt.Transcript(state); terr == nil && len(turns) >= len(before) {
 		sess.mu.Lock()
 		sess.Record.Turns = turns[len(before):]
+		s.changed()
 		sess.mu.Unlock()
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

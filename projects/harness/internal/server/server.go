@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -87,8 +88,8 @@ func (s *Server) Drain() {
 }
 
 // New reads harness.yaml in dir, mirrors the repo, and loads what the last
-// run left in its storage. Listen and Run then serve it.
-func New(ctx context.Context, dir string) (*Server, error) {
+// run left in db, the app's database. Listen and Run then serve it.
+func New(ctx context.Context, dir string, db *sql.DB) (*Server, error) {
 	h, err := config.LoadHost(dir)
 	if err != nil {
 		return nil, err
@@ -149,10 +150,11 @@ func New(ctx context.Context, dir string) (*Server, error) {
 	if err := writeGitWrapper(filepath.Join(h.Storage, "agents", "harness", "git")); err != nil {
 		return nil, err
 	}
-	if s.db, err = openStore(filepath.Join(h.Storage, "state.db")); err != nil {
+	if err := importOld(db, filepath.Join(h.Storage, "state.db")); err != nil {
 		s.closeBuiltin()
 		return nil, err
 	}
+	s.db = &store{db: db, changed: s.changed}
 	// A harness that was killed leaves its containers and clones behind.
 	s.rt.StopAll(s.label)
 	os.RemoveAll(filepath.Join(h.Storage, "clones"))
@@ -160,12 +162,10 @@ func New(ctx context.Context, dir string) (*Server, error) {
 	s.recover()
 
 	if err := s.mirror(ctx); err != nil {
-		s.db.db.Close()
 		s.closeBuiltin()
 		return nil, err
 	}
 	if err := s.loadRepo(ctx); err != nil {
-		s.db.db.Close()
 		s.closeBuiltin()
 		return nil, err
 	}
@@ -329,9 +329,15 @@ func (s *Server) shutdown() {
 	case <-done:
 	case <-time.After(5 * time.Second):
 	}
-	s.db.db.Close()
 	s.closeBuiltin()
 }
+
+// changed tells the pages showing State that it changed.
+func (s *Server) changed() { desktop.Changed(StateKey) }
+
+// StateKey is what State depends on: a live function that shows it watches
+// it with desktop.Watch.
+const StateKey = "harness"
 
 // secrets runs each secret's command on the host every time it is asked
 // for, so a rotated secret is used at once. Nothing is cached.

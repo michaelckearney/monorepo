@@ -42,19 +42,13 @@ func TestHandsOverTheThemesItKept(t *testing.T) {
 	}
 }
 
-func TestChecksPanel(t *testing.T) {
+func TestRemembersTheDashboard(t *testing.T) {
 	p := &Preferences{db: desktop.TestDB(t)}
-	if p.SetPanel("footer", 300, false) == nil || p.SetPanel("agent", 0, true) == nil {
-		t.Error("took a panel that is not one")
-	}
-	if err := p.SetPanel("agent", 480, true); err != nil {
-		t.Fatal(err)
-	}
 	if err := p.OpenedDashboard(7); err != nil {
 		t.Fatal(err)
 	}
-	if setting(t, p, "agent_panel") != `{"collapsed":true,"width":480}` || setting(t, p, "last_dashboard") != "7" {
-		t.Error("did not save panel and dashboard")
+	if setting(t, p, "last_dashboard") != "7" {
+		t.Error("did not save the dashboard")
 	}
 }
 

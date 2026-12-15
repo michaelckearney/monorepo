@@ -47,10 +47,12 @@ export function harbor(page: Page) {
     /** Runs every read again, keeping what each shows until it has. */
     refresh: r.refresh,
     dispose: r.dispose,
+    /** Goes up when the dashboard must start again, as a key for it. */
+    version: r.version,
     /** Loads a compiled dashboard: its component, which uses these tools. */
     load(js: string, uses: Use[]): Component {
       r.setUses(uses);
-      return load(js, this.module);
+      return r.started(load(js, this.module));
     },
   };
 }

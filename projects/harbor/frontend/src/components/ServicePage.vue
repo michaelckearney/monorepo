@@ -2,8 +2,8 @@
 import { MessageSquare, Pencil } from "lucide-vue-next";
 import { Button } from "@ui/components/button";
 import { computed, ref } from "vue";
-import { sql, useQuery } from "@desktop";
-import { Documents, Tools } from "@backend";
+import { useLive } from "@desktop";
+import { Documents, Tools, Views } from "@backend";
 import { type Manifest } from "../manifest";
 import { askAgent, open, openServices } from "../navigation";
 import DeleteButton from "@ui/components/DeleteButton.vue";
@@ -16,9 +16,7 @@ import ServiceIcon from "./ServiceIcon.vue";
 
 const props = defineProps<{ id: number }>();
 
-const rows = useQuery<{ name: string; manifest: string | null; error: string | null }>(
-  () => sql`SELECT name, manifest, manifest_error AS error FROM services WHERE id = ${props.id}`,
-);
+const rows = useLive<{ name: string; manifest: string | null; error: string | null }[]>(() => Views.Service(props.id), []);
 const service = computed(() => (rows.value[0]?.manifest ? (JSON.parse(rows.value[0].manifest) as Manifest) : null));
 // A service whose file Harbor could not read has no manifest, only the error.
 const unread = computed(() => (rows.value[0] && !rows.value[0].manifest ? rows.value[0] : null));

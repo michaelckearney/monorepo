@@ -6,7 +6,7 @@ backend/, frontend/  the desktop app, whose binary is the runtime: harness
                      start serves the harness and the app together
 cli/                 the bots' client in containers, and harness ci
 internal/server/     control plane, command API, provider proxy, webhooks,
-                     merge gate, state.db
+                     merge gate, and its tables (database/)
 internal/platform/   the built-in platform (messaging, issues, git hosting
                      and CI), and the Discord, Slack and GitHub adapters
 internal/agent/      agent runtimes: Claude Code, Codex, opencode, and the mock
@@ -160,7 +160,13 @@ releases the revert as the next version. A breaking change bumps
 
 A harness keeps everything in the folder its `harness.yaml` is in. For
 `harness start`, on a server, that is `~/.harness/server`; for the app's
-harness on This computer, `~/.harness/data/<mode>/harness`. Everything the
+harness on This computer, `~/.harness/data/<mode>/harness`. What it can't
+get back from the platforms (items, the queue, the audit log and each
+session's record) is in tables of the app's database, `database/` here:
+`app.db` beside `harness.yaml` on a server, and in the app's data folder on
+This computer. A `state.db` from before is copied in once, the first time,
+and renamed `state.db.imported`. The app's pages are live: the harness
+tells them when anything they show changes, so they never ask again. Everything the
 harness writes sits under `~/.harness`, beside the framework tool's cache in
 `~/.harness/desktop`. The Spark's `~/.harness/server/harness.yaml`:
 

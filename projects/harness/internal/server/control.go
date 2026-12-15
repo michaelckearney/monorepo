@@ -129,12 +129,14 @@ func (s *Server) queue(t *Task) {
 	t.Seq = s.next()
 	t.Band, t.ID = "queued", fmt.Sprintf("%s-%d", t.Bot, t.Seq)
 	s.tasks = append(s.tasks, t)
+	s.changed()
 	s.db.saveTask(t)
 	s.poke()
 }
 
 func (s *Server) dropTask(t *Task) {
 	s.tasks = slices.DeleteFunc(s.tasks, func(o *Task) bool { return o == t })
+	s.changed()
 	s.db.deleteTask(t.ID)
 }
 
@@ -724,7 +726,9 @@ func (s *Server) schedule(ctx context.Context) {
 			}
 		}
 		s.needs = needs
+		s.changed()
 		s.mu.Unlock()
+		s.changed()
 	}
 }
 

@@ -598,6 +598,9 @@ func (p *Platform) Serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, strings.TrimSpace(errb.String()), http.StatusInternalServerError)
 		return
 	}
+	if strings.HasSuffix(rest, "git-receive-pack") {
+		changed() // a push: the repository's branches and commits
+	}
 	// A CGI answer: headers, a blank line, then the body.
 	head, body, _ := bytes.Cut(out.Bytes(), []byte("\r\n\r\n"))
 	status := http.StatusOK

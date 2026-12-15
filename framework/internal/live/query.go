@@ -2,23 +2,101 @@ package live
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
+	"reflect"
+	"sync"
 )
 
-// depend records which tables s reads. EXPLAIN lists the b-trees a statement
-// opens by root page; sqlite_schema maps a root page to its table, and an
-// index's to the table it indexes. This sees through joins, views, and
-// subqueries. A query that opens something it cannot name, such as a virtual
-// table, is rerun on every change instead.
-func (e *Engine) depend(s *sub) {
-	tables, all := e.tablesRead(s.query, s.args)
-	e.mu.Lock()
-	s.tables, s.all = tables, all
-	e.mu.Unlock()
+// Reads is what a live function read while it ran: tables, and the keys it
+// named.
+type Reads struct {
+	mu     sync.Mutex
+	tables map[string]bool
+	keys   map[string]bool
+	all    bool // read something the engine cannot track, so every change calls it again
 }
 
-func (e *Engine) tablesRead(query string, args []any) (map[string]bool, bool) {
-	rows, err := e.reader.Query("EXPLAIN "+query, args...)
+type readsKey struct{}
+
+func newReads() *Reads { return &Reads{tables: map[string]bool{}, keys: map[string]bool{}} }
+
+func readsOf(ctx context.Context) *Reads {
+	r, _ := ctx.Value(readsKey{}).(*Reads)
+	return r
+}
+
+func (r *Reads) reads(tables map[string]bool) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.all {
+		return true
+	}
+	for t := range r.tables {
+		if tables[t] {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Reads) watches(keys map[string]bool) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k := range r.keys {
+		if keys[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// Watch records that the live function running in ctx depends on keys:
+// Changed with one of them calls it again. Outside a live function it does
+// nothing.
+func Watch(ctx context.Context, keys ...string) {
+	r := readsOf(ctx)
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	for _, k := range keys {
+		r.keys[k] = true
+	}
+	r.mu.Unlock()
+}
+
+// Query runs a SELECT on db and returns each row as a JSON object, keyed by
+// column name in the order the query gives them. In a live function, it
+// records the tables the query reads, so a write to one calls the function
+// again.
+func Query(ctx context.Context, db *sql.DB, query string, args []any) ([]json.RawMessage, error) {
+	if r := readsOf(ctx); r != nil {
+		tables, all := tablesRead(ctx, db, query, args)
+		r.mu.Lock()
+		for t := range tables {
+			r.tables[t] = true
+		}
+		r.all = r.all || all
+		r.mu.Unlock()
+	}
+	return rowsJSON(ctx, db, query, args)
+}
+
+// tablesRead finds which tables a query reads. EXPLAIN lists the b-trees a
+// statement opens by root page; sqlite_schema maps a root page to its
+// table, and an index's to the table it indexes. This sees through joins,
+// views, and subqueries. A query that opens something it cannot name, such
+// as a virtual table, counts as reading everything.
+func tablesRead(ctx context.Context, db *sql.DB, query string, args []any) (map[string]bool, bool) {
+	rows, err := db.QueryContext(ctx, "EXPLAIN "+query, args...)
 	if err != nil {
 		// The query itself will fail and report why; until it is fixed, any
 		// change might be the one that fixes it.
@@ -46,9 +124,8 @@ func (e *Engine) tablesRead(query string, args []any) (map[string]bool, bool) {
 	if rows.Err() != nil {
 		return nil, true
 	}
-
 	byPage := map[int64]string{}
-	schema, err := e.reader.Query("SELECT rootpage, tbl_name FROM sqlite_schema WHERE rootpage > 0")
+	schema, err := db.QueryContext(ctx, "SELECT rootpage, tbl_name FROM sqlite_schema WHERE rootpage > 0")
 	if err != nil {
 		return nil, true
 	}
@@ -72,10 +149,8 @@ func (e *Engine) tablesRead(query string, args []any) (map[string]bool, bool) {
 	return tables, false
 }
 
-// run runs a query and returns each row as a JSON object, keyed by column
-// name in the order the query gives them.
-func (e *Engine) run(query string, args []any) ([]string, error) {
-	rows, err := e.reader.Query(query, args...)
+func rowsJSON(ctx context.Context, db *sql.DB, query string, args []any) ([]json.RawMessage, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,13 +169,12 @@ func (e *Engine) run(query string, args []any) ([]string, error) {
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	out := []string{}
-	var b bytes.Buffer
+	out := []json.RawMessage{}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
 		}
-		b.Reset()
+		var b bytes.Buffer
 		b.WriteByte('{')
 		for i, v := range vals {
 			if i > 0 {
@@ -115,26 +189,12 @@ func (e *Engine) run(query string, args []any) ([]string, error) {
 			b.Write(enc)
 		}
 		b.WriteByte('}')
-		out = append(out, b.String())
+		out = append(out, b.Bytes())
 	}
 	return out, rows.Err()
 }
 
-// diff finds the one splice that turns old into new: the rows between the
-// longest common prefix and the longest common suffix. An append, an insert,
-// a delete, or an edit of one row is exactly that row. Changes far apart send
-// everything between them, which is still correct.
-func diff(old, new []string) (start, del int, ins []string, changed bool) {
-	for start < len(old) && start < len(new) && old[start] == new[start] {
-		start++
-	}
-	oldEnd, newEnd := len(old), len(new)
-	for oldEnd > start && newEnd > start && old[oldEnd-1] == new[newEnd-1] {
-		oldEnd--
-		newEnd--
-	}
-	if oldEnd == start && newEnd == start {
-		return 0, 0, nil, false
-	}
-	return start, oldEnd - start, new[start:newEnd], true
+func isNilSlice(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Slice && rv.IsNil()
 }
