@@ -17,7 +17,11 @@ import (
 	// compiled without cgo.
 	_ "modernc.org/sqlite"
 
+	"bytes"
+	"context"
+	"encoding/json"
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
+	"github.com/michaelckearney/monorepo/framework/internal/live"
 	"github.com/michaelckearney/monorepo/framework/internal/migrate"
 	"github.com/michaelckearney/monorepo/framework/internal/unpack"
 )
@@ -41,6 +45,13 @@ func DataDir() string {
 		panic("desktop.DataDir: " + err.Error())
 	}
 	return dir
+}
+
+// UseDataDir makes dir the app's data folder, for a command of the app's
+// own that keeps its data somewhere else, such as a server's. Call it
+// before anything asks for DataDir or DB.
+func UseDataDir(dir string) {
+	os.Setenv(appstate.EnvData, dir)
 }
 
 var dataDir = sync.OnceValues(func() (string, error) {
@@ -287,3 +298,41 @@ func open(path string, ms []migrate.Migration) (*sql.DB, error) {
 	}
 	return db, nil
 }
+
+// Row is a row as Query gives it when it has no type of its own: its
+// columns, by name.
+type Row = map[string]any
+
+// Query runs a SELECT on db and returns its rows, each as a T whose fields
+// the columns fill by their JSON names: a struct, or Row. A BLOB arrives
+// as a []byte field, or base64 in a Row.
+//
+// In a live function, the method a page watches with useLive, Query
+// records the tables it read: a write to one of them calls the function
+// again, and the page gets the new result. Read the database through it
+// there, not db directly, or the page goes stale.
+func Query[T any](ctx context.Context, db *sql.DB, query string, args ...any) ([]T, error) {
+	rows, err := live.Query(ctx, db, query, args)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]T, len(rows))
+	for i, r := range rows {
+		d := json.NewDecoder(bytes.NewReader(r))
+		d.UseNumber()
+		if err := d.Decode(&out[i]); err != nil {
+			return nil, fmt.Errorf("row %d: %w", i+1, err)
+		}
+	}
+	return out, nil
+}
+
+// Watch says the live function running in ctx depends on keys, for what
+// it reads from outside the database, such as a service's own state:
+// Changed with one of them calls it again. Outside a live function it
+// does nothing.
+func Watch(ctx context.Context, keys ...string) { live.Watch(ctx, keys...) }
+
+// Changed calls again every live function watching one of keys, and sends
+// each page its new result.
+func Changed(keys ...string) { live.Changed(keys...) }

@@ -68,7 +68,7 @@ func Services() []desktop.Service {
 
 ```ts
 import { Notes } from "@backend";
-import { useQuery, sql } from "@desktop";
+import { useLive } from "@desktop";
 ```
 
 What is new:

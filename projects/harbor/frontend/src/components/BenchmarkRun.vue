@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from "vue";
-import { sql, useQuery } from "@desktop";
+import { useLive } from "@desktop";
 import { Benchmarks } from "@backend";
 import { Button } from "@ui/components/button";
 import {
@@ -24,18 +24,16 @@ import BenchmarkGrade from "./BenchmarkGrade.vue";
 // so far, which its run copies here as they change.
 const props = defineProps<{ run: Run }>();
 
-const trials = useQuery<TrialRow>(
-  () => sql`SELECT id, scenario, model, n, status, score, seconds, input_tokens, output_tokens, error, started_at
-    FROM benchmark_trials WHERE run_id = ${props.run.id} ORDER BY id`,
-);
+const trials = useLive<TrialRow[]>(() => Benchmarks.Trials(props.run.id), []);
 const summaries = computed(() => summarise(trials.value));
 const repeats = computed(() => summaries.value.some((s) => s.trials > 1));
 const finished = computed(() => trials.value.filter((t) => !["waiting", "running"].includes(t.status)).length);
 
 const chosen = ref<number | null>(null);
 const wide = ref(false);
-const picked = useQuery<{ result: string | null; transcript: string | null }>(() =>
-  chosen.value === null ? null : sql`SELECT result, transcript FROM benchmark_trials WHERE id = ${chosen.value}`,
+const picked = useLive<{ result: string | null; transcript: string | null }[]>(
+  () => (chosen.value === null ? null : Benchmarks.Trial(chosen.value)),
+  [],
 );
 const trial = computed(() => trials.value.find((t) => t.id === chosen.value));
 const result = computed(() => (picked.value[0]?.result ? (JSON.parse(picked.value[0].result) as Result) : null));

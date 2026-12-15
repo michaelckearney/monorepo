@@ -15,7 +15,16 @@ vi.mock("@backend", () => ({
     RunPlan: vi.fn(async () => ({ command: "run" })),
   },
 }));
-vi.mock("@desktop", () => ({ hasFeature: vi.fn(async () => true), feature: vi.fn() }));
+vi.mock("@desktop", async () => {
+  const { shallowRef } = await import("vue");
+  // A live function's first result, as the server would send it.
+  const useLive = (fn: () => PromiseLike<unknown> | null, initial: unknown) => {
+    const r = shallowRef(initial);
+    void fn()?.then((v) => (r.value = v));
+    return r;
+  };
+  return { hasFeature: vi.fn(async () => true), feature: vi.fn(), useLive };
+});
 
 const task = (): Task => ({ id: "item-91", kind: "item", band: "waiting", title: "t", num: 91, pr: 92, branch: "b", projects: ["harbor"] }) as Task;
 const projects = (): Project[] => [{ name: "harbor", modes: ["prod", "dev"], released: true }];

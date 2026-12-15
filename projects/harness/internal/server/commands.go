@@ -345,6 +345,7 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	sess.mu.Lock()
 	i := len(sess.Record.Calls)
 	sess.Record.Calls = append(sess.Record.Calls, [2]string{name, arg + " …"})
+	s.changed()
 	sess.mu.Unlock()
 	s.db.saveSession(sess.Record)
 

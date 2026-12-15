@@ -1,6 +1,8 @@
 package fixture
 
 import (
+	desktop "github.com/michaelckearney/monorepo/framework"
+
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -15,7 +17,7 @@ func TestStory(t *testing.T) {
 	if exec.Command("docker", "info").Run() != nil {
 		t.Skip("needs docker")
 	}
-	f, err := Start(t.TempDir(), os.Stderr)
+	f, err := Start(t.TempDir(), desktop.TestDB(t), os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

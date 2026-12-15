@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { Play, Square, X } from "lucide-vue-next";
 import { Harness } from "@backend";
+import { useLive } from "@desktop";
 import { feature, hasFeature } from "@desktop";
 import type { Item, Project, Task } from "@/types";
 import IconButton from "@ui/components/IconButton.vue";
@@ -24,35 +25,10 @@ const shown = computed(() => {
   return tab.value === "logs" && !run.value ? "issue" : tab.value;
 });
 
-// The item's issue and pull request, as the platforms have them now, read
-// through the harness while the item is open.
-const item = ref<Item | null>(null);
+// The item's issue and pull request, as the platforms have them now: the
+// harness tells the page whenever it hears of a change to the item.
 const itemError = ref("");
-let itemTimer: ReturnType<typeof setInterval> | undefined;
-async function loadItem(n: number) {
-  try {
-    const it = await Harness.Item(n);
-    if (props.task.num === n) {
-      item.value = it;
-      itemError.value = "";
-    }
-  } catch (e) {
-    if (props.task.num === n) itemError.value = String(e instanceof Error ? e.message : e);
-  }
-}
-watch(
-  () => (isItem.value ? props.task.num : 0),
-  (n) => {
-    clearInterval(itemTimer);
-    item.value = null;
-    itemError.value = "";
-    if (!n) return;
-    void loadItem(n);
-    // Each load reads the issue and PR from GitHub, so not too often.
-    itemTimer = setInterval(() => loadItem(n), 30_000);
-  },
-  { immediate: true },
-);
+const item = useLive<Item | null>(() => (isItem.value && props.task.num ? Harness.Item(props.task.num) : null), null, itemError);
 const pr = computed(() => item.value?.pr ?? null);
 
 // The prompt the implementer would get on the item's next turn, with
@@ -146,7 +122,6 @@ watch(
 );
 onUnmounted(() => {
   clearInterval(timer);
-  clearInterval(itemTimer);
 });
 
 // Which history entries are open, by index: a session's record, its prompt

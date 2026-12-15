@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { Plug, Plus } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
+import { useLive } from "@desktop";
+import { Views } from "@backend";
 import { Button } from "@ui/components/button";
 import { open } from "../navigation";
 import { signIn, signingIn, signInProblem, useServices } from "../services";
@@ -10,12 +11,7 @@ import ServiceIcon from "./ServiceIcon.vue";
 
 // Every service: the sites Harbor works with for you.
 const { services } = useServices();
-const details = useQuery<{ name: string; tools: number; description: string }>(
-  () => sql`
-    SELECT name, json_array_length(manifest, '$.tools') AS tools,
-      coalesce(json_extract(manifest, '$.description'), '') AS description
-    FROM services`,
-);
+const details = useLive<{ name: string; tools: number; description: string }[]>(() => Views.ServiceDetails(), []);
 const rows = computed(() =>
   services.value.map((s) => ({
     ...s,

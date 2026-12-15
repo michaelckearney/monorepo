@@ -30,6 +30,7 @@ func (h *Harness) builtin() (*builtin.Platform, error) {
 
 // Channels are the built-in messaging's channels.
 func (h *Harness) Channels(ctx context.Context) ([]string, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return nil, err
@@ -39,6 +40,7 @@ func (h *Harness) Channels(ctx context.Context) ([]string, error) {
 
 // Channel is a channel's threads, by their first messages.
 func (h *Harness) Channel(ctx context.Context, channel string) ([]builtin.Message, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return nil, err
@@ -48,6 +50,7 @@ func (h *Harness) Channel(ctx context.Context, channel string) ([]builtin.Messag
 
 // Thread is a thread's messages.
 func (h *Harness) Thread(ctx context.Context, channel, thread string) ([]builtin.Message, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return nil, err
@@ -91,6 +94,7 @@ func (h *Harness) CardFile(ctx context.Context, id int64) (string, error) {
 // Issues are the issues or PRs a search finds, in GitHub's words, such as
 // is:issue is:open.
 func (h *Harness) Issues(ctx context.Context, query string) ([]builtin.Summary, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return nil, err
@@ -100,6 +104,7 @@ func (h *Harness) Issues(ctx context.Context, query string) ([]builtin.Summary, 
 
 // Issue is an issue or PR with its conversation.
 func (h *Harness) Issue(ctx context.Context, n int) (builtin.Detail, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return builtin.Detail{}, err
@@ -171,6 +176,7 @@ type Repository struct {
 }
 
 func (h *Harness) Repository(ctx context.Context) (Repository, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return Repository{}, err
@@ -226,6 +232,7 @@ func (h *Harness) File(ctx context.Context, ref, file string) (File, error) {
 
 // Commits are the newest commits on a branch.
 func (h *Harness) Commits(ctx context.Context, ref string) ([]builtin.Commit, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return nil, err
@@ -244,6 +251,7 @@ func (h *Harness) Diff(ctx context.Context, sha string) ([]platform.PRFile, erro
 
 // Runs are CI's newest runs.
 func (h *Harness) Runs(ctx context.Context) ([]builtin.Run, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return nil, err
@@ -253,6 +261,7 @@ func (h *Harness) Runs(ctx context.Context) ([]builtin.Run, error) {
 
 // RunLog is what a CI run printed, so far.
 func (h *Harness) RunLog(ctx context.Context, id int64) (string, error) {
+	desktop.Watch(ctx, builtin.Key)
 	p, err := h.builtin()
 	if err != nil {
 		return "", err

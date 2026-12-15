@@ -265,3 +265,14 @@ func running() *Server {
 	defer currentMu.Unlock()
 	return current
 }
+
+// CallByID calls a method of the running server's services by its ID, with
+// its arguments as JSON, as a page's call does: what a live function's
+// watch calls each time.
+func CallByID(ctx context.Context, id uint32, args []json.RawMessage) (any, error) {
+	cur := running()
+	if cur == nil {
+		return nil, errors.New("the server is not running")
+	}
+	return cur.methods.call(ctx, id, "", args)
+}

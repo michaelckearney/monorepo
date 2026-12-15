@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { Button } from "@ui/components/button";
 import { computed, onMounted, ref, watch } from "vue";
-import { sql, useQuery } from "@desktop";
-import { Documents } from "@backend";
+import { useLive } from "@desktop";
+import { Documents, Views } from "@backend";
 import { close, open, type Kind } from "../navigation";
 import CodeEditor from "./CodeEditor.vue";
 import { Input } from "@ui/components/input";
@@ -19,14 +19,10 @@ const problems = ref<string[]>([]);
 const saving = ref(false);
 
 // Read the saved file once. Live updates would replace what is being typed.
-const saved = useQuery<{ name: string; source: string }>(() => {
-  if (props.id === 0 || loaded.value) {
-    return null;
-  }
-  return props.kind === "service"
-    ? sql`SELECT name, source FROM services WHERE id = ${props.id}`
-    : sql`SELECT name, source FROM dashboards WHERE id = ${props.id}`;
-});
+const saved = useLive<{ name: string; source: string }[]>(
+  () => (props.id === 0 || loaded.value ? null : Views.Source(props.kind, props.id)),
+  [],
+);
 watch(
   saved,
   (rows) => {

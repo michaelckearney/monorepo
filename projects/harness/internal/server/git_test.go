@@ -1,6 +1,8 @@
 package server
 
 import (
+	desktop "github.com/michaelckearney/monorepo/framework"
+
 	"context"
 	"os"
 	"os/exec"
@@ -44,10 +46,7 @@ func newRace(t *testing.T) *race {
 	run(t, work, "git", "push", "--quiet", "origin", "HEAD:main")
 	storage := filepath.Join(dir, "storage")
 	os.MkdirAll(storage, 0o755)
-	db, err := openStore(filepath.Join(storage, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := &store{db: desktop.TestDB(t), changed: func() {}}
 	s := &Server{host: &config.Host{Storage: storage}, git: localGit{url: remote}, db: db, wake: make(chan struct{}, 1)}
 	ctx := context.Background()
 	if err := s.mirror(ctx); err != nil {

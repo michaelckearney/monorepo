@@ -54,7 +54,9 @@ func (l *local) start() error {
 	if l.run != nil {
 		return nil
 	}
-	r, err := server.Start(context.Background(), l.dir)
+	// The page's Setup and State change with it.
+	defer desktop.Changed(server.StateKey)
+	r, err := server.Start(context.Background(), l.dir, desktop.DB())
 	if err == nil {
 		err = r.InstallClient(context.Background())
 		if err != nil {

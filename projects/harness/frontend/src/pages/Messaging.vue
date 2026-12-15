@@ -12,19 +12,18 @@ import Markdown from "@ui/components/Markdown.vue";
 import Card from "@/components/Card.vue";
 import { image, when } from "@/assets";
 import { go, href } from "@/router";
-import { usePoll } from "@/poll";
+import { useLive } from "@desktop";
 
 const props = defineProps<{ parts: string[] }>();
 const channel = computed(() => props.parts[0] ?? "general");
 const thread = computed(() => props.parts[1] ?? "");
 
-const channels = usePoll(() => Harness.Channels(), [] as string[], 3000);
-const threads = usePoll(() => Harness.Channel(channel.value), [], 1500);
-const messages = usePoll(() => (thread.value ? Harness.Thread(channel.value, thread.value) : Promise.resolve([])), [], 1500);
-watch(channel, () => threads.reload());
-watch(thread, () => messages.reload());
-const list = computed(() => threads.value.value ?? []);
-const open = computed(() => messages.value.value ?? []);
+type Message = NonNullable<Awaited<ReturnType<typeof Harness.Channel>>>[number];
+const channels = useLive<string[]>(() => Harness.Channels(), []);
+const threads = useLive<Message[]>(() => Harness.Channel(channel.value), []);
+const messages = useLive<Message[]>(() => (thread.value ? Harness.Thread(channel.value, thread.value) : null), []);
+const list = computed(() => threads.value ?? []);
+const open = computed(() => messages.value ?? []);
 
 const draft = ref("");
 const reply = ref("");
@@ -37,10 +36,8 @@ async function send(text: string, inThread: string) {
     const t = await Harness.Send(channel.value, inThread, text);
     if (inThread) {
       reply.value = "";
-      await messages.reload();
     } else {
       draft.value = "";
-      await threads.reload();
       go("messaging", channel.value, t);
     }
   } catch (e) {
@@ -63,7 +60,7 @@ const who = (u: string) => (u === "you" ? "You" : u === "harness" ? "Harness" : 
   <div class="msg">
     <nav class="chans" aria-label="Channels">
       <div class="colh">Channels</div>
-      <a v-for="c in channels.value.value" :key="c" :href="href('messaging', c)" :class="{ on: c === channel }"><Hash :size="14" />{{ c }}</a>
+      <a v-for="c in channels" :key="c" :href="href('messaging', c)" :class="{ on: c === channel }"><Hash :size="14" />{{ c }}</a>
     </nav>
 
     <section class="threads">

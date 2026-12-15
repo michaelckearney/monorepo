@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onErrorCaptured, onUnmounted, provide, ref, shallowRef, watch, type Component } from "vue";
 import { MessageSquare, Pencil, RefreshCw } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
-import { Documents } from "@backend";
+import { useLive } from "@desktop";
+import { Documents, Views } from "@backend";
 import { Button } from "@ui/components/button";
 import { harbor, type SignInNeeded } from "../dashboards";
 import { viewKey } from "../kit/grid";
@@ -17,9 +17,7 @@ const props = defineProps<{ id: number }>();
 
 // updated_at changes on every save, including the agent's, so the
 // dashboard is compiled again and shown as it is now.
-const rows = useQuery<{ name: string; updated_at: string }>(
-  () => sql`SELECT name, updated_at FROM dashboards WHERE id = ${props.id}`,
-);
+const rows = useLive<{ name: string; updated_at: string }[]>(() => Views.Dashboard(props.id), []);
 
 const view = shallowRef<Component | null>(null);
 // What the dashboard scrolls in: its Grids fit their rows to it.
