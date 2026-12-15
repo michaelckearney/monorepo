@@ -63,6 +63,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if left, resets, ok := rt.Usage(resp.Header); ok {
 		s.usage[name], s.resets[name] = left, resets
+		s.changed()
 	}
 	sess.mu.Lock()
 	sess.Record.Provider++
@@ -148,6 +149,7 @@ func (s *Server) readUsage(ctx context.Context) {
 			s.mu.Lock()
 			changed = changed || s.usage[name] != left
 			s.usage[name], s.resets[name] = left, resets
+			s.changed()
 			s.mu.Unlock()
 		}
 	}

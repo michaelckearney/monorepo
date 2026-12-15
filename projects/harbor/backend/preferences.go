@@ -6,8 +6,8 @@ import (
 	"fmt"
 )
 
-// Preferences are where you left Harbor's window. The frontend reads them
-// from settings with live queries. Your themes are the desktop app's: the
+// Preferences are where you left Harbor's window: the dashboard you opened
+// last. Your themes are the desktop app's: the
 // ones Harbor kept before are handed over (OldThemes, ForgetThemes).
 type Preferences struct {
 	db *sql.DB
@@ -85,20 +85,3 @@ func (p *Preferences) get(key string) string {
 // OpenedDashboard remembers the dashboard you opened, which the window
 // opens to next time.
 func (p *Preferences) OpenedDashboard(id int64) error { return p.set("last_dashboard", fmt.Sprint(id)) }
-
-// SetPanel sets how wide a side panel of the window is, in pixels, and
-// whether it is collapsed to a strip, which keeps its width for when it opens
-// again. The panels are the sidebar and the agent.
-func (p *Preferences) SetPanel(side string, width int, collapsed bool) error {
-	if side != "sidebar" && side != "agent" {
-		return fmt.Errorf("the panels are the sidebar and the agent, not %q", side)
-	}
-	if width <= 0 {
-		return fmt.Errorf("a panel is wider than %d pixels", width)
-	}
-	value, err := json.Marshal(map[string]any{"width": width, "collapsed": collapsed})
-	if err != nil {
-		return err
-	}
-	return p.set(side+"_panel", string(value))
-}

@@ -8,7 +8,6 @@ import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 
 defineProps<{ problem: string }>();
-const emit = defineEmits<{ done: [] }>();
 
 const how = ref<"new" | "bring">("new");
 const name = ref("");
@@ -21,7 +20,6 @@ async function create() {
   error.value = "";
   try {
     await Harness.Create(name.value, how.value === "bring" ? source.value : "");
-    emit("done");
   } catch (e) {
     error.value = String(e instanceof Error ? e.message : e);
   } finally {

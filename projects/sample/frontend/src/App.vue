@@ -1,36 +1,31 @@
 <script setup lang="ts">
 // The sample's one screen: a to-do list.
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { X } from "lucide-vue-next";
 import { Todos } from "@backend";
+import { useLive } from "@desktop";
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
 import { Input } from "@ui/components/input";
-import Settings from "@ui/components/Settings.vue";
+import Frame from "@ui/components/Frame.vue";
 
 type Item = { id: number; text: string; done: boolean };
 
-const items = ref<Item[]>([]);
+// The list, kept current by the server.
+const items = useLive<readonly Item[]>(() => Todos.List(), []);
 const text = ref("");
 const left = computed(() => items.value.filter((item) => !item.done).length);
 
-onMounted(async () => {
-  items.value = (await Todos.List()) ?? [];
-});
-
 async function add() {
-  items.value = (await Todos.Add(text.value)) ?? [];
+  await Todos.Add(text.value);
   text.value = "";
 }
-async function toggle(id: number) {
-  items.value = (await Todos.Toggle(id)) ?? [];
-}
-async function remove(id: number) {
-  items.value = (await Todos.Remove(id)) ?? [];
-}
+const toggle = (id: number) => Todos.Toggle(id);
+const remove = (id: number) => Todos.Remove(id);
 </script>
 
 <template>
+  <Frame>
   <main class="page">
     <div class="heading">
       <h1>To-do</h1>
@@ -53,7 +48,7 @@ async function remove(id: number) {
       </li>
     </ul>
   </main>
-  <Settings />
+  </Frame>
 </template>
 
 <style scoped>

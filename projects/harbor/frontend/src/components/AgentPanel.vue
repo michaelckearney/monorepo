@@ -1,28 +1,23 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { MessageSquare, Plus } from "lucide-vue-next";
-import { sql, useQuery } from "@desktop";
-import { Chats } from "@backend";
-import { chat, defaultPanels, openChat, place, setPanel, sidePanels } from "../navigation";
+import { useLive } from "@desktop";
+import { Chats, Views } from "@backend";
+import { chat, defaultPanels, openChat, place } from "../navigation";
 import ChatPage from "./ChatPage.vue";
 import DeleteButton from "@ui/components/DeleteButton.vue";
 import IconButton from "@ui/components/IconButton.vue";
 import SidePanel from "@ui/components/SidePanel.vue";
 
 // The agent, beside whatever you are looking at, which it is told about.
-const panels = sidePanels();
-const chats = useQuery<{ title: string }>(() => (chat.value ? sql`SELECT title FROM chats WHERE id = ${chat.value}` : null));
+const chats = useLive<{ title: string }[]>(() => (chat.value ? Views.Chat(chat.value) : null), []);
 
 const at = computed(() => {
   const p = place.value;
   return p && "id" in p && p.id !== 0 ? p : null;
 });
-const dashboard = useQuery<{ name: string }>(() =>
-  at.value?.kind === "dashboard" ? sql`SELECT name FROM dashboards WHERE id = ${at.value.id}` : null,
-);
-const service = useQuery<{ name: string }>(() =>
-  at.value?.kind === "service" ? sql`SELECT name FROM services WHERE id = ${at.value.id}` : null,
-);
+const dashboard = useLive<{ name: string }[]>(() => (at.value?.kind === "dashboard" ? Views.Dashboard(at.value.id) : null), []);
+const service = useLive<{ name: string }[]>(() => (at.value?.kind === "service" ? Views.Service(at.value.id) : null), []);
 
 /** What you are looking at, in the words the agent is told. */
 const looking = computed(() => {
@@ -48,8 +43,8 @@ async function remove() {
 <template>
   <SidePanel
     side="right"
-    :panel="panels.agent"
-    :other="panels.sidebar"
+    name="agent"
+    other="sidebar"
     :initial="defaultPanels.agent"
     element="aside"
     landmark="Agent panel"
@@ -57,7 +52,6 @@ async function remove() {
     :icon="MessageSquare"
     :minimum="300"
     shortcut="j"
-    @save="(p) => setPanel('agent', p)"
   >
     <template #title>{{ chats[0]?.title || "New chat" }}</template>
     <template #actions>

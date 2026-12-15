@@ -10,10 +10,8 @@ const rows = await vi.hoisted(async () => {
   const { ref } = await import("vue");
   return ref<Record<string, unknown>[]>([]);
 });
-vi.mock("@desktop", () => ({
-  sql: (strings: TemplateStringsArray, ...args: unknown[]) => ({ text: strings.join("?"), args }),
-  useQuery: () => rows,
-}));
+vi.mock("@desktop", () => ({ useLive: () => rows }));
+vi.mock("@backend", () => ({ Views: { Icons: () => null } }));
 
 describe("a service's origin", () => {
   // backend/favicon/origin_test.go checks Origin against this same table.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A list in Settings, of SettingsRows.
+// A list in an app's own section of Settings, of SettingsRows.
 </script>
 
 <template>
