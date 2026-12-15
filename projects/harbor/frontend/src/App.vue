@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, watch } from "vue";
 import { useLive } from "@desktop";
 import { Views } from "@backend";
-import { devView, open, place } from "./navigation";
+import { close, devView, open, place } from "./navigation";
 import { handOverThemes } from "./themes";
 import Sidebar from "./components/Sidebar.vue";
 import AgentPanel from "./components/AgentPanel.vue";
@@ -71,6 +71,14 @@ watch(
   },
   { immediate: true },
 );
+// A dashboard deleted while it shows, here or by the agent, leaves the
+// window to show another.
+watch(dashboards, (now, before) => {
+  const p = place.value;
+  if (p?.kind === "dashboard" && before.some((d) => d.id === p.id) && !now.some((d) => d.id === p.id)) {
+    close();
+  }
+});
 </script>
 
 <template>

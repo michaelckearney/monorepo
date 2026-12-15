@@ -135,7 +135,7 @@ async function remove() {
         </Button>
       </div>
       <section v-else-if="view" class="dashboard" aria-label="Dashboard">
-        <component :is="view" :key="rows[0].updated_at" />
+        <component :is="view" :key="`${rows[0].updated_at}/${dashboard.version.value}`" />
       </section>
     </div>
   </template>
