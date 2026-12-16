@@ -950,6 +950,43 @@ code are its own, and desktop's messages, such as a compile error, go to
 stderr. A signal sent to desktop, such as a harness stopping the command, is
 passed on to it.
 
+## `harness site`
+
+Builds the repository's website, run in the site project, `projects/site`:
+a front page from its `index.md`, and a page for each product, a project
+with a `site/` folder, from that folder's Markdown. CI publishes it to
+GitHub Pages after each push to main, once the releases are made.
+
+```
+projects/harbor/site/
+├── index.md         # Harbor, then a paragraph on what it is, then the rest
+└── docs/install.md  # a page of its own, # and its title first
+```
+
+- **The front page** is the site project's `index.md`, its heading the
+  site's name, with a card for each product: its name, its icon, and the
+  first paragraph of its `index.md`.
+- **A product's page** is its `index.md`, with its download buttons after
+  the first paragraph: the desktop app of its default mode for each
+  platform, from its latest release, `<project>/v<version>`. Before its
+  first release it says so. Its other pages are listed beside it: first
+  those `index.md` links to, in that order, then the rest by name.
+- **Links:** `[the latest release](release:)` is the product's latest
+  release on GitHub. A link to another page names its `.md` file, as
+  `[Install](docs/install.md)`. A picture or file in `site/` is copied as
+  it is. A link to something not in `site/` is an error.
+- **Screenshots:** `![Settings](gallery:TestSettings_mcp)` is the picture
+  `harness test -e2e` takes of that test in the product's default mode,
+  `.desktop/gallery/<mode>/TestSettings_mcp.png`, so it stays current.
+- **The look** is the apps' default theme, light or dark as the reader's
+  system is.
+
+`harness site` writes it to `out/`, or `-out <folder>`, with the releases
+read from GitHub (`GITHUB_REPOSITORY` or git's origin, and `GITHUB_TOKEN`
+if set), and the screenshots from each product's gallery. `harness site
+-check` builds it only to find what is wrong with a page, without the
+releases or the galleries: a screenshot then needs only its test.
+
 ## Releasing
 
 `harness release` releases each project on its own, tagged
@@ -979,6 +1016,7 @@ internal/branches/   lists branches and pull requests, and checks them out
 internal/sidecar/    the control API's page, for a browser
 internal/build/      `harness build`: every mode, for every platform
 internal/pack/       the release assets of a build
+internal/site/       `harness site`: the website, from each product's site/
 internal/gitversion/ the version from the last tag and the pull request titles since
 internal/icon/       the app's icon as an .icns and as Windows resources
 internal/cli/        `harness cli`: builds cli/ and runs it
