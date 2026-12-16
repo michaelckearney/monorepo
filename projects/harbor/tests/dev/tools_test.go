@@ -57,6 +57,16 @@ func saveService(t *testing.T, page playwright.Page, name, title, url, login str
 	e2e.Expect(t, heading(page, title)).ToBeVisible()
 }
 
+// oneRunPerTool checks a tool's row on the current page shows exactly one Run
+// button, open or closed: opening a tool's input moves its Run beside the
+// input rather than adding a second one. The Run button's accessible name is
+// "Run <tool>", so it is matched by the word it shows, not its role name.
+func oneRunPerTool(t *testing.T, page playwright.Page, tool string) {
+	t.Helper()
+	row := page.GetByRole("main").GetByRole("listitem").Filter(playwright.LocatorFilterOptions{HasText: tool})
+	e2e.Expect(t, row.Locator("button", playwright.LocatorLocatorOptions{HasText: "Run"})).ToHaveCount(1)
+}
+
 func TestRunsAToolInTheBrowser(t *testing.T) {
 	srv := shop(t)
 	page := e2e.Open(t)
@@ -73,6 +83,8 @@ func TestRunsAToolInTheBrowser(t *testing.T) {
 	e2e.Do(t, form.GetByLabel("Input for stock").Fill(`{}`))
 	e2e.Do(t, form.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Run", Exact: playwright.Bool(true)}).Click())
 	e2e.Expect(t, form.GetByRole("alert")).ToContainText("does not match stock's inputSchema")
+	// One Run per tool, even with its input open.
+	oneRunPerTool(t, page, "stock")
 }
 
 func TestASignedOutServiceSaysSo(t *testing.T) {
@@ -94,6 +106,8 @@ func TestASignedOutServiceSaysSo(t *testing.T) {
 	e2e.Do(t, view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Cancel"}).Click())
 	e2e.Expect(t, view).Not().ToBeVisible()
 	e2e.Expect(t, form.GetByRole("alert")).ToContainText("sign in to Locked shop first")
+	// One Run per tool, even while the run waits on a sign-in.
+	oneRunPerTool(t, page, "stock")
 }
 
 func TestSignsInThroughTheLiveViewPanel(t *testing.T) {
