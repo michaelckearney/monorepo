@@ -18,6 +18,8 @@ projects/harness/       the harness: cli/, internal/, backend/, frontend/, fixtu
 projects/harbor/        Harbor: services, dashboards, and its own agent
 projects/sample/        a small to-do app, for trying out the bots and the framework;
                         never released
+projects/site/          the website, on GitHub Pages: its front page; each product's
+                        pages are in its own site/ folder
 AGENTS.md               the rules for agents, here and in each project and the framework;
                         each CLAUDE.md links to its folder's
 ```

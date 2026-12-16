@@ -111,7 +111,7 @@ func Run(ctx context.Context, dir, version string, one *One) ([]string, error) {
 	if err := steps.ViteShellBuild(ctx, p, paths); err != nil {
 		return nil, err
 	}
-	releases := releasesRepo(ctx, root)
+	releases := ReleasesRepo(ctx, root)
 	modes, platforms := p.Config.ModeNames(), project.Platforms
 	if one != nil {
 		if one.Mode == "" {
@@ -204,11 +204,11 @@ func Run(ctx context.Context, dir, version string, one *One) ([]string, error) {
 	return targets, nil
 }
 
-// releasesRepo is the GitHub repository the app's releases are in, such as
+// ReleasesRepo is the GitHub repository the app's releases are in, such as
 // owner/monorepo, which the desktop app looks in for a newer version of
 // itself: GITHUB_REPOSITORY, as CI sets it, or else where git's origin
 // points. With neither, the app never looks.
-func releasesRepo(ctx context.Context, root string) string {
+func ReleasesRepo(ctx context.Context, root string) string {
 	if r := os.Getenv("GITHUB_REPOSITORY"); r != "" {
 		return r
 	}

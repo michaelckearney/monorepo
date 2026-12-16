@@ -1,0 +1,3 @@
+#!/bin/sh
+# harness tool test: builds the website to find what is wrong with its pages: a broken link, a page with no heading, a screenshot of a test that doesn't exist. It takes no options; -lint, -unit and -e2e are all this.
+cd "$(dirname "$0")/../.." && HARNESS_PROJECT="$PWD" exec go -C ../../framework run ./cmd/desktop site -check
