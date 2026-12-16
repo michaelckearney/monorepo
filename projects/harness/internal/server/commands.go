@@ -511,7 +511,7 @@ func (s *Server) comment(ctx context.Context, sess *Session, c Call) (result, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess.Touched[it.Issue] = true
-	s.log(entry{Actor: actor(bot), Platform: "issues", Item: it.Issue, Text: "commented: " + firstLine(text), Link: it.IssueURL})
+	s.log(entry{Actor: actor(bot), Platform: "issues", Item: it.Issue, Text: "commented: " + text, Link: it.IssueURL})
 	if bot != "implementer" {
 		s.queue(&Task{Bot: "implementer", Item: it, Reason: fmt.Sprintf("the %s commented: %s", bot, text), Now: "reading the " + bot + "'s comment"})
 	}

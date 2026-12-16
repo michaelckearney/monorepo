@@ -448,8 +448,6 @@ func (s *Server) slackWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func now() string { return time.Now().Format("15:04") }
-
 // log writes one entry to the audit log. Called with the lock held.
 func (s *Server) log(e entry) {
 	s.db.audit(e)

@@ -59,8 +59,8 @@ type Task struct {
 	Why     string // why a queued task waits
 	Seq     int
 	Now     string
-	Start   string
-	Attempt int // sessions that failed, for retries
+	Start   string // RFC 3339
+	Attempt int    // sessions that failed, for retries
 	// Discovery: the task this scan looks for.
 	Scan string
 	// Chat, writing the daily digest: what it is about, the plain list
@@ -159,8 +159,9 @@ func (s *Server) handle(e platform.Event) {
 	defer s.mu.Unlock()
 	switch e.Kind {
 	case platform.MessageCreated:
-		s.log(entry{Actor: "you", Platform: "messaging", Text: e.Text, Link: e.Link})
 		th := &Thread{Channel: e.Channel, TS: e.Thread, User: e.User, Text: e.Text, Link: s.msg.Permalink(e.Channel, e.Thread)}
+		// The thread's link, so an item it leads to shows its messages.
+		s.log(entry{Actor: "you", Platform: "messaging", Text: e.Text, Link: th.Link})
 		s.queue(&Task{Bot: "chat", Thread: th, Reason: "a message in #" + e.Channel + ": " + e.Text, Now: "replying in #" + e.Channel})
 	case platform.PRReviewSubmitted:
 		it := s.itemByNumber(e.Number)
@@ -711,7 +712,7 @@ func (s *Server) schedule(ctx context.Context) {
 						continue
 					}
 				}
-				t.Band, t.Agent, t.Start, t.Why = "running", a, now(), ""
+				t.Band, t.Agent, t.Start, t.Why = "running", a, time.Now().Format(time.RFC3339), ""
 				s.db.saveTask(t)
 				s.runs.Add(1)
 				go func() { defer s.runs.Done(); s.run(ctx, t) }()

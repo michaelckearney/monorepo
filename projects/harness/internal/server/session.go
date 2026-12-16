@@ -610,7 +610,7 @@ func (s *Server) State() api.State {
 	for _, it := range s.items {
 		row := api.Task{ID: fmt.Sprintf("item-%d", it.Issue), Kind: "item", Title: it.Title, Num: it.Issue, PR: it.PR,
 			IssueURL: it.IssueURL, PRURL: it.PRURL, Origin: it.Origin, Branch: it.Branch, Projects: it.Projects, Seq: it.Seq,
-			Hist: s.db.hist(it.Issue)}
+			Hist: s.db.hist(it)}
 		var task *Task
 		for _, t := range s.tasks {
 			if t.Item == it && (task == nil || t.Band == "running") {
