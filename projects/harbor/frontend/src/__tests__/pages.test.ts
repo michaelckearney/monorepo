@@ -706,7 +706,7 @@ describe("running a tool", () => {
     await form.get("textarea").setValue("{}");
     await form.trigger("submit");
     await flushPromises();
-    expect(form.get('[role="alert"]').text()).toBe("sign in needed: sign in to Gitea first");
+    expect(form.get('[role="alert"]').text()).toBe("Sign in to Gitea first.");
     // The sign-in that waits on you is the state the app already says in amber.
     expect(form.find('[role="alert"].need').exists()).toBe(true);
   });
