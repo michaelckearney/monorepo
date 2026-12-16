@@ -2,7 +2,9 @@
 
 The app has four pages:
 
-- **Home** shows what the bots are doing and what needs you. Open an item to see its issue, its pull request, and its history: everything each bot session did.
+- **Home** shows what the bots are doing and what needs you. Open an item to see its issue and pull request. Choose **History** to read the conversation from oldest to newest, grouped under **Today**, **Yesterday**, or a date. Your messages appear in bubbles. Each message and step shows who said or did it and when.
+
+  Expand a summary such as “CI passed on #95 · 2 steps” to see the individual steps. Open a session step to read its prompt, the Harness commands it ran, and its conversation. Expand a tool call to see its input and output.
 - **Messaging** is the chat. Start a new conversation to ask for something.
 - **Issues** are the work, one issue per change.
 - **Repository** has the code, commits, pull requests with their checks, CI's runs, and releases.
