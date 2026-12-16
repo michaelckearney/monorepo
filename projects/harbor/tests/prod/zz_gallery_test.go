@@ -25,6 +25,7 @@ func TestWelcome(t *testing.T) {
 	page := e2e.Open(t)
 	e2e.Expect(t, page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Harbor", Level: playwright.Int(1), Exact: playwright.Bool(true)})).ToBeVisible()
 	e2e.Expect(t, page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "No dashboards yet", Exact: playwright.Bool(true)})).ToBeVisible()
+	e2e.Expect(t, role(t, page, "region", "Dashboards").GetByText("No dashboards yet")).ToHaveCount(0)
 }
 
 // The list of services, with none.
@@ -45,7 +46,7 @@ func TestChat(t *testing.T) {
 		click(t, role(t, page, "button", "New chat"))
 		agent := role(t, page, "complementary", "Agent panel")
 		e2e.Expect(t, agent.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "New chat"})).ToBeVisible()
-		e2e.Expect(t, role(t, page, "region", "Chats").GetByText("No chats yet", playwright.LocatorGetByTextOptions{Exact: playwright.Bool(true)})).ToBeVisible()
+		e2e.Expect(t, role(t, page, "region", "Chats").GetByText("No chats yet")).ToHaveCount(0)
 	})
 	t.Run("noProvider", func(t *testing.T) {
 		page := e2e.Open(t)
