@@ -10,6 +10,7 @@
 - `internal/server` is the control plane: the queue, the bots' sessions, and the commands they call. `internal/platform` is each platform: `builtin` (messaging, issues, git hosting and CI on this computer or a server), `github`, `slack` and `discord`
 - `backend/` and `frontend/` are the desktop app, which is also the harness's runtime: `harness start` serves it. On "This computer" the app runs a harness of its own, on the built-in platform (`backend/local.go`)
 - `cli/` is the client the bots run in their containers (`harness --help` there), and the harness CI tool
+- `site/` is Harness's pages on the website, for someone using it: the framework's README says how they are built (`harness site`). Change them with what someone sees or does
 - `fixture/` is dev mode: the real harness on the built-in platform, with a fake model provider and a mock agent, playing a story. `go test ./fixture` plays the whole story; it needs Docker and takes minutes
 
 # COMMANDS

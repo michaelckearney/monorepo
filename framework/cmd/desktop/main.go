@@ -28,6 +28,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/project"
 	"github.com/michaelckearney/monorepo/framework/internal/record"
 	"github.com/michaelckearney/monorepo/framework/internal/run"
+	"github.com/michaelckearney/monorepo/framework/internal/site"
 	"github.com/michaelckearney/monorepo/framework/internal/test"
 )
 
@@ -48,7 +49,7 @@ type call struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: desktop <verb> [args...], run by the harness: harness test, record, run, build, cli, or modes")
+		fmt.Fprintln(os.Stderr, "usage: desktop <verb> [args...], run by the harness: harness test, record, run, build, cli, modes, or site")
 		os.Exit(2)
 	}
 	c := call{verb: os.Args[1], args: os.Args[2:], project: os.Getenv("HARNESS_PROJECT"),
@@ -124,6 +125,8 @@ func main() {
 			usageError("harness modes takes no arguments")
 		}
 		err = modes(c.project)
+	case c.verb == "site":
+		err = siteVerb(ctx, c)
 	case c.verb == "cli":
 		mode, rest := cliMode(c.args)
 		code, err = cli.Run(ctx, c.project, mode, rest)
@@ -346,4 +349,42 @@ func cliMode(args []string) (string, []string) {
 func usageError(msg string) {
 	fmt.Fprintln(os.Stderr, msg)
 	os.Exit(2)
+}
+
+// siteVerb builds the website, in the site project: with -check, into a
+// folder it then removes, to find what is wrong with the pages; otherwise
+// into -out, out/ by default, with each product's latest release read from
+// GitHub.
+func siteVerb(ctx context.Context, c call) error {
+	fs := flag.NewFlagSet("site", flag.ContinueOnError)
+	out := fs.String("out", filepath.Join(c.project, "out"), "where the site goes")
+	check := fs.Bool("check", false, "build it only to find what is wrong with the pages")
+	if err := fs.Parse(c.args); err != nil || fs.NArg() > 0 {
+		usageError("harness site takes -out <folder> or -check")
+	}
+	o := site.Options{Root: c.project, Out: *out, Check: *check}
+	if *check {
+		dir, err := os.MkdirTemp("", "site-check-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		o.Out = dir
+	} else {
+		repo := build.ReleasesRepo(ctx, c.project)
+		if repo == "" {
+			return &project.Error{Msg: "harness site needs the GitHub repository the releases are in: set GITHUB_REPOSITORY, or give git an origin on GitHub"}
+		}
+		var err error
+		if o.Releases, err = site.Fetch(ctx, repo, os.Getenv("GITHUB_TOKEN")); err != nil {
+			return err
+		}
+	}
+	if err := site.Build(o); err != nil {
+		return err
+	}
+	if !*check {
+		fmt.Fprintf(os.Stderr, "desktop: the site is in %s\n", o.Out)
+	}
+	return nil
 }
