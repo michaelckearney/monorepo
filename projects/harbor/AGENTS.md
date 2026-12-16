@@ -3,6 +3,7 @@
 - do not worry about backwards compatibility for existing users when making "breaking changes", there are no users yet so there's really no such thing as "breaking changes"
 - the database is the exception: the dev database holds benchmark history worth keeping, so never edit a migration in `database/` that has run; change the schema or data with a new migration, numbered next across `database/` and `database/<mode>/` together. Migrations may be consolidated later, by exporting what is kept, resetting the database, and importing it
 - do not implement fallbacks in code for conditions that should never exist
+- `site/` is Harbor's pages on the website, for someone using it: the framework's README says how they are built (`harness site`). Change them with what someone sees or does
 - UI text is for someone using the app, not someone building it: label things and say what's wrong when something fails, but don't explain how Harbor works, what the agent is or isn't allowed to do, or why a design choice was made. That belongs in comments and `docs/`. When in doubt, leave the text out: no intro paragraphs on pages, no explanatory empty states, short placeholders, and icon-only buttons (with a tooltip) where the icon is clear
 
 # COMMANDS

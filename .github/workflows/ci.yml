@@ -1,5 +1,5 @@
 # CI: the tests, on every push to a pull request and to main, and on main,
-# a release of each project that changed. A pull request that changes only
+# a release of each project that changed, then the website. A pull request that changes only
 # projects tests those projects; any other change tests every project, as
 # main always does. The harness's merge gate waits for the tests to pass.
 #
@@ -92,6 +92,14 @@ jobs:
             -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
             "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
           "$RUNNER_TEMP/harness" ci test --image "$IMAGE" --cache "$RUNNER_TEMP/cache" ${{ matrix.project }}
+      # On main, the website shows screenshots from each project's gallery.
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gallery-${{ matrix.project }}
+          path: projects/${{ matrix.project }}/.desktop/gallery
+          include-hidden-files: true
+          if-no-files-found: ignore
   release:
     if: github.event_name == 'push'
     needs: [image, test]
@@ -119,3 +127,48 @@ jobs:
             -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
             "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
           "$RUNNER_TEMP/harness" ci release --image "$IMAGE" --cache "$RUNNER_TEMP/cache" --repo "$GITHUB_REPOSITORY"
+  # The website, on GitHub Pages, built once the releases are made, so its
+  # downloads are the latest, with the screenshots the tests just took.
+  pages:
+    if: github.event_name == 'push'
+    needs: [image, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gallery-*
+          path: ${{ runner.temp }}/gallery
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cache
+          key: env-pages-${{ github.sha }}
+          restore-keys: env-pages-
+      - name: Build the site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for g in "$RUNNER_TEMP"/gallery/gallery-*; do
+            [ -d "$g" ] || continue
+            p="projects/${g##*/gallery-}"
+            mkdir -p "$p/.desktop" && cp -r "$g" "$p/.desktop/gallery"
+          done
+          mkdir -p "$RUNNER_TEMP/cache/home-harness-go-pkg-mod" "$RUNNER_TEMP/cache/home-harness-.cache"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD/projects/site" -e CGO_ENABLED=0 \
+            -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
+            -e GITHUB_REPOSITORY -e GITHUB_TOKEN -e HARNESS_PROJECT="$PWD/projects/site" \
+            "$IMAGE" go -C ../../framework run ./cmd/desktop site -out "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
