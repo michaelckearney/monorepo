@@ -1,0 +1,6 @@
+# The website, on GitHub Pages: this front page, and a page for each product
+# from its own site/ folder, built by the desktop framework's site verb. It
+# has no build:, so it is never released; CI publishes it after each push to
+# main, once the releases are made, so its downloads are the latest.
+test:
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop site -check
