@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -78,29 +79,25 @@ func start(ctx context.Context) error {
 	// The app's database, with the harness's tables, is the server's, in
 	// its folder.
 	desktop.UseDataDir(dir)
-	s, err := server.New(ctx, dir, desktop.DB())
+	running, err := server.Start(ctx, dir, desktop.DB(), server.Options{
+		Changed:   desktop.Changed,
+		Authorize: desktop.Authorized,
+		Prepare:   installWorker,
+		Serve: func(ctx context.Context, s *server.Server, listeners []net.Listener) error {
+			started = s
+			defer func() { started = nil }()
+			drainOnSignal(ctx, s)
+			return desktop.Serve(ctx, listeners...)
+		},
+	})
 	if err != nil {
 		return err
 	}
-	if err := s.InstallClient(ctx); err != nil {
-		return err
-	}
-	lns, err := s.Listen()
-	if err != nil {
-		return err
-	}
-	started = s
-	ctx, stop := context.WithCancel(ctx)
-	drainOnSignal(ctx, s)
-	done := make(chan struct{})
-	go func() {
-		s.Run(ctx)
-		close(done)
-	}()
-	err = desktop.Serve(ctx, lns...)
-	stop()
-	<-done
-	return err
+	return running.Wait()
+}
+
+func installWorker(ctx context.Context, s *server.Server) error {
+	return s.InstallClient(ctx, desktop.Version(), desktop.Releases())
 }
 
 // Routes are the harness's own routes, which harness start serves; on
@@ -125,7 +122,7 @@ func Services() []desktop.Service {
 	case started != nil:
 		h.plane = func() *server.Server { return started }
 	case desktop.Mode() == "dev":
-		f, err := fixture.Start(filepath.Join(desktop.DataDir(), "fixture"), desktop.DB(), os.Stderr)
+		f, err := fixture.Start(filepath.Join(desktop.DataDir(), "fixture"), desktop.DB(), os.Stderr, desktop.Changed)
 		if err != nil {
 			log.Fatalf("the fixture: %v", err)
 		}

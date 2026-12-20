@@ -38,7 +38,11 @@ func (c *Client) Poll(ctx context.Context, since time.Time) ([]platform.Event, e
 			continue
 		}
 		n, _ := strconv.Atoi(cm.IssueURL[strings.LastIndex(cm.IssueURL, "/")+1:])
-		events = append(events, platform.Event{ID: fmt.Sprint("comment-", cm.ID), Kind: platform.IssueCommented, Number: n, User: cm.User.Login,
+		kind := platform.IssueCommented
+		if strings.Contains(cm.HTMLURL, "/pull/") {
+			kind = platform.PRCommented
+		}
+		events = append(events, platform.Event{ID: fmt.Sprint("comment-", cm.ID), Kind: kind, Number: n, User: cm.User.Login,
 			Text: cm.Body, Self: cm.User.Login == self, Link: cm.HTMLURL})
 	}
 

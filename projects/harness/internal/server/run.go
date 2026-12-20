@@ -46,9 +46,12 @@ func (s *Server) RunPlan(ctx context.Context, branch, project, mode string) (api
 	image := func(ref string) string {
 		df, err := s.mirrorGit(ctx, "show", ref+":Dockerfile")
 		if err != nil {
-			return ""
+			if s.host.CI.Platform != config.Builtin {
+				return ""
+			}
+			df = string(workspace.DefaultDockerfile)
 		}
-		return s.git.Image() + ":" + workspace.Tag([]byte(df))
+		return s.host.Image + ":" + workspace.Tag([]byte(df))
 	}
 	tar, err := s.archive(ctx, sha)
 	if err != nil {
