@@ -291,3 +291,18 @@ func (p *Platform) Search(ctx context.Context, q string) ([]platform.Issue, erro
 	}
 	return out, nil
 }
+
+func (p *Platform) PRComments(ctx context.Context, number int) ([]platform.Comment, error) {
+	return p.comments(ctx, number)
+}
+
+func (p *Platform) SearchPRs(ctx context.Context, query string) ([]platform.Issue, error) {
+	return p.Search(ctx, query)
+}
+
+func (p *Platform) ParsePRLink(link string) (int, bool) {
+	if !strings.Contains(link, "#/repository/pulls/") {
+		return 0, false
+	}
+	return p.ParseLink(link)
+}

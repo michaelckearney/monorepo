@@ -34,8 +34,13 @@ import (
 
 // result is what a verb tells the harness besides its exit code.
 type result struct {
-	Full      bool     `json:"full,omitempty"`
-	Artifacts []string `json:"artifacts,omitempty"`
+	Full      bool       `json:"full,omitempty"`
+	Artifacts []artifact `json:"artifacts,omitempty"`
+}
+
+type artifact struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
 }
 
 // call is the verb as the harness gave it.
@@ -85,7 +90,7 @@ func main() {
 		var targets []string
 		// What was built is packed even when a platform failed, so the
 		// builds that worked can be used.
-		one := buildFlags(c)
+		one, runtimeAssets, extra := buildFlags(c)
 		targets, err = build.Run(ctx, c.project, strings.TrimPrefix(c.version, "v"), one)
 		if one != nil {
 			break
@@ -97,8 +102,16 @@ func main() {
 			}
 			for _, a := range assets {
 				rel, _ := filepath.Rel(c.project, a)
-				r.Artifacts = append(r.Artifacts, rel)
+				r.Artifacts = append(r.Artifacts, artifact{Path: rel, Name: filepath.Base(a)})
 			}
+		}
+		if err == nil && runtimeAssets {
+			var runtimes []artifact
+			runtimes, err = runtimeArtifacts(c.project, targets)
+			r.Artifacts = append(r.Artifacts, runtimes...)
+		}
+		for _, path := range extra {
+			r.Artifacts = append(r.Artifacts, artifact{Path: path, Name: filepath.Base(path)})
 		}
 	case c.verb == "record":
 		switch {
@@ -126,7 +139,7 @@ func main() {
 		}
 		err = modes(c.project)
 	case c.verb == "site":
-		err = siteVerb(ctx, c)
+		err = siteVerb(c)
 	case c.verb == "cli":
 		mode, rest := cliMode(c.args)
 		code, err = cli.Run(ctx, c.project, mode, rest)
@@ -283,13 +296,19 @@ func projectPath(c call, arg string) string {
 
 // buildFlags parses build's flags. With -out, it builds one app, for
 // -platform, in -mode, into -out; with none, every mode for every platform.
-func buildFlags(c call) *build.One {
+func buildFlags(c call) (*build.One, bool, []string) {
 	var one build.One
 	fs := flag.NewFlagSet(c.verb, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&one.Mode, "mode", "", "")
 	fs.StringVar(&one.Platform, "platform", "", "")
 	fs.StringVar(&one.Out, "out", "", "")
+	runtimes := fs.Bool("runtime-assets", false, "publish the default app executable for macOS and Linux")
+	var extra []string
+	fs.Func("asset", "include an additional file from this project", func(path string) error {
+		extra = append(extra, path)
+		return nil
+	})
 	if err := fs.Parse(c.args); err != nil {
 		usageError("harness build: " + err.Error())
 	}
@@ -300,7 +319,10 @@ func buildFlags(c call) *build.One {
 		if one.Mode != "" || one.Platform != "" {
 			usageError("harness build: -mode and -platform build one app, into the folder -out names")
 		}
-		return nil
+		return nil, *runtimes, extra
+	}
+	if *runtimes || len(extra) > 0 {
+		usageError("harness build: -runtime-assets and -asset require a full build")
 	}
 	if one.Platform == "" {
 		usageError("harness build: -out builds one app, for the -platform it names, such as darwin/arm64")
@@ -309,7 +331,30 @@ func buildFlags(c call) *build.One {
 	if !filepath.IsAbs(one.Out) {
 		one.Out = filepath.Join(c.project, one.Out)
 	}
-	return &one
+	return &one, false, nil
+}
+
+func runtimeArtifacts(root string, targets []string) ([]artifact, error) {
+	p, err := project.Load(root)
+	if err != nil {
+		return nil, err
+	}
+	mode := p.Config.Mode(p.Config.DefaultMode)
+	bin := project.Slug(mode.Name)
+	prefix := filepath.Base(root) + "-runtime-"
+	var assets []artifact
+	for _, target := range targets {
+		platform := filepath.Base(filepath.Dir(target))
+		switch {
+		case strings.HasPrefix(platform, "darwin-") && filepath.Base(target) == mode.Name+".app":
+			target = filepath.Join(target, "Contents", "MacOS", bin)
+		case strings.HasPrefix(platform, "linux-") && filepath.Base(target) == bin:
+		default:
+			continue
+		}
+		assets = append(assets, artifact{Path: target, Name: prefix + platform})
+	}
+	return assets, nil
 }
 
 // modeFlag parses the -mode a verb takes, its only flag. "" is the default
@@ -353,14 +398,14 @@ func usageError(msg string) {
 
 // siteVerb builds the website, in the site project: with -check, into a
 // folder it then removes, to find what is wrong with the pages; otherwise
-// into -out, out/ by default, with each product's latest release read from
-// GitHub.
-func siteVerb(ctx context.Context, c call) error {
+// into -out, out/ by default, with the release catalog passed in by CI.
+func siteVerb(c call) error {
 	fs := flag.NewFlagSet("site", flag.ContinueOnError)
 	out := fs.String("out", filepath.Join(c.project, "out"), "where the site goes")
 	check := fs.Bool("check", false, "build it only to find what is wrong with the pages")
+	catalog := fs.String("releases", "", "JSON release catalog")
 	if err := fs.Parse(c.args); err != nil || fs.NArg() > 0 {
-		usageError("harness site takes -out <folder> or -check")
+		usageError("harness site takes -out <folder> -releases <catalog.json> or -check")
 	}
 	o := site.Options{Root: c.project, Out: *out, Check: *check}
 	if *check {
@@ -371,13 +416,15 @@ func siteVerb(ctx context.Context, c call) error {
 		defer os.RemoveAll(dir)
 		o.Out = dir
 	} else {
-		repo := build.ReleasesRepo(ctx, c.project)
-		if repo == "" {
-			return &project.Error{Msg: "harness site needs the GitHub repository the releases are in: set GITHUB_REPOSITORY, or give git an origin on GitHub"}
+		if *catalog == "" {
+			return &project.Error{Msg: "harness site needs -releases <catalog.json>"}
 		}
-		var err error
-		if o.Releases, err = site.Fetch(ctx, repo, os.Getenv("GITHUB_TOKEN")); err != nil {
+		data, err := os.ReadFile(*catalog)
+		if err != nil {
 			return err
+		}
+		if err := json.Unmarshal(data, &o.Releases); err != nil {
+			return fmt.Errorf("reading release catalog: %w", err)
 		}
 	}
 	if err := site.Build(o); err != nil {

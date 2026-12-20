@@ -2,6 +2,8 @@ package ci
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -44,5 +46,53 @@ func TestChanged(t *testing.T) {
 		if got := fmt.Sprint(changed(c.files, all)); got != c.want {
 			t.Errorf("changed(%q) = %s, want %s", c.files, got, c.want)
 		}
+	}
+}
+
+func TestReadAssetsUsesPublishedNames(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "executable"), []byte("artifact"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	result := filepath.Join(dir, "result.json")
+	for _, tc := range []struct {
+		manifest string
+		wantErr  bool
+	}{
+		{`{"artifacts":[{"path":"executable","name":"runtime-linux-arm64"}]}`, false},
+		{`{"artifacts":[{"path":"../executable","name":"runtime-linux-arm64"}]}`, true},
+		{`{"artifacts":[{"path":"executable","name":"SHA256SUMS"}]}`, true},
+		{`{"artifacts":[{"path":"executable","name":"dup"},{"path":"executable","name":"dup"}]}`, true},
+	} {
+		if err := os.WriteFile(result, []byte(tc.manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		assets, err := readAssets(dir, result)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("%s: %v", tc.manifest, err)
+		}
+		if !tc.wantErr && filepath.Base(assets["runtime-linux-arm64"]) != "executable" {
+			t.Fatalf("published assets = %v", assets)
+		}
+	}
+}
+
+func TestConfiguredMajorRequiresReleaseEvenWithNoProjectDiff(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "existing"},
+		{"tag", "harness/v1.4.0"},
+	} {
+		if _, err := git(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := []string{"projects/harness", "framework"}
+	if !releaseCurrent(root, "harness/v1.4.0", "HEAD", "harness", 1, paths) {
+		t.Fatal("the same major and no changes should skip a release")
+	}
+	if releaseCurrent(root, "harness/v1.4.0", "HEAD", "harness", 2, paths) {
+		t.Fatal("the newly configured major needs a release")
 	}
 }
