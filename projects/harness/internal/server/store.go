@@ -9,7 +9,6 @@ import (
 	"os"
 	"time"
 
-	desktop "github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
 
@@ -20,6 +19,7 @@ import (
 type store struct {
 	db      *sql.DB
 	changed func()
+	notify  func(string)
 }
 
 // tables are the harness's tables, in the order an import copies them.
@@ -143,9 +143,9 @@ type entry struct {
 }
 
 func (st *store) audit(e entry) {
-	if e.Item != 0 {
+	if e.Item != 0 && st.notify != nil {
 		// What the platforms have of the item may have changed too.
-		defer desktop.Changed(ItemKey(e.Item))
+		defer st.notify(ItemKey(e.Item))
 	}
 	st.must(st.db.Exec("INSERT INTO audit (time, actor, platform, item, text, link, session) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		time.Now().Format(time.RFC3339), e.Actor, e.Platform, e.Item, e.Text, e.Link, e.Session))

@@ -56,15 +56,17 @@ func (l *local) start() error {
 	}
 	// The page's Setup and State change with it.
 	defer desktop.Changed(server.StateKey)
-	r, err := server.Start(context.Background(), l.dir, desktop.DB())
-	if err == nil {
-		err = r.InstallClient(context.Background())
-		if err != nil {
-			// Sessions can't run without it, but the rest works: say so.
-			log.Printf("harness: %v", err)
-			err = nil
-		}
-	}
+	r, err := server.Start(context.Background(), l.dir, desktop.DB(), server.Options{
+		Changed:   desktop.Changed,
+		Authorize: desktop.Authorized,
+		Prepare: func(ctx context.Context, s *server.Server) error {
+			if err := installWorker(ctx, s); err != nil {
+				// The desktop is still useful when agent sessions cannot run.
+				log.Printf("harness: %v", err)
+			}
+			return nil
+		},
+	})
 	if err != nil {
 		l.err = err.Error()
 		if errors.Is(err, server.ErrNoRepo) {

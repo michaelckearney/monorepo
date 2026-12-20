@@ -120,7 +120,7 @@ func (s *Server) showCard(ctx context.Context, b platform.Board, it Item, c *car
 func (s *Server) cardStatus(ctx context.Context, it Item, pr platform.PR) (string, int, *platform.Button, bool) {
 	switch {
 	case pr.Merged:
-		ci, err := s.git.Status(ctx, pr.MergeSHA)
+		ci, err := s.ci.Status(ctx, pr.MergeSHA)
 		switch {
 		case err != nil || ci.State == "pending":
 			return "🟣 Merged · releasing", purple, nil, false
@@ -188,18 +188,14 @@ func (s *Server) press(owner bool, id string) string {
 		return "Only the server's owner can approve."
 	}
 	s.mu.Lock()
-	it := s.itemByNumber(pr)
+	it := s.itemByPR(pr)
 	s.mu.Unlock()
 	if it == nil || it.State != "open" {
 		return fmt.Sprintf("#%d is no longer open.", pr)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	token, err := s.secret("owner_github_token")
-	if err == nil {
-		err = s.git.Approve(ctx, pr, token)
-	}
-	if err != nil {
+	if err := s.git.Approve(ctx, pr); err != nil {
 		log.Printf("approving #%d: %v", pr, err)
 		return fmt.Sprintf("Could not approve #%d: %v", pr, err)
 	}
@@ -237,7 +233,7 @@ func (s *Server) watchMain(ctx context.Context) {
 		}
 	}
 	for sha, since := range watch {
-		ci, err := s.git.Status(ctx, sha)
+		ci, err := s.ci.Status(ctx, sha)
 		if err != nil {
 			continue
 		}
@@ -291,12 +287,12 @@ func (s *Server) digest(ctx context.Context) {
 	if err != nil {
 		since = now.Add(-24 * time.Hour)
 	}
-	merged, err := s.issues.Search(ctx, "is:pr is:merged merged:>="+since.UTC().Format("2006-01-02T15:04:05Z"))
+	merged, err := s.git.SearchPRs(ctx, "is:pr is:merged merged:>="+since.UTC().Format("2006-01-02T15:04:05Z"))
 	if err != nil {
 		log.Printf("digest: %v", err)
 		return
 	}
-	open, err := s.issues.Search(ctx, "is:pr is:open")
+	open, err := s.git.SearchPRs(ctx, "is:pr is:open")
 	if err != nil {
 		log.Printf("digest: %v", err)
 		return
@@ -384,14 +380,20 @@ func (s *Server) postDigest(ctx context.Context, t *Task, text string) error {
 // cardLinks points links to PRs that have a card at the card. Called with
 // the lock held.
 func (s *Server) cardLinks(text string) string {
-	re := regexp.MustCompile(`https://github\.com/` + regexp.QuoteMeta(s.host.Repo) + `/pull/(\d+)\b/?`)
-	return re.ReplaceAllStringFunc(text, func(u string) string {
-		n, _ := strconv.Atoi(re.FindStringSubmatch(u)[1])
-		if c := s.loadCard(n); c.Message != "" {
-			return s.msg.Permalink(prChannel, c.Message)
+	for _, it := range s.items {
+		if it.PRURL == "" || !strings.Contains(text, it.PRURL) {
+			continue
 		}
-		return u
-	})
+		if c := s.loadCard(it.PR); c.Message != "" {
+			// Match complete links, so PR 12 never rewrites PR 123.
+			link := regexp.MustCompile(regexp.QuoteMeta(it.PRURL) + `/?($|[^A-Za-z0-9_/])`)
+			to := s.msg.Permalink(prChannel, c.Message)
+			text = link.ReplaceAllStringFunc(text, func(match string) string {
+				return to + strings.TrimPrefix(strings.TrimPrefix(match, it.PRURL), "/")
+			})
+		}
+	}
+	return text
 }
 
 // download fetches the images and videos a description shows, to attach

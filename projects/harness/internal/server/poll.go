@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
@@ -15,16 +16,38 @@ import (
 // is skipped.
 const pollOverlap = 10 * time.Second
 
-// poll asks GitHub what happened, every harness.yaml poll. Then it reads,
+// poll asks the configured providers what happened, every harness.yaml poll. Then it reads,
 // for itself, CI on the open items' heads and whether someone else changed
 // main, and brings the messaging platform's cards and digest up to date.
 func (s *Server) poll(ctx context.Context) {
-	since, err := time.Parse(time.RFC3339Nano, s.db.get("polled"))
-	if err != nil {
-		// The first start: what came before it is not the harness's.
-		since = time.Now()
+	type feed struct {
+		poll    func(context.Context, time.Time) ([]platform.Event, error)
+		include func(platform.Event) bool
+		key     string
+		since   time.Time
+		seen    map[string]time.Time
 	}
-	seen := map[string]time.Time{}
+	issueEvent := func(e platform.Event) bool {
+		switch e.Kind {
+		case platform.IssueClosed, platform.IssueCommented, platform.IssueReopened, platform.IssueLabeled:
+			return true
+		}
+		return false
+	}
+	feeds := []feed{{poll: s.git.Poll, key: "polled"}}
+	if !s.sharedIssues {
+		feeds[0].include = func(e platform.Event) bool { return !issueEvent(e) }
+		feeds = append(feeds, feed{poll: s.issues.Poll, key: "issues.polled", include: issueEvent})
+	}
+	for i := range feeds {
+		f := &feeds[i]
+		f.seen = make(map[string]time.Time)
+		var err error
+		f.since, err = time.Parse(time.RFC3339Nano, s.db.get(f.key))
+		if err != nil {
+			f.since = time.Now()
+		}
+	}
 	tick := time.NewTicker(s.host.Poll)
 	defer tick.Stop()
 	for {
@@ -34,32 +57,36 @@ func (s *Server) poll(ctx context.Context) {
 		case <-tick.C:
 		}
 		start := time.Now()
-		events, err := s.git.Poll(ctx, since.Add(-pollOverlap))
-		ok := err == nil
-		if err != nil {
-			log.Printf("poll: %v", err)
-		}
-		for _, e := range events {
-			if _, dup := seen[e.ID]; dup && e.ID != "" {
+		for i := range feeds {
+			f := &feeds[i]
+			events, err := f.poll(ctx, f.since.Add(-pollOverlap))
+			if err != nil {
+				log.Printf("poll %s: %v", f.key, err)
 				continue
 			}
-			seen[e.ID] = start
-			s.handle(e)
+			for _, e := range events {
+				if f.include != nil && !f.include(e) {
+					continue
+				}
+				if _, dup := f.seen[e.ID]; dup && e.ID != "" {
+					continue
+				}
+				f.seen[e.ID] = start
+				s.handle(e)
+			}
+			f.since = start
+			s.db.set(f.key, start.Format(time.RFC3339Nano))
+			for id, at := range f.seen {
+				if start.Sub(at) > 10*time.Minute {
+					delete(f.seen, id)
+				}
+			}
 		}
 		s.pollCI(ctx)
 		s.pollMain(ctx)
 		s.cards(ctx)
 		s.watchMain(ctx)
 		s.digest(ctx)
-		if ok {
-			since = start
-			s.db.set("polled", start.Format(time.RFC3339Nano))
-		}
-		for id, t := range seen {
-			if time.Since(t) > 10*time.Minute {
-				delete(seen, id)
-			}
-		}
 	}
 }
 
@@ -79,7 +106,7 @@ func (s *Server) pollCI(ctx context.Context) {
 		if head == "" {
 			continue
 		}
-		ci, err := s.git.Status(ctx, head)
+		ci, err := s.ci.Status(ctx, head)
 		if err != nil || ci.State == "pending" {
 			continue
 		}
@@ -97,6 +124,12 @@ func (s *Server) pollMain(ctx context.Context) {
 	known := s.db.get("main")
 	if head == "" || head == known {
 		return
+	}
+	if s.host.CI.Platform == config.Builtin {
+		if _, err := s.ci.Status(ctx, head); err != nil {
+			log.Printf("starting CI on main: %v", err)
+			return
+		}
 	}
 	s.db.set("main", head)
 	if known == "" {

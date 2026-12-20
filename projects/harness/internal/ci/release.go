@@ -66,43 +66,36 @@ func releaseProject(ctx context.Context, root, image, cache string, pub Publishe
 		return nil
 	}
 	last := lastTag(root, name)
-	if last != "" {
-		if _, err := git(root, "diff", "--quiet", last, head, "--", "projects/"+name, "framework"); err == nil {
-			fmt.Fprintf(out, "%s: no change since %s\n", name, last)
-			return nil
-		}
-	}
+	paths := []string{"projects/" + name, "framework"}
 	repoMajor := -1
 	if name == "harness" {
 		if repoMajor, err = repoVersion(root); err != nil {
 			return err
 		}
+		paths = append(paths, "repo.yaml")
 	}
-	version := next(last, name, repoMajor, bump(subjects(root, last, head, name)))
+	if releaseCurrent(root, last, head, name, repoMajor, paths) {
+		fmt.Fprintf(out, "%s: no change since %s\n", name, last)
+		return nil
+	}
+	version := next(last, name, repoMajor, bump(strings.Split(releaseLog(root, last, head, "%s", paths), "\n")))
 	tag := name + "/" + version
 	fmt.Fprintf(out, "%s: releasing %s\n", name, tag)
 
-	result := filepath.Join(root, ".release-"+name+".json")
+	report, err := os.CreateTemp(root, ".release-"+name+"-*.json")
+	if err != nil {
+		return err
+	}
+	report.Close()
+	result := report.Name()
 	defer os.Remove(result)
 	env := append([]string{"HARNESS_VERSION=" + version, "HARNESS_RESULT=" + result}, pub.Env()...)
 	if err := inImage(ctx, root, image, cache, name, p.Build.Command, env, out); err != nil {
 		return err
 	}
-	assets := map[string]string{} // released name: path
-	for _, a := range p.Build.Artifacts {
-		assets[a.Target] = filepath.Join(root, "projects", name, a.Source)
-	}
-	if data, err := os.ReadFile(result); err == nil {
-		var r struct {
-			Artifacts []string `json:"artifacts"`
-		}
-		json.Unmarshal(data, &r)
-		for _, a := range r.Artifacts {
-			assets[filepath.Base(a)] = filepath.Join(root, "projects", name, a)
-		}
-	}
-	if len(assets) == 0 {
-		return fmt.Errorf("the build made no artifacts")
+	assets, err := readAssets(filepath.Join(root, "projects", name), result)
+	if err != nil {
+		return err
 	}
 	sums := filepath.Join(root, ".release-"+name+"-SHA256SUMS")
 	defer os.Remove(sums)
@@ -110,8 +103,71 @@ func releaseProject(ctx context.Context, root, image, cache string, pub Publishe
 		return err
 	}
 	assets["SHA256SUMS"] = sums
-	notes := changes(root, last, head, name)
+	notes := releaseLog(root, last, head, "- %s", paths)
 	return pub.Publish(ctx, tag, head, notes, assets)
+}
+
+func releaseCurrent(root, last, head, name string, major int, paths []string) bool {
+	if last == "" || (major >= 0 && semver(strings.TrimPrefix(last, name+"/"))[0] != major) {
+		return false
+	}
+	_, err := git(root, append([]string{"diff", "--quiet", last, head, "--"}, paths...)...)
+	return err == nil
+}
+
+// readAssets reads the build's complete list of files to publish.
+func readAssets(projectDir, result string) (map[string]string, error) {
+	projectDir, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(result)
+	if err != nil {
+		return nil, fmt.Errorf("reading build result: %w", err)
+	}
+	var report struct {
+		Artifacts []struct {
+			Path string `json:"path"`
+			Name string `json:"name"`
+		} `json:"artifacts"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, fmt.Errorf("reading build result: %w", err)
+	}
+	if len(report.Artifacts) == 0 {
+		return nil, fmt.Errorf("the build made no artifacts")
+	}
+	assets := make(map[string]string, len(report.Artifacts))
+	for _, asset := range report.Artifacts {
+		if !filepath.IsLocal(asset.Path) || asset.Path == "." {
+			return nil, fmt.Errorf("artifact path %q must name a file in the project", asset.Path)
+		}
+		if !filepath.IsLocal(asset.Name) || filepath.Base(asset.Name) != asset.Name ||
+			asset.Name == "." || asset.Name == "SHA256SUMS" || strings.ContainsAny(asset.Name, " \t\r\n\\") {
+			return nil, fmt.Errorf("invalid release asset name %q", asset.Name)
+		}
+		if _, exists := assets[asset.Name]; exists {
+			return nil, fmt.Errorf("duplicate release asset %q", asset.Name)
+		}
+		path := filepath.Join(projectDir, asset.Path)
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		rel, err := filepath.Rel(projectDir, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("artifact %q points outside the project", asset.Path)
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("artifact %q must be a regular file", asset.Path)
+		}
+		assets[asset.Name] = resolved
+	}
+	return assets, nil
 }
 
 // writeSums writes the shasum -a 256 listing of the release's assets, by
@@ -219,24 +275,13 @@ func repoVersion(root string) (int, error) {
 	return strconv.Atoi(string(m[1]))
 }
 
-// subjects are the subjects of the commits the release adds, newest first.
-func subjects(root, last, head, name string) []string {
+func releaseLog(root, last, head, format string, paths []string) string {
 	rng := head
 	if last != "" {
 		rng = last + ".." + head
 	}
-	out, _ := git(root, "log", "--format=%s", rng, "--", "projects/"+name, "framework")
-	return strings.Split(strings.TrimSpace(out), "\n")
-}
-
-// changes is the release's notes: the subjects of the commits it adds.
-func changes(root, last, head, name string) string {
-	rng := head
-	if last != "" {
-		rng = last + ".." + head
-	}
-	out, _ := git(root, "log", "--format=- %s", rng, "--", "projects/"+name, "framework")
-	return strings.TrimSpace(out)
+	out, _ := git(root, append([]string{"log", "--format=" + format, rng, "--"}, paths...)...)
+	return out
 }
 
 func git(root string, args ...string) (string, error) {

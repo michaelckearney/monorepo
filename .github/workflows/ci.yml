@@ -75,6 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       IMAGE: ${{ needs.image.outputs.image }}
+      TEST_TARGET: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v5
       # The image's VOLUMEs: Go's, npm's and the desktop framework's caches.
@@ -91,9 +92,9 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD" -e CGO_ENABLED=0 \
             -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
             "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
-          "$RUNNER_TEMP/harness" ci test --image "$IMAGE" --cache "$RUNNER_TEMP/cache" ${{ matrix.project }}
+          "$RUNNER_TEMP/harness" ci test --image "$IMAGE" --cache "$RUNNER_TEMP/cache" "$TEST_TARGET"
       # On main, the website shows screenshots from each project's gallery.
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' && matrix.project != './framework'
         uses: actions/upload-artifact@v4
         with:
           name: gallery-${{ matrix.project }}
@@ -166,7 +167,11 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD/projects/site" -e CGO_ENABLED=0 \
             -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
             -e GITHUB_REPOSITORY -e GITHUB_TOKEN -e HARNESS_PROJECT="$PWD/projects/site" \
-            "$IMAGE" go -C ../../framework run ./cmd/desktop site -out "$RUNNER_TEMP/site"
+            "$IMAGE" sh -ec '
+              go -C ../harness build -o "$1/harness" ./cli
+              "$1/harness" ci releases --repo "$GITHUB_REPOSITORY" > "$1/releases.json"
+              go -C ../../framework run ./cmd/desktop site -out "$1/site" -releases "$1/releases.json"
+            ' sh "$RUNNER_TEMP"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site

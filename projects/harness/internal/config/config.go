@@ -19,15 +19,15 @@ import (
 // Host is harness.yaml, read from the folder harness start runs in. Only
 // whoever runs the host can change it. Secrets are commands, never values.
 //
-// Each part, messaging and issues and git, is on the harness's built-in
-// platform unless it names another: discord or slack for messaging, github
-// for issues and git, which go together.
+// Messaging, issues, Git, CI and the environment image can be configured separately.
 type Host struct {
 	// Repo is the one monorepo this server works on: owner/name on GitHub,
 	// or its name on the built-in platform, where it is you/<name>.
 	Repo      string            `yaml:"repo"`
 	Messaging Messaging         `yaml:"messaging"`
-	Issues    Integration       `yaml:"issues"`
+	Issues    RepoIntegration   `yaml:"issues"`
+	CI        RepoIntegration   `yaml:"ci"`
+	Image     string            `yaml:"image"`
 	Git       GitConfig         `yaml:"git"`
 	Secrets   map[string]string `yaml:"secrets"`
 	// Agents overrides an agent's provider address, which is how a dev
@@ -73,6 +73,11 @@ type GitConfig struct {
 	Integration `yaml:",inline"`
 	// Remote is where repositories are cloned from, such as https://github.com.
 	Remote string `yaml:"remote"`
+}
+
+type RepoIntegration struct {
+	GitConfig `yaml:",inline"`
+	Repo      string `yaml:"repo"`
 }
 
 // Repo is repo.yaml at the repo's root.
@@ -122,8 +127,7 @@ type Project struct {
 }
 
 type Command struct {
-	Command   string     `yaml:"command"`
-	Artifacts []Artifact `yaml:"artifacts"` // build only
+	Command string `yaml:"command"`
 }
 
 // Run is how a branch of the project runs on your computer, started from
@@ -134,11 +138,6 @@ type Command struct {
 type Run struct {
 	Modes   []string `yaml:"modes"`
 	Command string   `yaml:"command"`
-}
-
-type Artifact struct {
-	Source string `yaml:"source"`
-	Target string `yaml:"target"`
 }
 
 // DefaultRepo is repo.yaml for a repository that has none, and the one a
@@ -192,13 +191,42 @@ func LoadHost(dir string) (*Host, error) {
 	if err := strict(raw, h, "harness.yaml"); err != nil {
 		return nil, err
 	}
-	for _, p := range []*string{&h.Messaging.Platform, &h.Issues.Platform, &h.Git.Platform} {
-		if *p == "" {
-			*p = Builtin
+	for _, part := range []*string{&h.Messaging.Platform, &h.Git.Platform} {
+		if *part == "" {
+			*part = Builtin
 		}
 	}
-	if (h.Issues.Platform == Builtin) != (h.Git.Platform == Builtin) {
-		return nil, fmt.Errorf("harness.yaml: issues and git go together: both on the built-in platform, or both on github")
+	for _, part := range []*RepoIntegration{&h.Issues, &h.CI} {
+		if part.Platform == "" {
+			part.Platform = h.Git.Platform
+		}
+		if part.Platform == "github" && h.Git.Platform == "github" {
+			if part.Repo == "" {
+				part.Repo = h.Repo
+			}
+			if part.Repo == h.Repo {
+				if part.API == "" {
+					part.API = h.Git.API
+				}
+				if part.Remote == "" {
+					part.Remote = h.Git.Remote
+				}
+			}
+		}
+	}
+	for _, part := range []struct {
+		name string
+		cfg  RepoIntegration
+	}{{"issues", h.Issues}, {"ci", h.CI}} {
+		switch part.cfg.Platform {
+		case Builtin:
+		case "github":
+			if owner, repo, ok := strings.Cut(part.cfg.Repo, "/"); !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+				return nil, fmt.Errorf("harness.yaml: %s.repo must be owner/name for GitHub", part.name)
+			}
+		default:
+			return nil, fmt.Errorf("harness.yaml: %s.platform must be builtin or github", part.name)
+		}
 	}
 	if h.Git.Platform == Builtin {
 		name := strings.TrimPrefix(h.Repo, "you/")
@@ -211,6 +239,14 @@ func LoadHost(dir string) (*Host, error) {
 		h.Repo = "you/" + name
 	} else if !strings.Contains(h.Repo, "/") {
 		return nil, fmt.Errorf("harness.yaml: repo must be owner/name, like repo: alex/monorepo")
+	}
+	if h.Image == "" {
+		switch {
+		case h.CI.Platform == Builtin:
+			h.Image = "harness.local/" + strings.ToLower(strings.TrimPrefix(h.Repo, "you/"))
+		case h.CI.Platform == "github":
+			h.Image = "ghcr.io/" + strings.ToLower(h.CI.Repo)
+		}
 	}
 	if h.Containers != "docker" && h.Containers != "podman" {
 		return nil, fmt.Errorf("harness.yaml: containers must be docker or podman")
