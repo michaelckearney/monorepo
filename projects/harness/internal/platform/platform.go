@@ -19,6 +19,7 @@ const (
 	PRClosed          = "pr.closed"
 	IssueClosed       = "issue.closed"
 	IssueCommented    = "issue.commented"
+	PRCommented       = "pr.commented"
 	// MainPushed is a change to main that no merge by the harness made,
 	// such as a push by a person.
 	MainPushed = "main.pushed"
@@ -142,6 +143,7 @@ type Issues interface {
 	Search(ctx context.Context, query string) ([]Issue, error)
 	// ParseLink is the number an issue or PR link points to, if it is one.
 	ParseLink(link string) (int, bool)
+	Poll(ctx context.Context, since time.Time) ([]Event, error)
 }
 
 type PR struct {
@@ -182,15 +184,17 @@ type CI struct {
 	Description string // what failed, when something did
 }
 
+// Checks reports CI independently of the repository and its reviews.
+type Checks interface {
+	Status(ctx context.Context, sha string) (CI, error)
+}
+
 // Git is code and review.
 type Git interface {
 	// CloneURL and AuthHeader are for the harness's own git commands; no
 	// container ever gets them.
 	CloneURL() string
 	AuthHeader() (string, error)
-	// Image is the repository in the platform's container registry that
-	// CI pushes the session image to, such as ghcr.io/owner/repo.
-	Image() string
 	OpenPR(ctx context.Context, title, body, head, base string, draft bool) (PR, error)
 	GetPR(ctx context.Context, number int) (PR, error)
 	UpdatePR(ctx context.Context, number int, title, body string) error
@@ -201,10 +205,11 @@ type Git interface {
 	ReadyForReview(ctx context.Context, number int) error
 	RequestReview(ctx context.Context, number int, users []string) error
 	Reviews(ctx context.Context, number int) ([]Review, error)
-	// Approve approves the PR as whoever token is: an App cannot approve
-	// its own PRs, so the harness approves with the owner's token.
-	Approve(ctx context.Context, number int, token string) error
-	Status(ctx context.Context, sha string) (CI, error)
+	// Approve records the owner's approval.
+	Approve(ctx context.Context, number int) error
+	PRComments(ctx context.Context, number int) ([]Comment, error)
+	SearchPRs(ctx context.Context, query string) ([]Issue, error)
+	ParsePRLink(link string) (int, bool)
 	// Merge squash-merges the PR with title as the commit's subject, and
 	// returns the new commit on the base.
 	Merge(ctx context.Context, number int, title, sha string) (string, error)

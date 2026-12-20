@@ -981,11 +981,14 @@ projects/harbor/site/
 - **The look** is the apps' default theme, light or dark as the reader's
   system is.
 
-`harness site` writes it to `out/`, or `-out <folder>`, with the releases
-read from GitHub (`GITHUB_REPOSITORY` or git's origin, and `GITHUB_TOKEN`
-if set), and the screenshots from each product's gallery. `harness site
--check` builds it only to find what is wrong with a page, without the
-releases or the galleries: a screenshot then needs only its test.
+`harness site -releases <catalog.json>` writes into `out/`, or
+`-out <folder>`. CI supplies the release catalog and the screenshots from
+each project's gallery. `harness site -check` checks the pages without a
+catalog or gallery. A screenshot only needs to name its test in check mode.
+
+A desktop project can run a branch with `sh ../../framework/preview.sh`
+as its `run.command`. The script builds the selected mode in the
+environment image and launches the resulting app on the viewer's computer.
 
 ## Releasing
 

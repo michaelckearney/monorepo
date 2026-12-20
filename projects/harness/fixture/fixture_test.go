@@ -20,7 +20,7 @@ func TestStory(t *testing.T) {
 	if exec.Command("docker", "info").Run() != nil {
 		t.Skip("needs docker")
 	}
-	f, err := Start(t.TempDir(), desktop.TestDB(t), os.Stderr)
+	f, err := Start(t.TempDir(), desktop.TestDB(t), os.Stderr, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

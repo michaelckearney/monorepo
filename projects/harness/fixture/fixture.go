@@ -67,16 +67,14 @@ type Fixture struct {
 	player   *player
 
 	mu         sync.Mutex
-	harness    *server.Server
-	stop       context.CancelFunc
-	http       *http.Server
-	done       chan struct{}
+	running    *server.Running
+	changed    func(...string)
 	firstStart string
 }
 
 // Start resets dir and starts everything in it. The harness's output goes
 // to logs, line by line.
-func Start(dir string, db *sql.DB, logs io.Writer) (*Fixture, error) {
+func Start(dir string, db *sql.DB, logs io.Writer, changed func(...string)) (*Fixture, error) {
 	os.RemoveAll(dir)
 	// The story starts over each time, in the database too.
 	if err := server.Reset(db); err != nil {
@@ -119,7 +117,7 @@ func Start(dir string, db *sql.DB, logs io.Writer) (*Fixture, error) {
 	}
 
 	w := &world{}
-	f := &Fixture{URL: base, Server: server, dir: dir, db: db, logs: logs, world: w, provider: &provider{world: w, left: 80}}
+	f := &Fixture{URL: base, Server: server, dir: dir, db: db, logs: logs, changed: changed, world: w, provider: &provider{world: w, left: 80}}
 	f.player = &player{f: f, status: "ready"}
 	mux := http.NewServeMux()
 	f.provider.routes(mux)
@@ -157,55 +155,33 @@ port: %[3]d
 // startHarness starts the harness in the host folder, as harness start
 // would, serving its own routes on its port.
 func (f *Fixture) startHarness() error {
-	ctx, stop := context.WithCancel(context.Background())
-	h, err := server.New(ctx, filepath.Join(f.dir, "host"), f.db)
+	running, err := server.Start(context.Background(), filepath.Join(f.dir, "host"), f.db, server.Options{Changed: f.changed})
 	if err != nil {
-		stop()
 		return err
 	}
-	lns, err := h.Listen()
-	if err != nil {
-		stop()
-		return err
-	}
-	mux := http.NewServeMux()
-	h.Routes(mux)
-	hs := &http.Server{Handler: mux}
-	for _, ln := range lns {
-		go hs.Serve(ln)
-	}
-	done := make(chan struct{})
-	go func() {
-		h.Run(ctx)
-		close(done)
-	}()
 	f.mu.Lock()
-	f.harness, f.stop, f.http, f.done = h, stop, hs, done
+	f.running = running
 	f.mu.Unlock()
 	return nil
 }
 
-// stopHarness stops the harness the way a host would, and waits for it.
 func (f *Fixture) stopHarness() {
 	f.mu.Lock()
-	stop, hs, done := f.stop, f.http, f.done
-	f.stop = nil
+	running := f.running
+	f.running = nil
 	f.mu.Unlock()
-	if stop == nil {
-		return
+	if running != nil {
+		running.Stop()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	hs.Shutdown(ctx)
-	stop()
-	<-done
 }
 
-// Harness is the harness the fixture runs, which a restart replaces.
 func (f *Fixture) Harness() *server.Server {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.harness
+	if f.running == nil {
+		return nil
+	}
+	return f.running.Server
 }
 
 // RestartHarness stops the harness and starts it again on the same

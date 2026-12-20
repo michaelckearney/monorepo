@@ -3,7 +3,7 @@
 # Codex runs on the ChatGPT subscription, which keeps the owner's Claude
 # subscription for their own work; opencode on the Spark's own model, so it
 # costs nothing to keep working.
-version: 1
+version: 2
 bots:
   chat:
     agents: [codex]

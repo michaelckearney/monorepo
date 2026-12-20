@@ -23,7 +23,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/michaelckearney/monorepo/framework"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
@@ -37,10 +36,14 @@ import (
 
 // Server is one harness for one monorepo.
 type Server struct {
-	host   *config.Host
-	msg    platform.Messaging
-	issues platform.Issues
-	git    platform.Git
+	host         *config.Host
+	msg          platform.Messaging
+	issues       platform.Issues
+	git          platform.Git
+	ci           platform.Checks
+	sharedIssues bool
+	change       func(...string)
+	authorize    func(*http.Request) bool
 	// builtin is the built-in platform, when any part is on it.
 	builtin *builtin.Platform
 	rt      workspace.Runtime
@@ -89,57 +92,33 @@ func (s *Server) Drain() {
 
 // New reads harness.yaml in dir, mirrors the repo, and loads what the last
 // run left in db, the app's database. Listen and Run then serve it.
-func New(ctx context.Context, dir string, db *sql.DB) (*Server, error) {
+func newServer(ctx context.Context, dir string, db *sql.DB, opts Options) (_ *Server, err error) {
 	h, err := config.LoadHost(dir)
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
-		host:     h,
-		rt:       workspace.Runtime{Bin: h.Containers},
-		secret:   secrets(h.Secrets),
-		sessions: map[string]*Session{},
-		usage:    map[string]int{},
-		resets:   map[string]time.Time{},
-		ready:    map[string]bool{},
-		wake:     make(chan struct{}, 1),
-		started:  time.Now().Format(time.RFC3339),
+		host:      h,
+		change:    opts.Changed,
+		authorize: opts.Authorize,
+		rt:        workspace.Runtime{Bin: h.Containers},
+		secret:    secrets(h.Secrets),
+		sessions:  map[string]*Session{},
+		usage:     map[string]int{},
+		resets:    map[string]time.Time{},
+		ready:     map[string]bool{},
+		wake:      make(chan struct{}, 1),
+		started:   time.Now().Format(time.RFC3339),
 	}
 	sum := sha256.Sum256([]byte(h.Storage))
 	s.label = "harness.storage=" + hex.EncodeToString(sum[:6])
-	if h.Messaging.Platform == config.Builtin || h.Git.Platform == config.Builtin {
-		if s.builtin, err = OpenBuiltin(h); err != nil {
-			return nil, err
+	defer func() {
+		if err != nil {
+			s.closeBuiltin()
 		}
-		if h.Git.Platform == config.Builtin && !s.builtin.Ready() {
-			s.builtin.Close()
-			return nil, ErrNoRepo
-		}
-	}
-	switch h.Messaging.Platform {
-	case config.Builtin:
-		s.msg = s.builtin.Messaging()
-	case "slack":
-		s.msg = slack.New(h.Messaging.API, s.secret)
-	case "discord":
-		if h.Messaging.Server == "" {
-			return nil, fmt.Errorf("harness.yaml: messaging.server is missing; it is the Discord server's id")
-		}
-		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, s.secret)
-	default:
-		return nil, fmt.Errorf("harness.yaml: messaging platform %q is not supported; use builtin, discord or slack", h.Messaging.Platform)
-	}
-	switch h.Git.Platform {
-	case config.Builtin:
-		s.issues, s.git = s.builtin, s.builtin
-	case "github":
-		gh := github.New(h.Git.API, h.Git.Remote, h.Repo, s.secret)
-		s.issues, s.git = gh, gh
-		if h.Issues.API != "" && h.Issues.API != h.Git.API {
-			s.issues = github.New(h.Issues.API, h.Git.Remote, h.Repo, s.secret)
-		}
-	default:
-		return nil, fmt.Errorf("harness.yaml: git platform %q is not supported; use builtin or github", h.Git.Platform)
+	}()
+	if err := s.configurePlatforms(); err != nil {
+		return nil, err
 	}
 
 	for _, d := range []string{"clones", "agents/harness", "caches", "sessions"} {
@@ -151,10 +130,9 @@ func New(ctx context.Context, dir string, db *sql.DB) (*Server, error) {
 		return nil, err
 	}
 	if err := importOld(db, filepath.Join(h.Storage, "state.db")); err != nil {
-		s.closeBuiltin()
 		return nil, err
 	}
-	s.db = &store{db: db, changed: s.changed}
+	s.db = &store{db: db, changed: s.changed, notify: s.notify}
 	// A harness that was killed leaves its containers and clones behind.
 	s.rt.StopAll(s.label)
 	os.RemoveAll(filepath.Join(h.Storage, "clones"))
@@ -162,14 +140,75 @@ func New(ctx context.Context, dir string, db *sql.DB) (*Server, error) {
 	s.recover()
 
 	if err := s.mirror(ctx); err != nil {
-		s.closeBuiltin()
 		return nil, err
 	}
 	if err := s.loadRepo(ctx); err != nil {
-		s.closeBuiltin()
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *Server) configurePlatforms() error {
+	h := s.host
+	var err error
+	if h.Messaging.Platform == config.Builtin || h.Git.Platform == config.Builtin ||
+		h.Issues.Platform == config.Builtin || h.CI.Platform == config.Builtin {
+		if s.builtin, err = OpenBuiltin(h); err != nil {
+			return err
+		}
+		if h.Git.Platform == config.Builtin && !s.builtin.Ready() {
+			return ErrNoRepo
+		}
+	}
+	switch h.Messaging.Platform {
+	case config.Builtin:
+		s.msg = s.builtin.Messaging()
+	case "slack":
+		s.msg = slack.New(h.Messaging.API, s.secret)
+	case "discord":
+		if h.Messaging.Server == "" {
+			return fmt.Errorf("harness.yaml: messaging.server is missing; it is the Discord server's id")
+		}
+		s.msg = discord.New(h.Messaging.API, h.Messaging.Server, s.secret)
+	default:
+		return fmt.Errorf("harness.yaml: messaging platform %q is not supported; use builtin, discord or slack", h.Messaging.Platform)
+	}
+	switch h.Git.Platform {
+	case config.Builtin:
+		s.git = s.builtin
+	case "github":
+		s.git = github.New(h.Git.API, h.Git.Remote, h.Repo, s.secret)
+	default:
+		return fmt.Errorf("harness.yaml: git platform %q is not supported; use builtin or github", h.Git.Platform)
+	}
+
+	switch h.Issues.Platform {
+	case config.Builtin:
+		s.issues = s.builtin
+		s.sharedIssues = h.Git.Platform == config.Builtin
+	case "github":
+		s.sharedIssues = h.Git.Platform == "github" && h.Issues.Repo == h.Repo && h.Issues.API == h.Git.API
+		if s.sharedIssues {
+			s.issues = s.git.(*github.Client)
+		} else {
+			s.issues = github.New(h.Issues.API, h.Issues.Remote, h.Issues.Repo, s.secret)
+		}
+	}
+	switch h.CI.Platform {
+	case config.Builtin:
+		s.ci = s.builtin
+	case "github":
+		s.ci = github.New(h.CI.API, h.CI.Remote, h.CI.Repo, s.secret)
+	}
+	if s.builtin != nil {
+		source := ""
+		if h.Git.Platform != config.Builtin {
+			source = s.mirrorDir()
+		}
+		s.builtin.ConfigureCI(source, h.Image, h.CI.Platform == config.Builtin)
+		s.builtin.OnChange(func() { s.notify(builtin.Key) })
+	}
+	return nil
 }
 
 // ErrNoRepo is New's answer when the built-in platform has no repository
@@ -178,7 +217,8 @@ var ErrNoRepo = errors.New("the built-in platform has no repository yet")
 
 // OpenBuiltin opens the built-in platform harness.yaml's storage keeps.
 func OpenBuiltin(h *config.Host) (*builtin.Platform, error) {
-	return builtin.Open(filepath.Join(h.Storage, "platform"), strings.TrimPrefix(h.Repo, "you/"))
+	name := strings.TrimPrefix(h.Repo, "you/")
+	return builtin.Open(filepath.Join(h.Storage, "platform"), strings.ReplaceAll(name, "/", "-"))
 }
 
 // platforms is where each part is, for the app's pages.
@@ -194,6 +234,10 @@ func (s *Server) platforms() map[string]api.Platform {
 	if remote == "" {
 		remote = "https://github.com"
 	}
+	issueRemote := strings.TrimRight(h.Issues.Remote, "/")
+	if issueRemote == "" {
+		issueRemote = "https://github.com"
+	}
 	msg := ""
 	switch h.Messaging.Platform {
 	case "discord":
@@ -203,7 +247,7 @@ func (s *Server) platforms() map[string]api.Platform {
 	}
 	return map[string]api.Platform{
 		"messaging": place(h.Messaging.Platform, msg),
-		"issues":    place(h.Issues.Platform, remote+"/"+h.Repo+"/issues"),
+		"issues":    place(h.Issues.Platform, issueRemote+"/"+h.Issues.Repo+"/issues"),
 		"git":       place(h.Git.Platform, remote+"/"+h.Repo),
 	}
 }
@@ -333,7 +377,13 @@ func (s *Server) shutdown() {
 }
 
 // changed tells the pages showing State that it changed.
-func (s *Server) changed() { desktop.Changed(StateKey) }
+func (s *Server) changed() { s.notify(StateKey) }
+
+func (s *Server) notify(key string) {
+	if s.change != nil {
+		s.change(key)
+	}
+}
 
 // StateKey is what State depends on: a live function that shows it watches
 // it with desktop.Watch.
@@ -418,7 +468,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 		// The built-in repository, to clone and push to, for whoever the
 		// server lets in.
 		mux.HandleFunc("/git/", func(w http.ResponseWriter, r *http.Request) {
-			if !desktop.Authorized(r) {
+			if s.authorize == nil || !s.authorize(r) {
 				http.Error(w, "this server needs its token", http.StatusUnauthorized)
 				return
 			}

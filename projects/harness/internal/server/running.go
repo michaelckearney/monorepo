@@ -3,55 +3,102 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"net"
 	"net/http"
 	"time"
 )
 
-// Running is a harness started in a folder with a harness.yaml, serving
-// its own routes on its port, as harness start runs it on a host, and the
-// desktop app on your computer.
+// Options supplies the host's UI and worker client. A plain control plane
+// serves its own routes and can run without a desktop frontend.
+type Options struct {
+	Changed   func(...string)
+	Authorize func(*http.Request) bool
+	Prepare   func(context.Context, *Server) error
+	Serve     func(context.Context, *Server, []net.Listener) error
+}
+
+// Running owns the control plane and its HTTP listeners.
 type Running struct {
 	*Server
 	stop context.CancelFunc
-	http *http.Server
 	done chan struct{}
+	err  error
 }
 
-// Start starts the harness for the harness.yaml in dir, keeping its data
-// in db: the control plane, and its routes, for the containers, on its port.
-func Start(ctx context.Context, dir string, db *sql.DB) (*Running, error) {
-	ctx, stop := context.WithCancel(ctx)
-	s, err := New(ctx, dir, db)
+func Start(ctx context.Context, dir string, db *sql.DB, opts Options) (*Running, error) {
+	s, err := newServer(ctx, dir, db, opts)
 	if err != nil {
-		stop()
 		return nil, err
 	}
-	lns, err := s.Listen()
+	if opts.Prepare != nil {
+		if err := opts.Prepare(ctx, s); err != nil {
+			s.closeBuiltin()
+			return nil, err
+		}
+	}
+	listeners, err := s.Listen()
 	if err != nil {
 		s.closeBuiltin()
-		stop()
 		return nil, err
 	}
-	mux := http.NewServeMux()
-	s.Routes(mux)
-	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	for _, ln := range lns {
-		go hs.Serve(ln)
+	serve := opts.Serve
+	if serve == nil {
+		serve = serveRoutes
 	}
-	r := &Running{Server: s, stop: stop, http: hs, done: make(chan struct{})}
+	ctx, stop := context.WithCancel(ctx)
+	r := &Running{Server: s, stop: stop, done: make(chan struct{})}
 	go func() {
-		s.Run(ctx)
-		close(r.done)
+		defer close(r.done)
+		defer stop()
+		planeDone := make(chan struct{})
+		go func() {
+			defer close(planeDone)
+			s.Run(ctx)
+		}()
+		r.err = serve(ctx, s, listeners)
+		stop()
+		for _, listener := range listeners {
+			listener.Close()
+		}
+		<-planeDone
 	}()
 	return r, nil
 }
 
-// Stop stops the harness, as a host stopping it would, and waits for it:
-// its sessions stop, and are queued again on its next start.
-func (r *Running) Stop() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func serveRoutes(ctx context.Context, s *Server, listeners []net.Listener) error {
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	errs := make(chan error, len(listeners))
+	for _, listener := range listeners {
+		go func() { errs <- httpServer.Serve(listener) }()
+	}
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-errs:
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	r.http.Shutdown(ctx)
-	r.stop()
+	if shutdownErr := httpServer.Shutdown(shutdown); shutdownErr != nil {
+		httpServer.Close()
+		if err == nil {
+			err = shutdownErr
+		}
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func (r *Running) Wait() error {
 	<-r.done
+	return r.err
+}
+
+func (r *Running) Stop() {
+	r.stop()
+	r.Wait()
 }

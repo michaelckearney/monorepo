@@ -17,12 +17,15 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
 const usage = `usage: harness ci projects [--base <ref>]
        harness ci test --image <image> --cache <folder> <project>
+       harness ci releases --repo <owner/name>
        harness ci release --image <image> --cache <folder> --repo <owner/name>
 
 Run from the repo's root; test and release on a host with Docker.
@@ -32,6 +35,7 @@ Run from the repo's root; test and release on a host with Docker.
   test      runs the project's test command, from project.yaml, in the
             environment image. Each of the image's VOLUMEs is a folder in
             the cache folder, which CI keeps between runs.
+  releases  prints the published release catalog as JSON.
   release   releases each project that changed since its last release,
             versioned by the titles of the PRs that changed it, with what
             its build command makes. It needs the repo's tags, and
@@ -50,7 +54,7 @@ func Run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		verb = args[0]
 	}
-	if fs.Parse(args[min(1, len(args)):]) != nil || (verb != "projects" && (*image == "" || *cache == "")) {
+	if fs.Parse(args[min(1, len(args)):]) != nil || ((verb == "test" || verb == "release") && (*image == "" || *cache == "")) {
 		verb = ""
 	}
 	root, err := os.Getwd()
@@ -67,6 +71,11 @@ func Run(ctx context.Context, args []string) int {
 		}
 	case verb == "test" && fs.NArg() == 1:
 		err = Test(ctx, root, *image, *cache, fs.Arg(0), os.Stdout)
+	case verb == "releases" && fs.NArg() == 0 && *repo != "":
+		var catalog []publishedRelease
+		if catalog, err = fetchReleases(ctx, *repo, os.Getenv("GITHUB_TOKEN")); err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(catalog)
+		}
 	case verb == "release" && fs.NArg() == 0 && *repo != "" && os.Getenv("GITHUB_TOKEN") != "":
 		err = Release(ctx, root, *image, *cache, GitHub{Repo: *repo, Token: os.Getenv("GITHUB_TOKEN")}, os.Stdout)
 	default:
@@ -85,7 +94,30 @@ const sock = "/var/run/docker.sock"
 
 // Test runs the project's test command, in the checkout at root, in the
 // image. What it prints goes to out.
+const frameworkTarget = "./framework"
+
 func Test(ctx context.Context, root, image, cache, name string, out io.Writer) error {
+	if name == frameworkTarget {
+		dir := filepath.Join(root, "framework")
+		data, err := os.ReadFile(filepath.Join(dir, "framework.yaml"))
+		if err != nil {
+			return err
+		}
+		var framework struct {
+			Command []string `yaml:"command"`
+		}
+		if err := yaml.Unmarshal(data, &framework); err != nil {
+			return err
+		}
+		if len(framework.Command) == 0 {
+			return fmt.Errorf("framework/framework.yaml needs a command")
+		}
+		args := append(framework.Command, "test")
+		for i, arg := range args {
+			args[i] = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
+		}
+		return runInImage(ctx, root, image, cache, dir, strings.Join(args, " "), nil, out)
+	}
 	p, err := project(root, name)
 	if err != nil {
 		return err
@@ -102,6 +134,10 @@ func Test(ctx context.Context, root, image, cache, name string, out io.Writer) e
 // sees the checkout at the same path, so a project's tests can start
 // containers of their own, as the harness's story does.
 func inImage(ctx context.Context, root, image, cache, name, command string, env []string, out io.Writer) error {
+	return runInImage(ctx, root, image, cache, filepath.Join(root, "projects", name), command, env, out)
+}
+
+func runInImage(ctx context.Context, root, image, cache, dir, command string, env []string, out io.Writer) error {
 	var err error
 	if cache, err = filepath.Abs(cache); err != nil {
 		return err
@@ -120,7 +156,7 @@ func inImage(ctx context.Context, root, image, cache, name, command string, env 
 	cname := fmt.Sprintf("harness-ci-%d-%d", os.Getpid(), time.Now().UnixNano())
 	args := []string{"run", "--rm", "--name", cname, "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", root + ":" + root, "-v", "/tmp:/tmp", "-v", sock + ":" + sock,
-		"-w", filepath.Join(root, "projects", name)}
+		"-w", dir}
 	if gid, ok := groupOf(sock); ok {
 		args = append(args, "--group-add", fmt.Sprint(gid))
 	}
@@ -144,7 +180,7 @@ func inImage(ctx context.Context, root, image, cache, name, command string, env 
 		if ctx.Err() != nil {
 			exec.Command("docker", "rm", "-f", cname).Run()
 		}
-		return fmt.Errorf("%s: %s: %w", name, command, err)
+		return fmt.Errorf("%s: %s: %w", dir, command, err)
 	}
 	return nil
 }
@@ -166,14 +202,28 @@ func Projects(root, base string) ([]string, error) {
 	for _, p := range paths {
 		all = append(all, filepath.Base(filepath.Dir(p)))
 	}
+	framework := false
+	if _, err := os.Stat(filepath.Join(root, "framework", "framework.yaml")); err == nil {
+		framework = true
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if base == "" {
-		return all, nil
+		return testTargets(all, framework), nil
 	}
 	out, err := git(root, "diff", "--name-only", base+"...HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s...HEAD: %w", base, err)
 	}
-	return changed(strings.Fields(out), all), nil
+	files := strings.Fields(out)
+	return changed(files, testTargets(all, framework)), nil
+}
+
+func testTargets(projects []string, framework bool) []string {
+	if framework {
+		return append(projects, frameworkTarget)
+	}
+	return projects
 }
 
 // changed is the projects files are in, or every project when a file is

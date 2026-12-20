@@ -143,11 +143,11 @@ sets it up.
 
 ```
 merge to main that changes projects/harness or framework
-   └─► CI: tests ─► release harness/v1.x.y: launcher and runtime, per platform
+   └─► CI: tests ─► release harness/v2.x.y: launcher and runtime, per platform
 
 harness start (the launcher, on the host)
-   ├─ reads version: 1 from repo.yaml on main
-   ├─ downloads the newest harness/v1.* runtime, checks its SHA-256, runs it
+   ├─ reads version: 2 from repo.yaml on main
+   ├─ downloads the newest harness/v2.* runtime, checks its SHA-256, runs it
    ├─ every 5 minutes: a newer release? download it, tell the runtime to start
    │  no new session, and switch once the running ones end
    └─ a runtime that exits within 3 minutes is marked bad: back to the last good one
@@ -156,7 +156,7 @@ harness start (the launcher, on the host)
 The runtimes are in `~/.harness/server/runtimes`, with `good` (the last that
 stayed up) and `bad`. A bad release is fixed by reverting it on main; CI
 releases the revert as the next version. A breaking change bumps
-`version:` in repo.yaml in the same PR, and releases v2.0.0.
+`version:` in repo.yaml in the same PR, and begins a new major release series.
 
 A harness keeps everything in the folder its `harness.yaml` is in. For
 `harness start`, on a server, that is `~/.harness/server`; for the app's
@@ -189,6 +189,21 @@ secrets:                          # commands, run each time a secret is needed
   owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, and attachments
 port: 7420
 ```
+
+The host can choose its issue tracker and CI separately from Git. For
+example, with Git on GitHub, set `issues: { platform: builtin }` and
+`ci: { platform: builtin }` to track issues and run CI on the Harness host.
+Built-in CI works from the host's mirror. To read checks or issues from a
+different GitHub repository, set `repo: owner/name` in that section.
+Set the top-level `image` to choose the environment image repository
+without its Dockerfile-derived tag. With these fields omitted, issues
+and CI use the Git provider's defaults.
+
+A project's build writes a JSON result to `HARNESS_RESULT`. Its
+`artifacts` list contains the project-relative `path` and published
+`name` of each file. The publisher uses that list and adds checksums.
+Both CI runners test the framework with its declared command when a
+change can affect shared tooling. They also run the affected project tests.
 
 - **GitHub** is reached as a GitHub App installed on the repo. The harness
   polls it every `poll` (15 seconds by default): comments, reviews, closes,

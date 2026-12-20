@@ -21,7 +21,6 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
-	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
@@ -172,7 +171,7 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 		var items []map[string]any
 		s.mu.Lock()
 		for _, n := range t.Clean {
-			if it := s.itemByNumber(n); it != nil && it.State == "open" {
+			if it := s.itemByIssue(n); it != nil && it.State == "open" {
 				items = append(items, map[string]any{"issue": it.Issue, "pr": it.PR, "title": it.Title, "summary": it.Summary, "branch": it.Branch})
 			}
 		}
@@ -185,6 +184,13 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 // owner is who owns the repo: on GitHub its owner, and on the built-in
 // platform you.
 func (s *Server) owner() string { return strings.Split(s.host.Repo, "/")[0] }
+
+func (s *Server) issueOwner() string {
+	if s.host.Issues.Platform == config.Builtin {
+		return "you"
+	}
+	return strings.Split(s.host.Issues.Repo, "/")[0]
+}
 
 func (s *Server) repoBot(bot string) (b struct {
 	Cap   int
@@ -542,22 +548,22 @@ func (s *Server) agentState(sess *Session, rt agent.Runtime) (string, bool, erro
 }
 
 // image is the session image: the one CI built from the Dockerfile on ref
-// and pushed to the Git platform's registry, tagged by the Dockerfile's
+// and made available under the configured image name, tagged by the Dockerfile's
 // contents. A branch whose Dockerfile changed has its image once CI has
 // run on it; until then its sessions use main's.
 func (s *Server) image(ctx context.Context, ref string) (string, error) {
 	name := func(ref string) (string, error) {
 		df, err := s.mirrorGit(ctx, "show", ref+":Dockerfile")
 		if err != nil {
-			if s.builtin == nil || s.git != platform.Git(s.builtin) {
+			if s.host.CI.Platform != config.Builtin {
 				return "", fmt.Errorf("the repo has no Dockerfile at its root on %s", ref)
 			}
 			df = string(workspace.DefaultDockerfile)
 		}
-		image := s.git.Image() + ":" + workspace.Tag([]byte(df))
+		image := s.host.Image + ":" + workspace.Tag([]byte(df))
 		// The built-in platform's CI builds its images here, and pushes
 		// none: one it has not built yet is built now.
-		if s.builtin != nil && s.git == platform.Git(s.builtin) {
+		if s.host.CI.Platform == config.Builtin {
 			if err := ci.BuildImage(ctx, image, []byte(df), io.Discard); err != nil {
 				return "", err
 			}
