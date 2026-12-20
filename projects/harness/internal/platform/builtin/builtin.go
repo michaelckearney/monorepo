@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,8 +117,9 @@ func Open(dir, name string) (*Platform, error) {
 		db.Close()
 		return nil, fmt.Errorf("platform.db: %v", err)
 	}
-	p := &Platform{dir: dir, name: name, db: store{db}}
-	p.ci = &ci{p: p}
+	p := &Platform{dir: dir, name: name}
+	p.db = store{DB: db, changed: p.touch}
+	p.ci = &ci{p: p, source: p.Bare(), image: p.Image(), enabled: true}
 	p.msg.p = p
 	for _, ch := range []string{"general"} {
 		p.db.Exec("INSERT OR IGNORE INTO channels (name, created) VALUES (?, ?)", ch, stamp())
@@ -208,6 +210,9 @@ func (p *Platform) Poll(ctx context.Context, since time.Time) ([]platform.Event,
 	// Its one connection is free again, for the links.
 	for i := range out {
 		out[i].Link = p.IssueLink(out[i].Number)
+		if out[i].Kind == platform.IssueCommented && strings.Contains(out[i].Link, "#/repository/pulls/") {
+			out[i].Kind = platform.PRCommented
+		}
 	}
 	return out, nil
 }

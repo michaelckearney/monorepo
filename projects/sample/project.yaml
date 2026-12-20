@@ -2,16 +2,7 @@
 # change nothing anyone uses. It has no build:, so it is never released.
 run:
   modes: [prod]
-  command: |
-    docker run --rm --init --user "$(id -u):$(id -g)" \
-      -v "$HARNESS_SRC:/work" -w /work/projects/sample \
-      -v harness-go-mod:/home/harness/go/pkg/mod -v harness-cache:/home/harness/.cache \
-      -v harness-npm:/home/harness/.npm -v harness-deps:/home/harness/.harness \
-      -e HARNESS_PROJECT=/work/projects/sample -e HARNESS_VERSION \
-      "$HARNESS_IMAGE" \
-      go -C ../../framework run ./cmd/desktop build -mode="$HARNESS_MODE" -platform="$HARNESS_OS/$HARNESS_ARCH" -out=out
-    set -- out/*
-    case "$1" in *.app) exec "$1"/Contents/MacOS/* ;; *) exec "$1" ;; esac
+  command: sh ../../framework/preview.sh
 test:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
 framework:

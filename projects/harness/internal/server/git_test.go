@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
@@ -263,8 +264,9 @@ func (f *issuesLog) SetLabels(_ context.Context, n int, labels []string) error {
 	f.labels[n] = labels
 	return nil
 }
-func (f *issuesLog) Search(context.Context, string) ([]platform.Issue, error) { return nil, nil }
-func (f *issuesLog) ParseLink(string) (int, bool)                             { return 0, false }
+func (f *issuesLog) Search(context.Context, string) ([]platform.Issue, error)  { return nil, nil }
+func (f *issuesLog) Poll(context.Context, time.Time) ([]platform.Event, error) { return nil, nil }
+func (f *issuesLog) ParseLink(string) (int, bool)                              { return 0, false }
 
 // TestEscalate: an item in one project that needs a change outside it
 // moves to the whole repo, once its work is committed, and its next turn
