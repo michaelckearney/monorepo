@@ -176,7 +176,7 @@ func (p *Platform) review(ctx context.Context, n int, user, state, body string) 
 
 // Approve approves as you: the harness approves only when you press
 // Approve on a card, and you are the only person here.
-func (p *Platform) Approve(ctx context.Context, n int, _ string) error {
+func (p *Platform) Approve(ctx context.Context, n int) error {
 	return p.review(ctx, n, Owner, "APPROVED", "")
 }
 
@@ -370,13 +370,13 @@ func (p *Platform) Blob(ctx context.Context, ref, file string) ([]byte, error) {
 
 // Status is CI on a commit. A commit CI has not run on yet starts a run.
 func (p *Platform) Status(ctx context.Context, sha string) (platform.CI, error) {
-	if p.sha(sha) == "" {
+	if _, err := gitIn(ctx, p.ci.source, nil, "rev-parse", "--verify", sha+"^{commit}"); err != nil {
 		return platform.CI{}, fmt.Errorf("there is no commit %s", sha)
 	}
 	r, ok := p.ci.latest(sha)
 	if !ok {
 		ref := ""
-		if p.sha("refs/heads/main") == sha {
+		if main, _ := gitIn(ctx, p.ci.source, nil, "rev-parse", "refs/heads/main"); strings.TrimSpace(main) == sha {
 			ref = "main"
 		}
 		p.ci.start(sha, ref)
@@ -597,9 +597,6 @@ func (p *Platform) Serve(w http.ResponseWriter, r *http.Request) {
 	if err := cmd.Run(); err != nil {
 		http.Error(w, strings.TrimSpace(errb.String()), http.StatusInternalServerError)
 		return
-	}
-	if strings.HasSuffix(rest, "git-receive-pack") {
-		changed() // a push: the repository's branches and commits
 	}
 	// A CGI answer: headers, a blank line, then the body.
 	head, body, _ := bytes.Cut(out.Bytes(), []byte("\r\n\r\n"))

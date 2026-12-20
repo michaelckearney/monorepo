@@ -7,9 +7,8 @@ run:
 test:
   command: go test ./...
 build:
-  command: go build -o out/hello .
-  artifacts:
-    - source: out/hello
-      target: hello
+  command: |
+    go build -o out/hello . &&
+    printf '%s\n' '{"artifacts":[{"path":"out/hello","name":"hello"}]}' > "$HARNESS_RESULT"
 framework:
   kind: go

@@ -46,8 +46,8 @@ func (s *Server) Item(ctx context.Context, n int) (api.Item, error) {
 	// An item is one conversation, so the pull request's comments, such
 	// as yours on a review, are in it too.
 	if it.PR != 0 {
-		if pr, err := s.issues.GetIssue(ctx, it.PR); err == nil {
-			for _, c := range pr.Comments {
+		if comments, err := s.git.PRComments(ctx, it.PR); err == nil {
+			for _, c := range comments {
 				out.Timeline = append(out.Timeline, api.Event{Time: rfc(c.Time), User: c.User, Body: c.Body, OnPR: true})
 			}
 		}
@@ -84,7 +84,7 @@ func (s *Server) prView(ctx context.Context, it Item) (*api.PR, error) {
 		v.State = "merged"
 	}
 	if pr.Head != "" {
-		if ci, err := s.git.Status(ctx, pr.Head); err == nil {
+		if ci, err := s.ci.Status(ctx, pr.Head); err == nil {
 			v.CI, v.CIText = ci.State, ci.Description
 		}
 	}

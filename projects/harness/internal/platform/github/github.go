@@ -155,18 +155,27 @@ func (c *Client) GetIssue(ctx context.Context, number int) (platform.Issue, erro
 		return platform.Issue{}, err
 	}
 	is := out.issue()
+	var err error
+	is.Comments, err = c.PRComments(ctx, number)
+	return is, err
+}
+
+// PRComments reads conversation comments on a pull request. GitHub uses
+// the issues endpoint for both kinds of conversation.
+func (c *Client) PRComments(ctx context.Context, number int) ([]platform.Comment, error) {
 	var cs []struct {
 		Body      string    `json:"body"`
 		User      ghUser    `json:"user"`
 		CreatedAt time.Time `json:"created_at"`
 	}
 	if err := c.do(ctx, "GET", fmt.Sprintf("%s/issues/%d/comments", c.repo(), number), nil, &cs); err != nil {
-		return is, err
+		return nil, err
 	}
+	var comments []platform.Comment
 	for _, cm := range cs {
-		is.Comments = append(is.Comments, platform.Comment{User: cm.User.Login, Body: cm.Body, Time: cm.CreatedAt})
+		comments = append(comments, platform.Comment{User: cm.User.Login, Body: cm.Body, Time: cm.CreatedAt})
 	}
-	return is, nil
+	return comments, nil
 }
 
 // CloseIssue closes an issue. GitHub may be closing it at the same time,
@@ -224,9 +233,17 @@ func (c *Client) ParseLink(link string) (int, bool) {
 
 func (c *Client) CloneURL() string { return c.Remote + "/" + c.Repo + ".git" }
 
-// Image is the repo's package on GitHub's container registry, which needs
-// a lowercase name.
-func (c *Client) Image() string { return "ghcr.io/" + strings.ToLower(c.Repo) }
+func (c *Client) SearchPRs(ctx context.Context, query string) ([]platform.Issue, error) {
+	return c.Search(ctx, query)
+}
+
+func (c *Client) ParsePRLink(link string) (int, bool) {
+	m := linkRe.FindStringSubmatch(link)
+	if m == nil || m[1] != "pull" {
+		return 0, false
+	}
+	return c.ParseLink(link)
+}
 
 func (c *Client) AuthHeader() (string, error) {
 	token, err := c.token(context.Background())
@@ -300,8 +317,12 @@ func (c *Client) Files(ctx context.Context, number int) ([]platform.PRFile, erro
 	return fs, nil
 }
 
-// Approve approves the PR as whoever token is, not as the App.
-func (c *Client) Approve(ctx context.Context, number int, token string) error {
+// Approve approves as the owner. The GitHub App cannot approve its own PR.
+func (c *Client) Approve(ctx context.Context, number int) error {
+	token, err := c.Secret("owner_github_token")
+	if err != nil {
+		return err
+	}
 	b, _ := json.Marshal(map[string]any{"event": "APPROVE"})
 	req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("%s%s/pulls/%d/reviews", c.API, c.repo(), number), bytes.NewReader(b))
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
@@ -87,9 +88,18 @@ func slug(s string) string {
 	return s
 }
 
-func (s *Server) itemByNumber(n int) *Item {
+func (s *Server) itemByIssue(n int) *Item {
 	for _, it := range s.items {
-		if it.PR == n || it.Issue == n {
+		if it.Issue == n {
+			return it
+		}
+	}
+	return nil
+}
+
+func (s *Server) itemByPR(n int) *Item {
+	for _, it := range s.items {
+		if it.PR == n {
 			return it
 		}
 	}
@@ -152,7 +162,8 @@ func (s *Server) handle(e platform.Event) {
 	if e.Self {
 		return
 	}
-	if (e.Kind == platform.PRReviewSubmitted || e.Kind == platform.IssueCommented) && e.User != s.owner() {
+	if ((e.Kind == platform.PRReviewSubmitted || e.Kind == platform.PRCommented) && e.User != s.owner()) ||
+		(e.Kind == platform.IssueCommented && e.User != s.issueOwner()) {
 		return
 	}
 	s.mu.Lock()
@@ -163,7 +174,7 @@ func (s *Server) handle(e platform.Event) {
 		th := &Thread{Channel: e.Channel, TS: e.Thread, User: e.User, Text: e.Text, Link: s.msg.Permalink(e.Channel, e.Thread)}
 		s.queue(&Task{Bot: "chat", Thread: th, Reason: "a message in #" + e.Channel + ": " + e.Text, Now: "replying in #" + e.Channel})
 	case platform.PRReviewSubmitted:
-		it := s.itemByNumber(e.Number)
+		it := s.itemByPR(e.Number)
 		if it == nil || it.State != "open" {
 			return
 		}
@@ -199,7 +210,10 @@ func (s *Server) handle(e platform.Event) {
 			go s.gate(it)
 		}
 	case platform.PRClosed, platform.IssueClosed:
-		it := s.itemByNumber(e.Number)
+		it := s.itemByIssue(e.Number)
+		if e.Kind == platform.PRClosed {
+			it = s.itemByPR(e.Number)
+		}
 		if it == nil || it.State != "open" {
 			return
 		}
@@ -211,13 +225,13 @@ func (s *Server) handle(e platform.Event) {
 		what := map[string]string{platform.PRClosed: "the PR", platform.IssueClosed: "the issue"}[e.Kind]
 		go s.closeItem(context.Background(), it, "", "you closed "+what, "you")
 	case platform.IssueReopened:
-		it := s.itemByNumber(e.Number)
+		it := s.itemByIssue(e.Number)
 		if it == nil || it.State != "closed" || it.Issue != e.Number {
 			return
 		}
 		go s.reopenItem(it)
 	case platform.IssueLabeled:
-		it := s.itemByNumber(e.Number)
+		it := s.itemByIssue(e.Number)
 		if it == nil || it.Issue != e.Number {
 			return
 		}
@@ -238,12 +252,16 @@ func (s *Server) handle(e platform.Event) {
 			}
 			s.log(entry{Actor: "you", Platform: "issues", Item: it.Issue, Text: text, Link: e.Link})
 		}
-	case platform.IssueCommented:
-		it := s.itemByNumber(e.Number)
+	case platform.IssueCommented, platform.PRCommented:
+		it := s.itemByIssue(e.Number)
+		source := "issues"
+		if e.Kind == platform.PRCommented {
+			it, source = s.itemByPR(e.Number), "git"
+		}
 		if it == nil || it.State != "open" {
 			return
 		}
-		s.log(entry{Actor: "you", Platform: "issues", Item: it.Issue, Text: "commented: " + e.Text, Link: e.Link})
+		s.log(entry{Actor: "you", Platform: source, Item: it.Issue, Text: "commented: " + e.Text, Link: e.Link})
 		s.queue(&Task{Bot: "implementer", Item: it, Reason: "your comment: " + e.Text, Now: "reading your comment"})
 	case platform.MainPushed:
 		s.log(entry{Actor: "you", Platform: "git", Text: fmt.Sprintf("%s pushed to main", e.User)})
@@ -292,7 +310,7 @@ func (s *Server) openItem(ctx context.Context, title, body, origin string, th *T
 		s.deleteBranch(ctx, branch)
 		return nil, err
 	}
-	pr, err := s.git.OpenPR(ctx, title, fmt.Sprintf("Closes #%d\n\n_Work in progress._", issue.Number), branch, "main", true)
+	pr, err := s.git.OpenPR(ctx, title, s.issueReference(issue.Number, issue.URL)+"\n\n_Work in progress._", branch, "main", true)
 	if err != nil {
 		s.deleteBranch(ctx, branch)
 		return nil, err
@@ -309,6 +327,13 @@ func (s *Server) openItem(ctx context.Context, title, body, origin string, th *T
 	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("draft PR #%d for #%d", pr.Number, issue.Number), Link: pr.URL})
 	s.queue(&Task{Bot: "implementer", Item: it, Reason: "the item opened", Now: "starting on it"})
 	return it, nil
+}
+
+func (s *Server) issueReference(number int, url string) string {
+	if s.sharedIssues {
+		return fmt.Sprintf("Closes #%d", number)
+	}
+	return url
 }
 
 // closeItem closes the item's issue and PR together, with the reason on
@@ -402,7 +427,7 @@ func (s *Server) gate(it *Item) {
 		return
 	}
 	head := s.rev(ctx, "refs/heads/"+it.Branch)
-	if ci, err := s.git.Status(ctx, head); err != nil || ci.State != "success" {
+	if ci, err := s.ci.Status(ctx, head); err != nil || ci.State != "success" {
 		return
 	}
 	if !s.upToDate(ctx, it.Branch) {
@@ -446,6 +471,11 @@ func (s *Server) merged(it *Item, sha, text string) {
 		}
 	}
 	// pollMain compares main with this, so the merge is not taken for a push.
+	if s.host.CI.Platform == config.Builtin {
+		if _, err := s.ci.Status(ctx, sha); err != nil {
+			log.Printf("starting CI on merged commit: %v", err)
+		}
+	}
 	s.db.set("main", sha)
 	s.deleteBranch(ctx, it.Branch)
 	s.mu.Lock()
@@ -523,7 +553,7 @@ func (s *Server) mainChanged(ctx context.Context, from *Item, sha string) {
 func (s *Server) coordinated(ctx context.Context, t *Task, touched map[int]bool) {
 	for _, n := range t.Clean {
 		s.mu.Lock()
-		it := s.itemByNumber(n)
+		it := s.itemByIssue(n)
 		// A branch whose implementer is working, or about to, is left alone:
 		// a push under it would refuse the implementer's. Main is brought in
 		// when its session ends.

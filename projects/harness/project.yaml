@@ -14,16 +14,7 @@
 # it with hot reload.
 run:
   modes: [prod, dev]
-  command: |
-    docker run --rm --init --user "$(id -u):$(id -g)" \
-      -v "$HARNESS_SRC:/work" -w /work/projects/harness \
-      -v harness-go-mod:/home/harness/go/pkg/mod -v harness-cache:/home/harness/.cache \
-      -v harness-npm:/home/harness/.npm -v harness-deps:/home/harness/.harness \
-      -e HARNESS_PROJECT=/work/projects/harness -e HARNESS_VERSION \
-      "$HARNESS_IMAGE" \
-      go -C ../../framework run ./cmd/desktop build -mode="$HARNESS_MODE" -platform="$HARNESS_OS/$HARNESS_ARCH" -out=out
-    set -- out/*
-    case "$1" in *.app) exec "$1"/Contents/MacOS/* ;; *) exec "$1" ;; esac
+  command: sh ../../framework/preview.sh
 test:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
 # A release is the launcher (harness-launcher) and the runtime
@@ -35,19 +26,13 @@ test:
 build:
   command: |
     set -e
+    set --
     for p in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-      GOOS=${p%-*} GOARCH=${p#*-} CGO_ENABLED=0 go build -trimpath -o dist/harness-launcher-$p ./launcher
+      asset="dist/harness-launcher-$p"
+      GOOS=${p%-*} GOARCH=${p#*-} CGO_ENABLED=0 go build -trimpath -o "$asset" ./launcher
+      set -- "$@" -asset "$asset"
     done
-    HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build
-  artifacts:
-    - { source: dist/harness-launcher-linux-amd64, target: harness-launcher-linux-amd64 }
-    - { source: dist/harness-launcher-linux-arm64, target: harness-launcher-linux-arm64 }
-    - { source: dist/harness-launcher-darwin-amd64, target: harness-launcher-darwin-amd64 }
-    - { source: dist/harness-launcher-darwin-arm64, target: harness-launcher-darwin-arm64 }
-    - { source: build/linux-amd64/harness, target: harness-runtime-linux-amd64 }
-    - { source: build/linux-arm64/harness, target: harness-runtime-linux-arm64 }
-    - { source: build/darwin-amd64/Harness.app/Contents/MacOS/harness, target: harness-runtime-darwin-amd64 }
-    - { source: build/darwin-arm64/Harness.app/Contents/MacOS/harness, target: harness-runtime-darwin-arm64 }
+    HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets "$@"
 framework:
   name: Harness
   id: com.michaelckearney.harness

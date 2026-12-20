@@ -12,14 +12,11 @@ package site
 
 import (
 	"bytes"
-	"context"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -42,7 +39,7 @@ var files embed.FS
 
 var layout = template.Must(template.ParseFS(files, "layout.html"))
 
-// Release is one of the repository's releases on GitHub.
+// Release is one of the repository's published releases.
 type Release struct {
 	Tag        string  `json:"tag_name"`
 	URL        string  `json:"html_url"`
@@ -561,49 +558,4 @@ func copyFile(from, to string) error {
 		return err
 	}
 	return out.Close()
-}
-
-// API is GitHub's API, where Fetch reads the releases.
-var API = "https://api.github.com"
-
-// Fetch reads every release of a GitHub repository, such as owner/monorepo,
-// with token if it isn't "".
-func Fetch(ctx context.Context, repo, token string) ([]Release, error) {
-	var all []Release
-	next := fmt.Sprintf("%s/repos/%s/releases?per_page=100", API, repo)
-	for next != "" {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/vnd.github+json")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil, fail("could not read %s's releases from GitHub: %v", repo, err)
-		}
-		var page []Release
-		err = json.NewDecoder(resp.Body).Decode(&page)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fail("could not read %s's releases from GitHub: %s", repo, resp.Status)
-		}
-		if err != nil {
-			return nil, fail("could not read %s's releases from GitHub: %v", repo, err)
-		}
-		all = append(all, page...)
-		next = nextPage(resp.Header.Get("Link"))
-	}
-	return all, nil
-}
-
-var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
-
-func nextPage(header string) string {
-	if m := nextLink.FindStringSubmatch(header); m != nil {
-		return m[1]
-	}
-	return ""
 }

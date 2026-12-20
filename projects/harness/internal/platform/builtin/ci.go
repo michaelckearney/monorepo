@@ -29,7 +29,12 @@ import (
 // when a merge moves main. Each run has the environment image, built here
 // from the commit's Dockerfile, and never pushed.
 type ci struct {
-	p *Platform
+	p       *Platform
+	source  string
+	image   string
+	enabled bool
+	queue   sync.Mutex
+	closed  bool
 	// steps runs a run's steps: harness ci's, unless a test says otherwise.
 	steps func(ctx context.Context, sha, ref string, out io.Writer) error
 
@@ -53,20 +58,14 @@ type Run struct {
 	Subject     string `json:"subject"`
 }
 
-func (c *ci) context() context.Context {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ctx == nil {
-		c.ctx, c.end = context.WithCancel(context.Background())
-		c.logs = map[int64]*bytes.Buffer{}
-	}
-	return c.ctx
-}
-
-// stop cancels the runs going, and waits for them.
+// stop prevents new runs from entering the queue and waits for the rest.
 func (c *ci) stop() {
-	c.context()
-	c.end()
+	c.queue.Lock()
+	c.closed = true
+	if c.end != nil {
+		c.end()
+	}
+	c.queue.Unlock()
 	c.wg.Wait()
 }
 
@@ -86,7 +85,18 @@ func (c *ci) latest(sha string) (Run, bool) {
 
 // start queues a run on a commit, unless one is queued or going.
 func (c *ci) start(sha, ref string) {
-	ctx := c.context()
+	c.queue.Lock()
+	defer c.queue.Unlock()
+	if !c.enabled || c.closed {
+		return
+	}
+	if c.ctx == nil {
+		c.ctx, c.end = context.WithCancel(context.Background())
+		c.mu.Lock()
+		c.logs = make(map[int64]*bytes.Buffer)
+		c.mu.Unlock()
+	}
+	ctx := c.ctx
 	if r, ok := c.latest(sha); ok && (r.State == "pending" || r.State == "running") {
 		return
 	}
@@ -116,7 +126,7 @@ func (c *ci) run(ctx context.Context, id int64, sha, ref string) {
 	c.mu.Unlock()
 	c.p.db.Exec("UPDATE runs SET state = 'running' WHERE id = ?", id)
 	c.p.touch()
-	w := &lockedWriter{mu: &c.mu, w: &log}
+	w := &lockedWriter{mu: &c.mu, w: &log, changed: c.p.touch}
 	steps := c.steps
 	if steps == nil {
 		steps = c.harnessCI
@@ -151,7 +161,7 @@ func (c *ci) harnessCI(ctx context.Context, sha, ref string, out io.Writer) erro
 	}
 	defer os.RemoveAll(root)
 	for _, args := range [][]string{
-		{"clone", "--quiet", "--no-hardlinks", "--no-checkout", c.p.Bare(), root},
+		{"clone", "--quiet", "--no-hardlinks", "--no-checkout", c.source, root},
 		{"-C", root, "checkout", "--quiet", "--detach", sha},
 	} {
 		if _, err := gitIn(ctx, c.p.dir, nil, args...); err != nil {
@@ -162,7 +172,7 @@ func (c *ci) harnessCI(ctx context.Context, sha, ref string, out io.Writer) erro
 	if err != nil {
 		df = workspace.DefaultDockerfile
 	}
-	image := c.p.Image() + ":" + workspace.Tag(df)
+	image := c.image + ":" + workspace.Tag(df)
 	if err := hci.BuildImage(ctx, image, df, out); err != nil {
 		return err
 	}
@@ -250,14 +260,15 @@ func (p *Platform) Rerun(ctx context.Context, id int64) error {
 }
 
 type lockedWriter struct {
-	mu *sync.Mutex
-	w  *bytes.Buffer
+	mu      *sync.Mutex
+	w       *bytes.Buffer
+	changed func()
 }
 
 func (l *lockedWriter) Write(b []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	defer changed() // the log of a run going now is shown as it grows
+	defer l.changed() // the log of a run going now is shown as it grows
 	return l.w.Write(b)
 }
 
@@ -348,4 +359,14 @@ func (p *Platform) Asset(tag, name string) (string, error) {
 		return "", fmt.Errorf("%s has no asset %s", tag, name)
 	}
 	return f, nil
+}
+
+// ConfigureCI sets the repository and image used by the built-in CI runner.
+// When the Git provider is external, source is its local mirror.
+func (p *Platform) ConfigureCI(source, image string, enabled bool) {
+	if source != "" {
+		p.ci.source = source
+	}
+	p.ci.image = image
+	p.ci.enabled = enabled
 }

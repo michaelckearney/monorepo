@@ -14,8 +14,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/michaelckearney/monorepo/framework"
 )
 
 // InstallClient puts the harness client where the containers find it,
@@ -27,7 +25,7 @@ import (
 //     and checks it against the release's SHA256SUMS.
 //   - A build between releases builds it from the source it was built
 //     from, with Go.
-func (s *Server) InstallClient(ctx context.Context) error {
+func (s *Server) InstallClient(ctx context.Context, version, releases string) error {
 	path := filepath.Join(s.host.Storage, "agents", "harness", "harness")
 	if runtime.GOOS == "linux" {
 		self, err := os.Executable()
@@ -40,12 +38,12 @@ func (s *Server) InstallClient(ctx context.Context) error {
 		}
 		return writeExec(path, data)
 	}
-	v := desktop.Version()
-	if v != "" && !strings.Contains(v, "-") && desktop.Releases() != "" {
+	v := version
+	if v != "" && !strings.Contains(v, "-") && releases != "" {
 		if have, err := os.ReadFile(path + ".version"); err == nil && string(have) == v {
 			return nil
 		}
-		if err := download(ctx, desktop.Releases(), "harness/v"+v, "harness-runtime-linux-"+runtime.GOARCH, path); err != nil {
+		if err := download(ctx, releases, "harness/v"+v, "harness-runtime-linux-"+runtime.GOARCH, path); err != nil {
 			return fmt.Errorf("getting the bots' harness client: %w", err)
 		}
 		return os.WriteFile(path+".version", []byte(v), 0o644)

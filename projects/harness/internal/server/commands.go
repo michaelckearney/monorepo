@@ -178,7 +178,7 @@ func (s *Server) prDetail(ctx context.Context, n int) (prDetail, error) {
 		return prDetail{}, err
 	}
 	d := prDetail{Head: pr.Head}
-	if ci, err := s.git.Status(ctx, pr.Head); err == nil {
+	if ci, err := s.ci.Status(ctx, pr.Head); err == nil {
 		d.CI, d.CIText = ci.State, ci.Description
 	}
 	if d.Reviews, err = s.git.Reviews(ctx, n); err != nil {
@@ -396,13 +396,29 @@ func (s *Server) target(sess *Session, c Call) (*Item, error) {
 		}
 		return sess.Task.Item, nil
 	}
-	n, err := strconv.Atoi(strings.TrimPrefix(c.Flags["item"], "#"))
+	target := c.Flags["item"]
+	if n, ok := s.issues.ParseLink(target); ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if it := s.itemByIssue(n); it != nil {
+			return it, nil
+		}
+		return nil, fmt.Errorf("#%d is not a work item", n)
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(target, "#"))
 	if err != nil {
 		return nil, fmt.Errorf("name the item with --item <n>, its issue or PR number")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	it := s.itemByNumber(n)
+	it := s.itemByIssue(n)
+	pr := s.itemByPR(n)
+	if it != nil && pr != nil && pr != it {
+		return nil, fmt.Errorf("#%d identifies both an issue and a pull request; use the issue link", n)
+	}
+	if it == nil {
+		it = pr
+	}
 	if it == nil {
 		return nil, fmt.Errorf("#%d is not a work item", n)
 	}
@@ -423,6 +439,16 @@ func (s *Server) search(ctx context.Context, sess *Session, c Call) (result, err
 	items, err := s.issues.Search(ctx, q)
 	if err != nil {
 		return result{}, err
+	}
+	if !s.sharedIssues {
+		items = slices.DeleteFunc(items, func(i platform.Issue) bool { return i.IsPR })
+		if !slices.Contains(strings.Fields(q), "is:issue") {
+			prs, err := s.git.SearchPRs(ctx, "is:pr "+q)
+			if err != nil {
+				return result{}, err
+			}
+			items = append(items, prs...)
+		}
 	}
 	for _, i := range items {
 		k := "issue"
@@ -453,6 +479,22 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 		return result{}, fmt.Errorf("read takes one link")
 	}
 	link := c.Args[0]
+	if n, ok := s.git.ParsePRLink(link); ok && !s.sharedIssues {
+		pr, err := s.prDetail(ctx, n)
+		if err != nil {
+			return result{}, err
+		}
+		comments, err := s.git.PRComments(ctx, n)
+		if err != nil {
+			return result{}, err
+		}
+		var body strings.Builder
+		body.WriteString(pr.text())
+		for _, comment := range comments {
+			fmt.Fprintf(&body, "\n%s: %s\n", comment.User, comment.Body)
+		}
+		return result{Text: body.String(), Data: map[string]any{"pr": pr, "comments": comments}}, nil
+	}
 	if n, ok := s.issues.ParseLink(link); ok {
 		is, err := s.issues.GetIssue(ctx, n)
 		if err != nil {
@@ -751,7 +793,7 @@ func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error
 	if s.rev(ctx, "refs/heads/"+it.Branch) != strings.TrimSpace(head) {
 		return result{}, fmt.Errorf("the branch does not have your last commit; harness commit pushes it")
 	}
-	ci, err := s.git.Status(ctx, strings.TrimSpace(head))
+	ci, err := s.ci.Status(ctx, strings.TrimSpace(head))
 	if err != nil {
 		return result{}, err
 	}
@@ -759,7 +801,7 @@ func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error
 		return result{}, fmt.Errorf("CI failed on your last commit, so it is not done; fix it, commit, and run harness done again:\n%s", ci.Description)
 	}
 	summary := strings.TrimSpace(c.Flags["summary"])
-	body := fmt.Sprintf("%s\n\nCloses #%d", summary, it.Issue)
+	body := summary + "\n\n" + s.issueReference(it.Issue, it.IssueURL)
 	if err := s.git.UpdatePR(ctx, it.PR, title, body); err != nil {
 		return result{}, err
 	}
