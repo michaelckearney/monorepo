@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	desktop "github.com/michaelckearney/monorepo/framework"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	_ "modernc.org/sqlite"
 )
 
@@ -96,5 +98,28 @@ func TestHist(t *testing.T) {
 	// An item from discovery has no thread.
 	if got := st.hist(&Item{Issue: 7}); len(got) != 3 {
 		t.Errorf("without a thread, got %d entries, want 3", len(got))
+	}
+}
+
+func TestPRCommentHistoryWhenIssueNumberMatches(t *testing.T) {
+	linked := &Item{Issue: 7, PR: 42, State: "open"}
+	other := &Item{Issue: 42, PR: 53, State: "open"}
+	s := &Server{
+		host:  &config.Host{Repo: "owner/project"},
+		items: []*Item{other, linked},
+		db:    &store{db: desktop.TestDB(t), changed: func() {}},
+	}
+
+	const words = "Please check this.\n\n**Thanks**"
+	s.handle(platform.Event{Kind: platform.PRCommented, Number: 42, User: "owner", Text: words})
+
+	if got := s.db.hist(linked); len(got) != 1 || !got[0].Said || got[0].Actor != "you" || got[0].Text != words {
+		t.Fatalf("expected the owner's full PR comment on issue #7, got %+v", got)
+	}
+	if got := s.db.hist(other); len(got) != 0 {
+		t.Fatalf("PR #42 comment leaked into issue #42 history: %+v", got)
+	}
+	if got := s.db.feed("git", 1); len(got) != 1 || got[0].Text != "commented: "+words {
+		t.Fatalf("expected the comment in the git feed, got %+v", got)
 	}
 }
