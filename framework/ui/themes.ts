@@ -1,3 +1,4 @@
+import graphiteCSS from "./graphite.css?raw";
 import { ref, watchEffect } from "vue";
 
 // The themes every app can wear, and what puts one on the window. Where an
@@ -19,7 +20,7 @@ export type Mode = "light" | "dark" | "system";
 /**
  * Fills in what a theme leaves out from what it has, as shadcn's themes do:
  * a theme needs only its main colours. Anything still missing is the default
- * theme's, from style.css.
+ * theme's, from graphite.css.
  */
 export function complete(t: Tokens): Tokens {
   const from = (k: string, v: string | undefined) => (t[k] || !v ? {} : { [k]: v });
@@ -44,7 +45,7 @@ export function complete(t: Tokens): Tokens {
   };
 }
 
-/** What a variable is: a theme must set it, complete() works it out, or style.css has its one value. */
+/** What a variable is: a theme must set it, complete() works it out, or graphite.css has its one value. */
 export type Kind = "required" | "derived" | "fixed";
 
 export interface Variable {
@@ -52,7 +53,7 @@ export interface Variable {
   /** The group the editor shows it in. */
   group: string;
   kind: Kind;
-  /** A fixed variable's one default value, as style.css has it. */
+  /** A fixed variable's one default value, as graphite.css has it. */
   value?: string;
 }
 
@@ -80,7 +81,7 @@ export const colourVariables: Variable[] = [
   { name: "destructive", group: "Status", kind: "required" },
   { name: "success", group: "Status", kind: "required" },
   { name: "warning", group: "Status", kind: "required" },
-  { name: "destructive-foreground", group: "Status", kind: "fixed", value: "#ffffff" },
+  { name: "destructive-foreground", group: "Status", kind: "fixed", get value() { return graphite.light[this.name]; } },
   { name: "border", group: "Lines", kind: "required" },
   { name: "input", group: "Lines", kind: "derived" },
   { name: "chart-1", group: "Charts", kind: "required" },
@@ -102,23 +103,10 @@ const listed = new Set(colourVariables.map((v) => v.name));
 
 const theme = (name: string, light: Tokens, dark: Tokens): Theme => ({ name, light, dark, builtIn: true });
 
-/** The built-in themes. Graphite is the default, and style.css has its light colours. */
+const graphite = readPalette(graphiteCSS, /:root:not\(\.light\)\s*\{([^}]*)\}/);
+
 export const builtInThemes: Theme[] = [
-  theme(
-    "Graphite",
-    {
-      background: "#ffffff", foreground: "#09090b", muted: "#f4f4f5", "muted-foreground": "#71717a", primary: "#18181b",
-      "primary-foreground": "#fafafa", accent: "#f4f4f5", "accent-foreground": "#18181b", destructive: "#dc2626", success: "#16a34a",
-      warning: "#ca8a04", border: "#e4e4e7", ring: "#a1a1aa", "chart-1": "#3f3f46", "chart-2": "#a1a1aa", "chart-3": "#52525b",
-      "chart-4": "#71717a", "chart-5": "#d4d4d8", sidebar: "#fafafa", "sidebar-foreground": "#3f3f46",
-    },
-    {
-      background: "#09090b", foreground: "#fafafa", card: "#111113", popover: "#18181b", muted: "#1c1c1f", "muted-foreground": "#a1a1aa",
-      primary: "#fafafa", "primary-foreground": "#18181b", accent: "#232326", "accent-foreground": "#fafafa", destructive: "#ef4444",
-      success: "#22c55e", warning: "#eab308", border: "#27272a", ring: "#52525b", "chart-1": "#e4e4e7", "chart-2": "#71717a",
-      "chart-3": "#a1a1aa", "chart-4": "#52525b", "chart-5": "#d4d4d8", sidebar: "#0c0c0e", "sidebar-foreground": "#d4d4d8",
-    },
-  ),
+  theme("Graphite", graphite.light, graphite.dark),
   theme(
     "Harbor",
     {
@@ -189,6 +177,10 @@ export const builtInThemes: Theme[] = [
  * `.dark { ... }` the dark ones. With no .dark block, both are the same.
  */
 export function parseThemeCSS(css: string): { light: Tokens; dark: Tokens } {
+  return readPalette(css, /\.dark\s*\{([^}]*)\}/);
+}
+
+function readPalette(css: string, darkSelector: RegExp) {
   const block = (selector: RegExp) => {
     const tokens: Tokens = {};
     const body = css.match(selector)?.[1] ?? "";
@@ -200,7 +192,7 @@ export function parseThemeCSS(css: string): { light: Tokens; dark: Tokens } {
     return tokens;
   };
   const light = block(/:root\s*\{([^}]*)\}/);
-  const dark = block(/\.dark\s*\{([^}]*)\}/);
+  const dark = block(darkSelector);
   if (Object.keys(light).length === 0) {
     throw new Error("Paste CSS with a :root { ... } block of variables, such as --primary: #0e5e6f;");
   }
@@ -233,6 +225,7 @@ export function applyTheme(theme: () => { light: Tokens; dark: Tokens }, mode: (
     const isDark = m === "dark" || (m === "system" && systemDark);
     dark.value = isDark;
     root.classList.toggle("dark", isDark);
+    root.classList.toggle("light", !isDark);
     root.style.colorScheme = isDark ? "dark" : "light";
     for (const name of set) {
       root.style.removeProperty(`--${name}`);

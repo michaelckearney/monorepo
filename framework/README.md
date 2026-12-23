@@ -227,6 +227,11 @@ import SidePanel from "@ui/components/SidePanel.vue";
 import { applyTheme } from "@ui/themes";
 ```
 
+Edit `framework/ui/graphite.css` to change Graphite’s light and dark colours,
+fonts, corner radii or keyboard focus rings. The site includes this plain CSS
+in its static stylesheet. Desktop imports it for the first frame and reads
+the same palettes for the theme picker and explicit mode choices.
+
 An app's `frontend/src/style.css` starts with the design system:
 
 ```css
