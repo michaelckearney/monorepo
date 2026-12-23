@@ -16,7 +16,14 @@ run:
   modes: [prod, dev]
   command: sh ../../framework/preview.sh
 test:
-  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+  # Dev tests don't clear the prod gallery. Require a new screenshot
+  # even if the story skips because Docker is unavailable.
+  command: |
+    set -e
+    shot=.desktop/gallery/prod/TestAskToReviewReadyPR.png
+    rm -f "$shot"
+    HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+    test -s "$shot" || { echo "Missing product page screenshot $shot" >&2; exit 1; }
 # A release is the launcher (harness-launcher) and the runtime
 # (harness-runtime), for each host the harness runs on, and the desktop
 # app (harness-desktop), which harness build packs and reports for the
