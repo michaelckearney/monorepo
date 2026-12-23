@@ -10,6 +10,10 @@ Harness runs AI coding agents on your repository, the way a team works: you ask 
 - **CI and releases.** Each push is tested, and each merge to main releases what changed.
 - **On your computer, or a server.** Everything can run on your computer, with no accounts. Or run Harness on a server, connected to GitHub and Discord, and keep the desktop app as your window into it.
 
+“Can you make the hello program greet me by name and use World when no name is set?” In the sample repository, Harness makes the change and asks for your review once the tests pass.
+
+![Harness shows the request to greet people by name and the pull request that uses NAME or falls back to World. CI passed and the pull request is ready for review.](gallery:TestAskToReviewReadyPR)
+
 ## Get started
 
 1. [Install Harness](docs/install.md) on your computer.
