@@ -188,27 +188,38 @@ func TestSaysWhatIsWrongWithAPage(t *testing.T) {
 	}
 }
 
-func TestWindowsInstallerUsesProductRelease(t *testing.T) {
+func TestInstallersUseEachProductsStableRelease(t *testing.T) {
 	root := repo(t, merge(
 		app("harbor", "Harbor", map[string]string{"index.md": "# Harbor\n\nApp."}),
 		app("harness", "Harness", map[string]string{"index.md": "# Harness\n\nApp."}),
 		app("unreleased", "Unreleased", map[string]string{"index.md": "# Unreleased\n\nApp."}),
-		map[string]string{"site/install-windows.ps1": "$release = '@RELEASE@'"},
+		map[string]string{
+			"site/install-macos.sh":    "install_app '@RELEASE@'",
+			"site/install-windows.ps1": "$release = '@RELEASE@'",
+		},
 	))
 	o := Options{Root: root, Out: t.TempDir(), Releases: []Release{
 		{Tag: "harness/v9.0.0"}, {Tag: "harbor/v3.0.0", Draft: true},
 		{Tag: "harbor/v2.0.0"}, {Tag: "harbor/v1.0.0"},
+		{Tag: "harness/v10.0.0", Prerelease: true},
 	}}
 	if err := Build(o); err != nil {
 		t.Fatal(err)
 	}
 	for product, tag := range map[string]string{"harbor": "harbor/v2.0.0", "harness": "harness/v9.0.0"} {
-		if got := read(t, filepath.Join(o.Out, product, "install.ps1")); got != "$release = '"+tag+"'" {
-			t.Errorf("%s installer should use %s, got %s", product, tag, got)
+		for file, want := range map[string]string{
+			"install.sh":  "install_app '" + tag + "'",
+			"install.ps1": "$release = '" + tag + "'",
+		} {
+			if got := read(t, filepath.Join(o.Out, product, file)); got != want {
+				t.Errorf("%s/%s: want %q, got %q", product, file, want, got)
+			}
 		}
 	}
-	if _, err := os.Stat(filepath.Join(o.Out, "unreleased", "install.ps1")); !os.IsNotExist(err) {
-		t.Errorf("expected no installer before the first release, got %v", err)
+	for _, file := range []string{"install.sh", "install.ps1"} {
+		if _, err := os.Stat(filepath.Join(o.Out, "unreleased", file)); !os.IsNotExist(err) {
+			t.Errorf("expected no %s before the first release, got %v", file, err)
+		}
 	}
 }
 

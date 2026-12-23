@@ -333,23 +333,34 @@ func buildProduct(p *product, site string, o Options) error {
 			return err
 		}
 	}
-	if p.release != nil {
-		script, err := os.ReadFile(filepath.Join(o.Root, "install-windows.ps1"))
-		if err == nil {
-			// Only interpolate safe, versioned tags into PowerShell source.
-			if !regexp.MustCompile("^[a-z0-9-]+/v[0-9]+[.][0-9]+[.][0-9]+$").MatchString(p.release.Tag) {
-				return fail("invalid Windows installer tag %q", p.release.Tag)
-			}
-			script = bytes.ReplaceAll(script, []byte("@RELEASE@"), []byte(p.release.Tag))
-			if err := os.WriteFile(filepath.Join(out, "install.ps1"), script, 0o644); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+	if p.release == nil {
+		return nil
+	}
+	// Pin each optional installer to the release used by the download buttons.
+	for _, installer := range []struct{ source, output string }{
+		{"install-macos.sh", "install.sh"},
+		{"install-windows.ps1", "install.ps1"},
+	} {
+		script, err := os.ReadFile(filepath.Join(o.Root, installer.source))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !installerTag.MatchString(p.release.Tag) {
+			return fail("invalid installer release tag %q", p.release.Tag)
+		}
+		script = bytes.ReplaceAll(script, []byte("@RELEASE@"), []byte(p.release.Tag))
+		if err := os.WriteFile(filepath.Join(out, installer.output), script, 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
 }
+
+// Only substitute shell-safe release tags into executable code.
+var installerTag = regexp.MustCompile(`^[a-z0-9-]+/v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // relPath is the link from one page to another of the same site.
 func relPath(from, to string) string {
