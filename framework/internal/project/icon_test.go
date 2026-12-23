@@ -78,3 +78,29 @@ func TestBadIcon(t *testing.T) {
 		})
 	}
 }
+
+func TestSVGIcon(t *testing.T) {
+	root := writeProject(t, "name: Demo\nicon: base.svg\ndefault_mode: prod\nmodes:\n  prod:\n  dev:\n    name: Demo Dev\n    id: com.example.demo.dev\n    icon: dev.svg\n")
+	for _, name := range []string{"base.svg", "dev.svg"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, file := range map[string]string{"prod": "base.svg", "dev": "dev.svg"} {
+		if got := p.Config.Mode(mode).Icon; got != filepath.Join(root, file) {
+			t.Errorf("%s got %q, want %s", mode, got, file)
+		}
+	}
+	for _, bad := range []string{`<svg`, `<svg viewBox="0 0 8 12"><circle r="1"/></svg>`, `<svg viewBox="0 0 8 8"/>`} {
+		if err := os.WriteFile(filepath.Join(root, "dev.svg"), []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "modes.dev.icon") {
+			t.Errorf("bad SVG %s: %v", bad, err)
+		}
+	}
+}

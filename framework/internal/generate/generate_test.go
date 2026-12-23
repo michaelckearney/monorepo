@@ -2,6 +2,7 @@ package generate
 
 import (
 	"github.com/michaelckearney/monorepo/framework/ui"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,6 +357,24 @@ func TestWriteIconsPerMode(t *testing.T) {
 		t.Error("main.go does not give the app its icon")
 	}
 
+	// A vector override must become an actual PNG for the window and Linux installer.
+	vector := filepath.Join(root, "dev.svg")
+	if err := os.WriteFile(vector, []byte(`<svg width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dev := p.Config.Modes["dev"]
+	dev.Icon = vector
+	p.Config.Modes["dev"] = dev
+	if _, err := Write(p, testRuntime, ""); err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(strings.NewReader(read("icons/dev.png")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, b, a := img.At(512, 512).RGBA(); b != 65535 || a != 65535 || img.Bounds().Dx() != 1024 {
+		t.Errorf("unexpected SVG rendering at %v", img.Bounds())
+	}
 	// Taking the icon away removes the copy.
 	p.Config.Modes["prod"] = project.ModeConfig{}
 	if _, err := Write(p, testRuntime, ""); err != nil {
