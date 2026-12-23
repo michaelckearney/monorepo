@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -60,6 +61,13 @@ func Main(a App) {
 		Files:  desktop.DataDir,
 	})
 	args := os.Args[1:]
+	if runtime.GOOS == "linux" && len(args) == 1 && args[0] == "--install-desktop" {
+		if err := installDesktop(a); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	// macOS once passed a process serial number to an app it opened.
 	if len(args) > 0 && strings.HasPrefix(args[0], "-psn_") {
 		args = args[1:]
