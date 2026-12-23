@@ -60,7 +60,12 @@ ditto() {
     touch "$4/$name.app/Contents/MacOS/$product"
     chmod +x "$4/$name.app/Contents/MacOS/$product"
 }
-xattr() { [ "$1" = -w ] && [ "$2" = com.apple.quarantine ]; }
+xattr() {
+    [ "$1" = -w ] && [ "$2" = com.apple.quarantine ] && [ -n "$3" ] || return 1
+    [ "$scenario" != quarantine-failed ] || return 1
+    # Stand in for the attribute so the test can check the installed bundle.
+    touch "$4/.quarantined"
+}
 MAC
 
 check_install() {
@@ -73,6 +78,10 @@ check_install() {
     sed "s|@RELEASE@|$product/v1.2.3|" install-macos.sh > "$work/install"
     if cat "$work/mac" "$work/install" | sh > "$work/log" 2>&1; then
         [ "$scenario" = ok ] && [ -x "$HOME/Applications/$name.app/Contents/MacOS/$product" ] || exit 1
+        test -f "$HOME/Applications/$name.app/.quarantined"
+    elif [ "$scenario" = quarantine-failed ]; then
+        test -e "$HOME/unpacked"
+        test ! -e "$HOME/Applications/$name.app"
     else
         [ "$scenario" != ok ] || { cat "$work/log"; exit 1; }
         [ ! -e "$HOME/unpacked" ] && [ ! -e "$HOME/Applications" ] || exit 1
@@ -82,6 +91,7 @@ check_install() {
 
 for pair in harbor:Harbor harness:Harness; do
     check_install "${pair%:*}" "${pair#*:}" arm64 0 arm64 ok
+    check_install "${pair%:*}" "${pair#*:}" arm64 0 arm64 quarantine-failed
     check_install "${pair%:*}" "${pair#*:}" x86_64 0 amd64 ok
     check_install "${pair%:*}" "${pair#*:}" x86_64 1 arm64 ok
 done
