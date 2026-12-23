@@ -4,9 +4,16 @@ Download Harbor for your computer from [the latest release](release:). Harbor up
 
 ## macOS
 
-For a manual install, unzip the download and move **Harbor** to your Applications folder.
+The [macOS installer preview](../index.md) is for trusted testers only. Harbor hasn’t been notarized by Apple. For a manual install, unzip the download and move **Harbor** to your Applications folder.
 
-Gatekeeper blocked **Harbor** at first launch on Apple silicon. Keep Gatekeeper enabled and wait for a signed, notarized release. The [macOS installer preview](../index.md) is for testing only.
+### First launch
+
+1. In Finder, open **Harbor** from your Applications folder.
+2. If macOS shows “Harbor Not Opened” because Apple can’t verify the app, click **Done**.
+3. Go to **System Settings → Privacy & Security** and scroll to **Security**. If macOS offers **Open Anyway** for **Harbor**, click it.
+4. Check that the alert names **Harbor**. Only if you trust this download, confirm the exception for **Harbor** alone. Authenticate if prompted.
+
+Keep Gatekeeper enabled. If **Open Anyway** is missing or macOS reports malware or damage, stop. See [Apple’s instructions for opening apps on your Mac](https://support.apple.com/en-us/102445).
 
 ## Windows
 

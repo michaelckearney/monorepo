@@ -6,13 +6,22 @@ Harness runs AI coding agents on your repository, the way a team works: you ask 
 
 You need macOS 12 or later on an Apple silicon or Intel Mac. Install and start [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) first so Harness can run bots and CI.
 
-**For testing only.** Gatekeeper blocked Harness at first launch on Apple silicon. For everyday use, wait for a signed, notarized release. Keep Gatekeeper enabled.
+**For trusted testers only.** Harness hasn’t been notarized by Apple. Only proceed if you trust the source.
 
 This Terminal command verifies the download’s SHA-256 checksum and installs Harness in your home folder’s Applications folder.
 
 ```sh
 (s=$(curl -qfsSL https://michaelckearney.github.io/monorepo/harness/install.sh) && sh -c "$s")
 ```
+
+### First launch
+
+1. In Finder, open **Harness** from your Applications folder.
+2. If macOS shows “Harness Not Opened” because Apple can’t verify the app, click **Done**.
+3. Go to **System Settings → Privacy & Security** and scroll to **Security**. If macOS offers **Open Anyway** for **Harness**, click it.
+4. Check that the alert names **Harness**. Only if you trust this download, confirm the exception for **Harness** alone. Authenticate if prompted.
+
+Keep Gatekeeper enabled. If **Open Anyway** is missing or macOS reports malware or damage, stop. See [Apple’s instructions for opening apps on your Mac](https://support.apple.com/en-us/102445).
 
 ## What it does
 
