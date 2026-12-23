@@ -194,7 +194,7 @@ const entries = computed(() =>
 // text as one edit, so the editor's auto-closing brackets leave it alone.
 func replaceCode(t *testing.T, page playwright.Page, label, text string) {
 	t.Helper()
-	click(t, page.GetByLabel(label))
+	e2e.Do(t, page.GetByLabel(label).Focus())
 	e2e.Do(t, page.Keyboard().Press("ControlOrMeta+a"))
 	e2e.Do(t, page.Keyboard().InsertText(text))
 }
@@ -240,8 +240,8 @@ func TestDashboardPopulated(t *testing.T) {
 
 	// Wait for both reads to come back. The first tool call of the run
 	// cold-starts Harbor's tool browser, so it can outlast an Expect.
-	seen(t, page, "Everyday Checking") // list_accounts
-	seen(t, page, "Maple Grove Rent")  // list_transactions
+	seen(t, page, "High-Yield Savings") // list_accounts
+	seen(t, page, "Maple Grove Rent")   // list_transactions
 
 	// The dashboard is fully rendered, not skeletons: the balances and their
 	// total, the money in and out, and the ledger's charges and categories.

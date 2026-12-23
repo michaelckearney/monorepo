@@ -188,6 +188,30 @@ func TestSaysWhatIsWrongWithAPage(t *testing.T) {
 	}
 }
 
+func TestWindowsInstallerUsesProductRelease(t *testing.T) {
+	root := repo(t, merge(
+		app("harbor", "Harbor", map[string]string{"index.md": "# Harbor\n\nApp."}),
+		app("harness", "Harness", map[string]string{"index.md": "# Harness\n\nApp."}),
+		app("unreleased", "Unreleased", map[string]string{"index.md": "# Unreleased\n\nApp."}),
+		map[string]string{"site/install-windows.ps1": "$release = '@RELEASE@'"},
+	))
+	o := Options{Root: root, Out: t.TempDir(), Releases: []Release{
+		{Tag: "harness/v9.0.0"}, {Tag: "harbor/v3.0.0", Draft: true},
+		{Tag: "harbor/v2.0.0"}, {Tag: "harbor/v1.0.0"},
+	}}
+	if err := Build(o); err != nil {
+		t.Fatal(err)
+	}
+	for product, tag := range map[string]string{"harbor": "harbor/v2.0.0", "harness": "harness/v9.0.0"} {
+		if got := read(t, filepath.Join(o.Out, product, "install.ps1")); got != "$release = '"+tag+"'" {
+			t.Errorf("%s installer should use %s, got %s", product, tag, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(o.Out, "unreleased", "install.ps1")); !os.IsNotExist(err) {
+		t.Errorf("expected no installer before the first release, got %v", err)
+	}
+}
+
 func TestCardUsesDefaultModeIcon(t *testing.T) {
 	files := app("demo", "Demo", map[string]string{"index.md": "# Demo\n\nAn example.\n"})
 	files["demo/project.yaml"] += `  icon: shared.svg
