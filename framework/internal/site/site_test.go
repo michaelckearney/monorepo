@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/michaelckearney/monorepo/framework/internal/project"
+	"github.com/michaelckearney/monorepo/framework/ui"
 )
 
 // repo writes a repository's projects folder: the site project, and the
@@ -96,6 +97,14 @@ func TestBuildsTheFrontPageAndEachProductsPages(t *testing.T) {
 	}
 	if err := Build(Options{Root: site, Out: out, Releases: releases}); err != nil {
 		t.Fatal(err)
+	}
+
+	graphite, err := ui.Files.ReadFile("graphite.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(t, filepath.Join(out, "style.css")), string(graphite)) {
+		t.Error("site stylesheet is missing the shared Graphite styles")
 	}
 
 	front := read(t, filepath.Join(out, "index.html"))
