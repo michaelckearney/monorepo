@@ -32,6 +32,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/michaelckearney/monorepo/framework/internal/project"
+	"github.com/michaelckearney/monorepo/framework/ui"
 )
 
 //go:embed layout.html style.css
@@ -106,8 +107,12 @@ func Build(o Options) error {
 	if err := os.MkdirAll(o.Out, 0o755); err != nil {
 		return err
 	}
+	graphite, err := ui.Files.ReadFile("graphite.css")
+	if err != nil {
+		return err
+	}
 	css, _ := files.ReadFile("style.css")
-	if err := os.WriteFile(filepath.Join(o.Out, "style.css"), css, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(o.Out, "style.css"), append(graphite, css...), 0o644); err != nil {
 		return err
 	}
 	front, err := parse(filepath.Join(o.Root, "index.md"), "index.md")
