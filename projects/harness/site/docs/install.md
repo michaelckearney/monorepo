@@ -6,9 +6,9 @@ Harness runs its bots and its CI in containers, so it needs [Docker](https://doc
 
 ## macOS
 
-Use the [macOS install command](../index.md) to select and verify the right download automatically. For a manual install, unzip the download and move **Harness** to your Applications folder.
+For a manual install, unzip the download and move **Harness** to your Applications folder.
 
-Open **Harness** in Finder. If macOS blocks it, keep your security settings and wait for a signed, notarized release.
+Gatekeeper blocked **Harness** at first launch on Apple silicon. Keep Gatekeeper enabled and wait for a signed, notarized release. The [macOS installer preview](../index.md) is for testing only.
 
 ## Windows
 

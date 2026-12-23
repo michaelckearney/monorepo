@@ -52,7 +52,7 @@ Each harness release has the desktop app for macOS,
 `harness-desktop-darwin-amd64.zip` (Intel). Unzip it, move `Harness.app` to
 Applications, and open it in Finder. The
 [product page](https://michaelckearney.github.io/monorepo/harness/) also
-offers a Terminal command that chooses and verifies the download. Builds
+offers a preview command for testing download selection and verification. Builds
 are signed ad hoc. If Gatekeeper blocks launch, leave it enabled and wait
 for a signed, notarized release.
 

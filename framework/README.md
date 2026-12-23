@@ -993,7 +993,8 @@ projects/harbor/site/
   each released product gets `<project>/install.sh` with `@RELEASE@`
   replaced by its download buttons' tag. The script verifies the exact
   desktop ZIP against that release's SHA256SUMS before extracting it.
-  Test each published command on a clean Mac with the listed prerequisites.
+  Keep commands labeled for testing until both signed, notarized releases
+  pass first launch on a clean Mac with the listed prerequisites.
   Record `sw_vers -productVersion`, `uname -m`, the tag, checksum result,
   and whether opening the app in Finder reaches its main window.
 - **Links:** `[the latest release](release:)` is the product's latest

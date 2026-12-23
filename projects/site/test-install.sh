@@ -4,6 +4,33 @@ set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Run each page's actual command. A failed transfer must propagate curl's
+# status even if the response contained executable shell code.
+for product in harbor harness; do
+    command=$(grep 'install.sh' "../$product/site/index.md")
+    for status in 22 18 0; do
+        (
+            curl() {
+                [ "$2" = "https://michaelckearney.github.io/monorepo/$product/install.sh" ] || exit 1
+                if [ "$status" != 22 ]; then echo "touch '$work/ran'"; fi
+                return "$status"
+            }
+            result=0
+            eval "$command" || result=$?
+            if [ "$result" != "$status" ]; then
+                echo "$product command returned $result for curl status $status" >&2
+                exit 1
+            fi
+            if [ "$status" = 0 ]; then
+                test -f "$work/ran"
+                rm "$work/ran"
+            else
+                test ! -e "$work/ran"
+            fi
+        )
+    done
+done
+
 cat > "$work/mac" <<'MAC'
 uname() {
     case "$1" in

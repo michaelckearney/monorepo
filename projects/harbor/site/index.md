@@ -2,17 +2,17 @@
 
 Harbor connects the websites you're signed in to with the programs that use them: your own dashboards, Harbor's agent, and AI tools such as Claude Code.
 
-## Install on macOS
+## macOS installer preview
 
 You need macOS 12 or later on an Apple silicon or Intel Mac.
 
-Paste this command into Terminal. It checks the download’s SHA-256 checksum and installs Harbor in your home folder’s Applications folder.
+**For testing only.** Gatekeeper blocked Harbor at first launch on Apple silicon. For everyday use, wait for a signed, notarized release. Keep Gatekeeper enabled.
+
+This Terminal command verifies the download’s SHA-256 checksum and installs Harbor in your home folder’s Applications folder.
 
 ```sh
-curl -qfsSL https://michaelckearney.github.io/monorepo/harbor/install.sh | sh
+(s=$(curl -qfsSL https://michaelckearney.github.io/monorepo/harbor/install.sh) && sh -c "$s")
 ```
-
-Open **Harbor** in Finder. If macOS can’t verify the app, keep your security settings and wait for a signed, notarized release.
 
 ## What it does
 
