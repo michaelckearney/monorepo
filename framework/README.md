@@ -1026,6 +1026,28 @@ environment image and launches the resulting app on the viewer's computer.
 It builds the project with this framework's `harness build`, then publishes
 the assets the build packed.
 
+### Windows installation and signing
+
+The website publishes each product’s PowerShell installer beside its page,
+pinned to the same release as the download buttons. It supports Windows 11
+x64 and Arm64 with PowerShell 7.4 or newer and WebView2. The executable is
+installed under the current user's LocalAppData, with the Internet zone
+preserved for Windows security checks. Close the app before reinstalling.
+
+SHA-256 checks the file against the release. It does not authenticate the
+publisher. Releases currently lack Authenticode signatures. To sign them,
+the owner needs a trusted Windows code-signing certificate with a protected
+signing key or a managed signing service, access for the release job, and
+an RFC 3161 timestamp service. Sign and timestamp both architectures before
+generating SHA256SUMS. SmartScreen can still warn about new signed builds.
+
+On a clean Windows 11 account, record the OS build, native CPU and PowerShell
+version. Start Docker Desktop with Linux containers for Harness. For each
+app, paste the command from its product page, compare the installed file's
+Get-FileHash result with the matching release entry, then open the file in
+Explorer. Record the release, any security prompt and whether the main window
+opens. Stop if blocked and leave security settings intact.
+
 ## Layout
 
 ```
