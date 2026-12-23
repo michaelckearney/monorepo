@@ -60,7 +60,7 @@ pre {
   overflow: auto;
   white-space: pre-wrap;
   background: var(--secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
