@@ -52,9 +52,10 @@ type Release struct {
 
 // Asset is a file of a release.
 type Asset struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
-	Size int64  `json:"size"`
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest"`
 }
 
 // Options say what to build.
@@ -492,6 +493,11 @@ var downloadsBlock = template.Must(template.New("").Parse(`<section class="downl
 {{- if .Version}}
 <ul>{{range .Files}}<li><a class="download" href="{{.URL}}"><span class="os">{{.OS}}</span><span class="arch">{{.Arch}} · {{.Size}}</span></a></li>{{end}}</ul>
 <p class="version">Version {{.Version}} · <a href="{{.URL}}">All files and checksums</a></p>
+{{if .Linux}}<h2>Install on Linux</h2>
+<p>Use a 64-bit x86 or Arm desktop with GTK 4 and WebKitGTK 6.0 (Debian 12 or Ubuntu 24.04 and later). You’ll need curl and GNU coreutils.{{if .Docker}} Install and start <a href="https://docs.docker.com/get-docker/">Docker</a> for bots and CI.{{end}}</p>
+<p>Paste this into your terminal to verify the release with SHA-256 and install it in <strong>~/.local/bin</strong>. Run <strong>~/.local/bin/{{.Slug}}</strong> to open it.</p>
+<button type="button" onclick="navigator.clipboard.writeText(document.getElementById('linux-command').textContent).then(() => this.textContent = 'Copied!', () => this.nextElementSibling.open = true)">Copy Linux command</button>
+<details><summary>Show command</summary><pre><code id="linux-command">{{.Linux}}</code></pre></details>{{end}}
 {{- else}}
 <p class="version">Not released yet.</p>
 {{- end}}
@@ -503,11 +509,14 @@ var downloadsBlock = template.Must(template.New("").Parse(`<section class="downl
 func downloads(r *Release, slug string) template.HTML {
 	data := struct {
 		Version, URL string
+		Linux, Slug  string
+		Docker       bool
 		Files        []file
 	}{}
 	if r != nil {
 		data.Version = strings.TrimPrefix(r.Tag, slug+"/v")
 		data.URL = r.URL
+		data.Linux, data.Slug, data.Docker = linuxCommand(r, slug), slug, slug == "harness"
 		for _, pl := range platforms {
 			for _, a := range r.Assets {
 				m := desktopAsset.FindStringSubmatch(a.Name)

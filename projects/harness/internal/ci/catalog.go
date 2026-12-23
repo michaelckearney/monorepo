@@ -19,9 +19,10 @@ type publishedRelease struct {
 
 // Asset is a file of a release.
 type publishedAsset struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
-	Size int64  `json:"size"`
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest"`
 }
 
 // API is GitHub's API, where Fetch reads the releases.
