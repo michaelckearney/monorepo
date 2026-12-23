@@ -22,15 +22,12 @@ See the [Windows prerequisites and PowerShell command](../index.md) for a verifi
 
 ## Linux
 
-Harness needs GTK 4 and WebKitGTK 6.0, which Debian 12, Ubuntu 24.04 and later have. Make the download runnable, then run it:
+Use a 64-bit x86 (amd64) or Arm (arm64) desktop with GTK 4 and WebKitGTK 6.0, available on Debian 12 and Ubuntu 24.04 or later. Install curl and GNU coreutils.
 
-```bash
-chmod +x harness-desktop-linux-*
-./harness-desktop-linux-amd64
-```
+Copy the Linux command from the [download page](../index.md) into a Bash terminal. It checks the file against GitHub’s SHA-256 digest for that release before replacing `~/.local/bin/harness`. Run `~/.local/bin/harness` to open it.
 
-Use the `arm64` file on an Arm computer.
+No signing key or administrator access is required for the app. The checksum relies on GitHub and the download page being trusted. It does not verify a separate publisher signature.
 
-To add the app to your applications menu, keep the executable in a permanent
-location and run `./harness-desktop-linux-amd64 --install-desktop` there.
-Use `arm64` instead of `amd64` on Arm. Run the command again if you move the file.
+For a manual install, download the Linux file for your processor, compare its SHA-256 with the release’s **SHA256SUMS**, then make the file executable and open it.
+
+To add the app to your applications menu, run `~/.local/bin/harness --install-desktop`. For a manual install, use the path to the executable you downloaded instead. Run the command again if you move the file.
