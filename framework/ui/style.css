@@ -8,11 +8,16 @@
    it makes, so @source names this folder. */
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./graphite.css" layer(base);
 @source "./";
 
 /* The window is dark when <html> has .dark: themes.ts sets it from your
    appearance setting. */
 @custom-variant dark (&:is(.dark *));
+
+@utility focus-ring {
+  @apply ring-(length:--focus-width) ring-(color:--focus-color);
+}
 
 /* The sizes, the same in every theme. These are the only text sizes:
    Tailwind's own (text-sm, text-lg, ...) are gone, so a class can't pick
@@ -62,58 +67,13 @@
   --spacing-card: 1rem;
 }
 
-/* Graphite, the default theme, so the first frame has colours before your theme is
-   read. A theme (themes.ts) sets these same variables on <html>; the
-   components and the app use them. */
-:root {
-  --radius: 0.6rem;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
-  --background: #ffffff;
-  --foreground: #09090b;
-  --card: #ffffff;
-  --card-foreground: #09090b;
-  --popover: #ffffff;
-  --popover-foreground: #09090b;
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #09090b;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #f4f4f5;
-  --accent-foreground: #18181b;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --success: #16a34a;
-  --warning: #ca8a04;
-  --border: #e4e4e7;
-  --input: #e4e4e7;
-  --ring: #a1a1aa;
-  --chart-1: #3f3f46;
-  --chart-2: #a1a1aa;
-  --chart-3: #52525b;
-  --chart-4: #71717a;
-  --chart-5: #d4d4d8;
-  --sidebar: #fafafa;
-  --sidebar-foreground: #3f3f46;
-  --sidebar-primary: #18181b;
-  --sidebar-primary-foreground: #fafafa;
-  --sidebar-accent: #f4f4f5;
-  --sidebar-accent-foreground: #18181b;
-  --sidebar-border: #e4e4e7;
-  --sidebar-ring: #a1a1aa;
-  /* Behind a panel that floats over the window. */
-  --overlay: rgb(0 0 0 / 0.4);
-}
-
 @theme inline {
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -153,7 +113,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
   html,
   body,
@@ -202,9 +162,6 @@
     border-bottom: 2px solid var(--primary-foreground);
     border-left: 2px solid var(--primary-foreground);
     transform: rotate(-45deg);
-  }
-  input[type="checkbox"]:focus-visible {
-    outline: 3px solid color-mix(in oklab, var(--ring) 50%, transparent);
   }
   /* A number is typed; the system's arrows beside it are not the theme's. */
   input[type="number"] {
