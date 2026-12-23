@@ -319,8 +319,26 @@ func buildProduct(p *product, site string, o Options) error {
 			return err
 		}
 	}
-	return nil
+	if p.release == nil {
+		return nil
+	}
+	// Pin the optional installer to the release used by the download buttons.
+	script, err := os.ReadFile(filepath.Join(o.Root, "install-macos.sh"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !installerTag.MatchString(p.release.Tag) {
+		return fail("invalid installer release tag %q", p.release.Tag)
+	}
+	script = bytes.ReplaceAll(script, []byte("@RELEASE@"), []byte(p.release.Tag))
+	return os.WriteFile(filepath.Join(out, "install.sh"), script, 0o644)
 }
+
+// Only substitute shell-safe release tags into executable code.
+var installerTag = regexp.MustCompile(`^[a-z0-9-]+/v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // relPath is the link from one page to another of the same site.
 func relPath(from, to string) string {

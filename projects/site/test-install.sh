@@ -1,0 +1,64 @@
+#!/bin/sh
+# Exercise the published script with a fake Mac and release. Use real SHA-256.
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cat > "$work/mac" <<'MAC'
+uname() {
+    case "$1" in
+        -s) echo Darwin ;;
+        -m) echo "$cpu" ;;
+    esac
+}
+sysctl() { echo "$translated"; }
+curl() {
+    base="https://github.com/michaelckearney/monorepo/releases/download/$product/v1.2.3"
+    case "$4" in
+        "$base/SHA256SUMS")
+            case "$scenario" in
+                missing) return 22 ;;
+                absent) echo "$sum  other.zip" ;;
+                malformed) echo "invalid  $asset" ;;
+                duplicate) printf '%s  %s\n' "$sum" "$asset" "$sum" "$asset" ;;
+                *) echo "$sum  $asset" ;;
+            esac > "$6" ;;
+        "$base/$asset") echo archive > "$6" ;;
+        *) return 1 ;;
+    esac
+}
+ditto() {
+    touch "$HOME/unpacked"
+    mkdir -p "$4/$name.app/Contents/MacOS"
+    touch "$4/$name.app/Contents/MacOS/$product"
+    chmod +x "$4/$name.app/Contents/MacOS/$product"
+}
+xattr() { [ "$1" = -w ] && [ "$2" = com.apple.quarantine ]; }
+MAC
+
+check_install() {
+    export product=$1 name=$2 cpu=$3 translated=$4 asset="$1-desktop-darwin-$5.zip" scenario=$6
+    HOME=$(mktemp -d "$work/home.XXXXXX")
+    export HOME
+    sum=$(echo archive | shasum -a 256)
+    if [ "$scenario" = mismatch ]; then sum=$(echo changed | shasum -a 256); fi
+    export sum=${sum%% *}
+    sed "s|@RELEASE@|$product/v1.2.3|" install-macos.sh > "$work/install"
+    if cat "$work/mac" "$work/install" | sh > "$work/log" 2>&1; then
+        [ "$scenario" = ok ] && [ -x "$HOME/Applications/$name.app/Contents/MacOS/$product" ] || exit 1
+    else
+        [ "$scenario" != ok ] || { cat "$work/log"; exit 1; }
+        [ ! -e "$HOME/unpacked" ] && [ ! -e "$HOME/Applications" ] || exit 1
+        grep -Eq 'Unsupported Mac|SHA-256|SHA256SUMS' "$work/log"
+    fi
+}
+
+for pair in harbor:Harbor harness:Harness; do
+    check_install "${pair%:*}" "${pair#*:}" arm64 0 arm64 ok
+    check_install "${pair%:*}" "${pair#*:}" x86_64 0 amd64 ok
+    check_install "${pair%:*}" "${pair#*:}" x86_64 1 arm64 ok
+done
+check_install harbor Harbor ppc 0 unknown unsupported
+for failure in missing absent malformed duplicate mismatch; do
+    check_install harness Harness arm64 0 arm64 "$failure"
+done

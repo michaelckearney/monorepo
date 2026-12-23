@@ -3,4 +3,4 @@
 # has no build:, so it is never released; CI publishes it after each push to
 # main, once the releases are made, so its downloads are the latest.
 test:
-  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop site -check
+  command: sh test-install.sh && HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop site -check

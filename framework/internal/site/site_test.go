@@ -177,3 +177,24 @@ func TestSaysWhatIsWrongWithAPage(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallerUsesEachProductsStableRelease(t *testing.T) {
+	root := repo(t, merge(
+		app("harbor", "Harbor", map[string]string{"index.md": "# Harbor\n\nOne.\n"}),
+		app("harness", "Harness", map[string]string{"index.md": "# Harness\n\nTwo.\n"}),
+		map[string]string{"site/install-macos.sh": "install_app '@RELEASE@'"},
+	))
+	out := t.TempDir()
+	releases := []Release{
+		{Tag: "harbor/v2.0.0"}, {Tag: "harbor/v1.0.0"}, {Tag: "harness/v3.0.0"},
+		{Tag: "harbor/v4.0.0", Draft: true}, {Tag: "harness/v5.0.0", Prerelease: true},
+	}
+	if err := Build(Options{Root: root, Out: out, Releases: releases}); err != nil {
+		t.Fatal(err)
+	}
+	for slug, tag := range map[string]string{"harbor": "harbor/v2.0.0", "harness": "harness/v3.0.0"} {
+		if got := read(t, filepath.Join(out, slug, "install.sh")); got != "install_app '"+tag+"'" {
+			t.Errorf("%s installer: %s", slug, got)
+		}
+	}
+}
