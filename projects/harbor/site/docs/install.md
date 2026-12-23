@@ -27,3 +27,5 @@ Copy the Linux command from the [download page](../index.md) into a Bash termina
 No signing key or administrator access is required for the app. The checksum relies on GitHub and the download page being trusted. It does not verify a separate publisher signature.
 
 For a manual install, download the Linux file for your processor, compare its SHA-256 with the release’s **SHA256SUMS**, then make the file executable and open it.
+
+To add the app to your applications menu, run `~/.local/bin/harbor --install-desktop`. For a manual install, use the path to the executable you downloaded instead. Run the command again if you move the file.
