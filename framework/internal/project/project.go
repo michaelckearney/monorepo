@@ -17,6 +17,7 @@ import (
 	"golang.org/x/mod/modfile"
 	"gopkg.in/yaml.v3"
 
+	"github.com/michaelckearney/monorepo/framework/internal/icon"
 	"github.com/michaelckearney/monorepo/framework/internal/pin"
 )
 
@@ -53,7 +54,7 @@ type Config struct {
 	// DefaultMode is the mode run and record use without -mode. It may be
 	// left out when there is only one.
 	DefaultMode string `yaml:"default_mode"`
-	// Icon is the app's icon: a square PNG in the repository, at least
+	// Icon is the app's icon: a square SVG or a PNG of at least
 	// IconSize pixels on a side. Load makes it an absolute path. With none,
 	// the app has the operating system's default icon.
 	Icon string `yaml:"icon"`
@@ -303,7 +304,7 @@ func (c Config) Mode(name string) Mode {
 
 // IconSize is the smallest an icon may be on a side: the largest size macOS
 // shows, so it is never drawn larger than it is.
-const IconSize = 1024
+const IconSize = icon.Size
 
 // checkIcon checks the icon at path, as project.yaml gives it under field,
 // and returns its absolute path. "" is no icon.
@@ -318,13 +319,19 @@ func checkIcon(root, field, path string) (string, error) {
 	abs := filepath.Join(root, clean)
 	f, err := os.Open(abs)
 	if err != nil {
-		return "", fail("%s: %s %q not found; give the path of a PNG file, relative to %s", ConfigFile, field, path, ConfigFile)
+		return "", fail("%s: %s %q not found; give the path of an SVG or PNG file, relative to %s", ConfigFile, field, path, ConfigFile)
 	}
 	defer f.Close()
+	if icon.IsSVG(abs) {
+		if _, err := icon.ReadSVG(f); err != nil {
+			return "", fail("%s: %s %q: %v", ConfigFile, field, path, err)
+		}
+		return abs, nil
+	}
 	cfg, err := png.DecodeConfig(f)
 	switch {
 	case err != nil:
-		return "", fail("%s: %s %q is not a PNG file; the icon must be a PNG", ConfigFile, field, path)
+		return "", fail("%s: %s %q is not a PNG file; the icon must be an SVG or PNG", ConfigFile, field, path)
 	case cfg.Width != cfg.Height:
 		return "", fail("%s: %s %q is %dx%d; the icon must be square", ConfigFile, field, path, cfg.Width, cfg.Height)
 	case cfg.Width < IconSize:
