@@ -786,9 +786,27 @@ embedded in every platform's binary, with the desktop shell's own. The app
 is compiled without cgo, using Wails' purego backend, so every platform
 builds from any machine, with nothing but Go. Wails calls that backend
 experimental. Each macOS app is signed ad hoc, with a pinned `rcodesign`,
-which runs on Linux too: with no Apple certificate, so macOS asks the
-first time you open it (right-click, Open), but sealed, so it can update
-itself.
+which runs on Linux too. This seals the bundle for updates. Gatekeeper
+may block these downloads because they lack a Developer ID signature
+and notarization. Keep quarantine and Gatekeeper enabled.
+
+For public macOS distribution the owner needs to provide the following
+through a protected release environment. The current release job has none
+of these configured. Keep credentials out of the repository and logs.
+
+- An Apple Developer Program team name and Team ID, and the team's
+  Developer ID Application certificate with its matching private key
+  (for example, a password-protected PKCS#12 export and its password).
+- Notarization access for that team, either an App Store Connect API
+  private key with key ID and issuer ID, or an Apple ID with an app-specific
+  password and the team ID.
+
+On a trusted Mac release runner, sign nested code and then the app with
+hardened runtime and a secure timestamp. Verify with `codesign`, submit
+the ZIP with `notarytool`, wait for acceptance, staple and validate the
+ticket on the app, and check Gatekeeper with `spctl --assess --type execute`.
+Repack before generating SHA256SUMS. A matching checksum alone only
+checks the archive against the release manifest.
 
 The version is the harness's: it comes from git, from the project's latest
 release tag and the pull requests merged since that changed its folder
@@ -1000,6 +1018,14 @@ projects/harbor/site/
   platform, from its latest release, `<project>/v<version>`. Before its
   first release it says so. Its other pages are listed beside it: first
   those `index.md` links to, in that order, then the rest by name.
+- **macOS installers.** If the site project supplies `install-macos.sh`,
+  each released product gets `<project>/install.sh` with `@RELEASE@`
+  replaced by its download buttons' tag. The script verifies the exact
+  desktop ZIP against that release's SHA256SUMS before extracting it.
+  Keep commands labeled for testing until both signed, notarized releases
+  pass first launch on a clean Mac with the listed prerequisites.
+  Record `sw_vers -productVersion`, `uname -m`, the tag, checksum result,
+  and whether opening the app in Finder reaches its main window.
 - **Links:** `[the latest release](release:)` is the product's latest
   release on GitHub. A link to another page names its `.md` file, as
   `[Install](docs/install.md)`. A picture or file in `site/` is copied as

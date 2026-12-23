@@ -2,6 +2,27 @@
 
 Harbor connects the websites you're signed in to with the programs that use them: your own dashboards, Harbor's agent, and AI tools such as Claude Code.
 
+## macOS installer preview
+
+You need macOS 12 or later on an Apple silicon or Intel Mac.
+
+**For trusted testers only.** Harbor hasn’t been notarized by Apple. Only proceed if you trust the source.
+
+This Terminal command verifies the download’s SHA-256 checksum and installs Harbor in your home folder’s Applications folder.
+
+```sh
+(s=$(curl -qfsSL https://michaelckearney.github.io/monorepo/harbor/install.sh) && sh -c "$s")
+```
+
+### First launch
+
+1. In Finder, open **Harbor** from your Applications folder.
+2. If macOS shows “Harbor Not Opened” because Apple can’t verify the app, click **Done**.
+3. Go to **System Settings → Privacy & Security** and scroll to **Security**. If macOS offers **Open Anyway** for **Harbor**, click it.
+4. Check that the alert names **Harbor**. Only if you trust this download, confirm the exception for **Harbor** alone. Authenticate if prompted.
+
+Keep Gatekeeper enabled. If **Open Anyway** is missing or macOS reports malware or damage, stop. See [Apple’s instructions for opening apps on your Mac](https://support.apple.com/en-us/102445).
+
 ## Install on Windows
 
 You need Windows 11 on x64 or Arm64, [PowerShell 7.4 or later](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) and [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (included with Windows 11).
