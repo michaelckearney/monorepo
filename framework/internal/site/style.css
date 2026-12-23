@@ -154,7 +154,7 @@ th, td { border: 1px solid var(--border); padding: 0.4rem 0.75rem; text-align: l
   background: var(--primary);
   color: var(--primary-foreground);
   border: none;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   padding: .65rem 1rem;
   font: inherit;
   font-weight: 600;
