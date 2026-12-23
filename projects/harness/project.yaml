@@ -16,7 +16,19 @@ run:
   modes: [prod, dev]
   command: sh ../../framework/preview.sh
 test:
-  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+  # The story test that takes the product page's picture skips without
+  # Docker, which would leave the tests green with nothing for the Pages
+  # build to publish. So after the tests, every picture the page shows must
+  # be in the gallery.
+  command: |
+    set -e
+    HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
+    for shot in $(sed -n 's/.*gallery:\([A-Za-z0-9_]*\).*/\1/p' site/index.md); do
+      test -f "$PWD/.desktop/gallery/prod/$shot.png" || {
+        echo "site/index.md shows gallery:$shot, but the tests took no $shot.png" >&2
+        exit 1
+      }
+    done
 # A release is the launcher (harness-launcher) and the runtime
 # (harness-runtime), for each host the harness runs on, and the desktop
 # app (harness-desktop), which harness build packs and reports for the
