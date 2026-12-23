@@ -29,3 +29,7 @@ chmod +x harbor-desktop-linux-*
 ```
 
 Use the `arm64` file on an Arm computer.
+
+To add the app to your applications menu, keep the executable in a permanent
+location and run `./harbor-desktop-linux-amd64 --install-desktop` there.
+Use `arm64` instead of `amd64` on Arm. Run the command again if you move the file.
