@@ -31,6 +31,7 @@ import (
 	"github.com/yuin/goldmark/text"
 	"golang.org/x/mod/semver"
 
+	"github.com/michaelckearney/monorepo/framework/internal/icon"
 	"github.com/michaelckearney/monorepo/framework/internal/project"
 )
 
@@ -140,7 +141,7 @@ func find(projects string, o Options) ([]*product, error) {
 		if err != nil {
 			return nil, err
 		}
-		p := &product{slug: filepath.Base(dir), name: pr.Config.Name, dir: dir, icon: pr.Config.Icon,
+		p := &product{slug: filepath.Base(dir), name: pr.Config.Name, dir: dir, icon: pr.Config.Mode(pr.Config.DefaultMode).Icon,
 			gallery: filepath.Join(pr.DesktopDir, "gallery", pr.Config.DefaultMode), tests: pr.TestsDir}
 		if !o.Check {
 			p.release = latest(o.Releases, p.slug)
@@ -274,7 +275,14 @@ func buildProduct(p *product, site string, o Options) error {
 		return err
 	}
 	if p.icon != "" {
-		if err := copyFile(p.icon, filepath.Join(out, "icon.png")); err != nil {
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			return err
+		}
+		data, err := icon.PNG(p.icon, 192)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(out, "icon.png"), data, 0o644); err != nil {
 			return err
 		}
 	}

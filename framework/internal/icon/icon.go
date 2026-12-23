@@ -1,31 +1,23 @@
-// Package icon turns an app's icon, one square PNG, into what each platform
-// reads from a built app: an .icns file in a macOS bundle, and the resources
-// a Windows executable carries its icon in. It is pure Go, so desktop makes
-// either on any machine.
+// Package icon renders SVG and PNG artwork for desktop and web.
 package icon
 
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
+	"github.com/srwiley/oksvg"
+	"github.com/srwiley/rasterx"
 	"github.com/tc-hib/winres"
 	"github.com/tc-hib/winres/version"
 	"golang.org/x/image/draw"
 )
-
-// Load decodes the PNG at path. project.Load has checked that it is one.
-func Load(path string) (image.Image, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return png.Decode(f)
-}
 
 // icnsTypes are the images an .icns holds, by the size of each: macOS picks
 // the one that fits what it draws, at 1x and 2x.
@@ -123,4 +115,66 @@ func WriteWindowsResources(w io.Writer, img image.Image, info WindowsInfo, arch 
 		UseCommonControlsV6: true,
 	})
 	return rs.WriteObject(w, winres.Arch(arch))
+}
+
+// Size is the largest macOS representation.
+const Size = 1024
+
+func IsSVG(path string) bool { return strings.EqualFold(filepath.Ext(path), ".svg") }
+
+func ReadSVG(r io.Reader) (*oksvg.SvgIcon, error) {
+	svg, err := oksvg.ReadIconStream(r, oksvg.StrictErrorMode)
+	if err != nil {
+		return nil, fmt.Errorf("invalid SVG: %w", err)
+	}
+	if svg.ViewBox.W <= 0 || svg.ViewBox.W != svg.ViewBox.H {
+		return nil, fmt.Errorf("SVG must have a positive square viewBox or square dimensions")
+	}
+	if len(svg.SVGPaths) == 0 {
+		return nil, fmt.Errorf("SVG has no drawable shapes")
+	}
+	return svg, nil
+}
+
+// Load returns the full-resolution artwork for all platform outputs.
+func Load(path string) (image.Image, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if !IsSVG(path) {
+		return png.Decode(f)
+	}
+	svg, err := ReadSVG(f)
+	if err != nil {
+		return nil, err
+	}
+	img := image.NewRGBA(image.Rect(0, 0, Size, Size))
+	svg.SetTarget(0, 0, Size, Size)
+	// oksvg scales path coordinates but leaves stroke widths in output pixels.
+	for i := range svg.SVGPaths {
+		svg.SVGPaths[i].LineWidth *= Size / svg.ViewBox.W
+	}
+	svg.Draw(rasterx.NewDasher(Size, Size, rasterx.NewScannerGV(Size, Size, img, img.Bounds())), 1)
+	return img, nil
+}
+
+// PNG renders a square PNG for the running app or the site.
+func PNG(path string, size int) ([]byte, error) {
+	img, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	err = png.Encode(&buf, resize(img, size))
+	return buf.Bytes(), err
+}
+
+// EmbeddedPNG keeps an existing PNG intact and rasterizes vector artwork.
+func EmbeddedPNG(path string) ([]byte, error) {
+	if !IsSVG(path) {
+		return os.ReadFile(path)
+	}
+	return PNG(path, Size)
 }

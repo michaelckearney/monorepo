@@ -2,6 +2,7 @@ package site
 
 import (
 	"errors"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,5 +176,35 @@ func TestSaysWhatIsWrongWithAPage(t *testing.T) {
 				t.Fatalf("got %v, want an error saying %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCardUsesDefaultModeIcon(t *testing.T) {
+	files := app("demo", "Demo", map[string]string{"index.md": "# Demo\n\nAn example.\n"})
+	files["demo/project.yaml"] += `  icon: shared.svg
+  default_mode: release
+  modes:
+    prod:
+    release:
+      id: com.example.demo.release
+      name: Demo Release
+      icon: release.svg
+`
+	files["demo/shared.svg"] = `<svg viewBox="0 0 16 16"><rect width="16" height="16" fill="blue"/></svg>`
+	files["demo/release.svg"] = `<svg viewBox="0 0 16 16"><path d="M0 8H16" stroke="red" stroke-width="4"/></svg>`
+	out := t.TempDir()
+	if err := Build(Options{Root: repo(t, files), Out: out, Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(t, filepath.Join(out, "index.html")), `src="demo/icon.png"`) {
+		t.Fatal("missing card icon")
+	}
+	img, err := png.Decode(strings.NewReader(read(t, filepath.Join(out, "demo", "icon.png"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One SVG unit off the centre is still inside the scaled stroke.
+	if r, g, b, a := img.At(96, 108).RGBA(); r != 65535 || g != 0 || b != 0 || a != 65535 {
+		t.Errorf("expected red stroke, got %v", img.At(96, 108))
 	}
 }

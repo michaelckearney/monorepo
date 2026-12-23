@@ -111,13 +111,37 @@ Unknown fields are an error.
 
 ### The icon
 
-`icon` is the path, relative to `project.yaml` (under `framework:`), of a square PNG at least
-1024x1024. Desktop makes every form of it a platform needs: an `.icns` in
-the macOS bundle, and the icon of the Windows `.exe`. The running app shows
-it in the macOS Dock, also under `harness run`, and in the Windows taskbar.
-On Linux, GTK 4 takes an app's icon only from an installed `.desktop` file,
-which desktop does not write, so a Linux window has none. With no `icon`, the
-app has the system's default.
+Under `framework:`, set `icon` to a path relative to `project.yaml`. Use a
+square PNG at least 1024 × 1024 or a self-contained `.svg` with a square
+viewBox or square dimensions. Use paths and shapes for SVG artwork. Convert
+text to outlines and avoid external resources, filters and scripts. Desktop
+uses the SVG subset supported by [oksvg](https://github.com/srwiley/oksvg).
+
+A mode inherits this artwork unless it sets `modes.<mode>.icon`. The same
+formats work in either place. With neither set, the OS supplies its default
+and the site omits the image. Desktop embeds a PNG in the running app,
+writes the macOS bundle's `icon.icns` and adds icon resources to the Windows
+executable.
+
+On Linux, put the executable where you intend to keep it, then run it once
+with `--install-desktop`, for example `./my-app-dev --install-desktop`.
+Open the app by name from the applications menu. Repeat for each mode, or
+after moving the executable or changing the artwork. Under `$XDG_DATA_HOME`
+(default `~/.local/share`), this writes `applications/<id>.desktop` and,
+when configured, `icons/hicolor/512x512/apps/<id>.png`. The entry launches
+that executable by absolute path. Its filename and startup class match the
+mode's GTK application ID. Remove those files to unregister it.
+
+To generate the 192 × 192 web PNG, run the site build from `projects/site`
+with the release catalog and gallery described under **harness site**:
+
+```sh
+HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop site -releases "$PWD/catalog.json"
+```
+
+The card and product pages use `out/<project>/icon.png` from the project's
+`default_mode`, including its override. The site's test tool checks generation
+without publishing or retaining the output.
 
 ### Modes
 
@@ -1021,7 +1045,7 @@ internal/build/      `harness build`: every mode, for every platform
 internal/pack/       the release assets of a build
 internal/site/       `harness site`: the website, from each product's site/
 internal/gitversion/ the version from the last tag and the pull request titles since
-internal/icon/       the app's icon as an .icns and as Windows resources
+internal/icon/       SVG and PNG artwork for desktop and web
 internal/cli/        `harness cli`: builds cli/ and runs it
 internal/pin/        the Wails version, and the Chromium and rcodesign desktop pins
 internal/server/     the app's server: calls, the socket, events, the token, files

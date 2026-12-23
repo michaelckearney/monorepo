@@ -34,6 +34,7 @@ build:
     done
     HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets "$@"
 framework:
+  icon: icon.svg
   name: Harness
   id: com.michaelckearney.harness
   # The app's data is in ~/.harness/data/<mode>, beside ~/.harness/server
