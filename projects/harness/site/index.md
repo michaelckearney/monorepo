@@ -2,6 +2,18 @@
 
 Harness runs AI coding agents on your repository, the way a team works: you ask for changes in chat, bots open issues and pull requests, and you review and approve them.
 
+## Install on Windows
+
+You need Windows 11 on x64 or Arm64, [PowerShell 7.4 or later](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) and [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (included with Windows 11). Install and start [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with Linux containers first for bots and CI.
+
+Paste this command into PowerShell. It selects your processor’s build and checks its SHA-256 checksum before installing Harness for your account.
+
+```powershell
+irm https://michaelckearney.github.io/monorepo/harness/install.ps1 | iex
+```
+
+Open `%LOCALAPPDATA%\Programs\harness\harness.exe` in File Explorer. Releases are unsigned. If Windows blocks the app, keep your security settings and wait for a signed release.
+
 ## What it does
 
 - **Ask in chat.** Talk with the bot about your repository. When you want something done, it opens an issue for it.

@@ -319,6 +319,21 @@ func buildProduct(p *product, site string, o Options) error {
 			return err
 		}
 	}
+	if p.release != nil {
+		script, err := os.ReadFile(filepath.Join(o.Root, "install-windows.ps1"))
+		if err == nil {
+			// Only interpolate safe, versioned tags into PowerShell source.
+			if !regexp.MustCompile("^[a-z0-9-]+/v[0-9]+[.][0-9]+[.][0-9]+$").MatchString(p.release.Tag) {
+				return fail("invalid Windows installer tag %q", p.release.Tag)
+			}
+			script = bytes.ReplaceAll(script, []byte("@RELEASE@"), []byte(p.release.Tag))
+			if err := os.WriteFile(filepath.Join(out, "install.ps1"), script, 0o644); err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
 	return nil
 }
 

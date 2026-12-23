@@ -177,3 +177,20 @@ func TestSaysWhatIsWrongWithAPage(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowsInstallerUsesProductRelease(t *testing.T) {
+	root := repo(t, merge(
+		app("harbor", "Harbor", map[string]string{"index.md": "# Harbor\n\nApp."}),
+		map[string]string{"site/install-windows.ps1": "$release = '@RELEASE@'"},
+	))
+	o := Options{Root: root, Out: t.TempDir(), Releases: []Release{
+		{Tag: "harness/v9.0.0"}, {Tag: "harbor/v3.0.0", Draft: true},
+		{Tag: "harbor/v2.0.0"}, {Tag: "harbor/v1.0.0"},
+	}}
+	if err := Build(o); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(o.Out, "harbor", "install.ps1")); got != "$release = 'harbor/v2.0.0'" {
+		t.Fatalf("unexpected installer: %s", got)
+	}
+}

@@ -2,6 +2,18 @@
 
 Harbor connects the websites you're signed in to with the programs that use them: your own dashboards, Harbor's agent, and AI tools such as Claude Code.
 
+## Install on Windows
+
+You need Windows 11 on x64 or Arm64, [PowerShell 7.4 or later](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) and [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (included with Windows 11).
+
+Paste this command into PowerShell. It selects your processor’s build and checks its SHA-256 checksum before installing Harbor for your account.
+
+```powershell
+irm https://michaelckearney.github.io/monorepo/harbor/install.ps1 | iex
+```
+
+Open `%LOCALAPPDATA%\Programs\harbor\harbor.exe` in File Explorer. Releases are unsigned. If Windows blocks the app, keep your security settings and wait for a signed release.
+
 ## What it does
 
 - **Services** connect Harbor to a website. Each one gives you tools that read from or act on that site, in Harbor's own browser, signed in as you.
