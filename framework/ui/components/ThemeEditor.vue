@@ -150,7 +150,7 @@ async function save() {
         <span class="font-medium">Start from</span>
         <span class="relative inline-flex">
           <select
-            class="h-control appearance-none rounded-md border border-input bg-card py-0 pl-3 pr-8 text-body text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            class="h-control appearance-none rounded-md border border-input bg-card py-0 pl-3 pr-8 text-body text-foreground outline-none focus-visible:focus-ring"
             aria-label="Start from"
             @change="startFrom(($event.target as HTMLSelectElement).value)"
           >
