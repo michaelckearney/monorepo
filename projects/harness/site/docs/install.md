@@ -6,15 +6,16 @@ Harness runs its bots and its CI in containers, so it needs [Docker](https://doc
 
 ## macOS
 
-1. Unzip the download, and move **Harness** to your Applications folder.
-2. Open it. The first time, macOS says it can't check Harness, since Harness isn't from a developer Apple knows.
-3. Open **System Settings ▸ Privacy & Security**, and next to the message about Harness, choose **Open Anyway**.
+The [macOS installer preview](../index.md) is for trusted testers only. Harness hasn’t been notarized by Apple. For a manual install, unzip the download and move **Harness** to your Applications folder.
 
-If macOS says Harness is damaged, run this in Terminal, then open it again:
+### First launch
 
-```bash
-xattr -dr com.apple.quarantine /Applications/Harness.app
-```
+1. In Finder, open **Harness** from your Applications folder.
+2. If macOS shows “Harness Not Opened” because Apple can’t verify the app, click **Done**.
+3. Go to **System Settings → Privacy & Security** and scroll to **Security**. If macOS offers **Open Anyway** for **Harness**, click it.
+4. Check that the alert names **Harness**. Only if you trust this download, confirm the exception for **Harness** alone. Authenticate if prompted.
+
+Keep Gatekeeper enabled. If **Open Anyway** is missing or macOS reports malware or damage, stop. See [Apple’s instructions for opening apps on your Mac](https://support.apple.com/en-us/102445).
 
 ## Windows
 

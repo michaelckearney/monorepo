@@ -50,9 +50,11 @@ minutes, with Docker.
 Each harness release has the desktop app for macOS,
 `harness-desktop-darwin-arm64.zip` (Apple silicon) and
 `harness-desktop-darwin-amd64.zip` (Intel). Unzip it, move `Harness.app` to
-Applications, and open it with right-click, Open: it is signed ad hoc, not
-by a developer Apple knows, so macOS asks the first time. After that it
-updates itself.
+Applications, and open it in Finder. The
+[product page](https://michaelckearney.github.io/monorepo/harness/) also
+offers a preview command for trusted testers. Builds are signed ad hoc.
+See the [first-launch instructions](site/docs/install.md#first-launch)
+for Apple's app-specific exception. Keep Gatekeeper enabled.
 
 The app runs a harness of its own on **This computer**, on the built-in
 platform, with its data in the app's data folder. The first time, it asks

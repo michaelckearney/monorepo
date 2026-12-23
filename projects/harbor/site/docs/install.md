@@ -4,15 +4,16 @@ Download Harbor for your computer from [the latest release](release:). Harbor up
 
 ## macOS
 
-1. Unzip the download, and move **Harbor** to your Applications folder.
-2. Open it. The first time, macOS says it can't check Harbor, since Harbor isn't from a developer Apple knows.
-3. Open **System Settings ▸ Privacy & Security**, and next to the message about Harbor, choose **Open Anyway**.
+The [macOS installer preview](../index.md) is for trusted testers only. Harbor hasn’t been notarized by Apple. For a manual install, unzip the download and move **Harbor** to your Applications folder.
 
-If macOS says Harbor is damaged, run this in Terminal, then open it again:
+### First launch
 
-```bash
-xattr -dr com.apple.quarantine /Applications/Harbor.app
-```
+1. In Finder, open **Harbor** from your Applications folder.
+2. If macOS shows “Harbor Not Opened” because Apple can’t verify the app, click **Done**.
+3. Go to **System Settings → Privacy & Security** and scroll to **Security**. If macOS offers **Open Anyway** for **Harbor**, click it.
+4. Check that the alert names **Harbor**. Only if you trust this download, confirm the exception for **Harbor** alone. Authenticate if prompted.
+
+Keep Gatekeeper enabled. If **Open Anyway** is missing or macOS reports malware or damage, stop. See [Apple’s instructions for opening apps on your Mac](https://support.apple.com/en-us/102445).
 
 ## Windows
 
