@@ -10,6 +10,8 @@ Harbor connects the websites you're signed in to with the programs that use them
 - **MCP** lets other AI tools, such as Claude Code, use your services and dashboards the same way.
 - **Logins and passkeys** are kept by Harbor, so services can sign in for you.
 
+![Harbor's Money dashboard, showing a total balance of $21,128.86 across three accounts at Tidewater Bank, the money in and out, each account's balance, and recent transactions by category](gallery:TestDashboardPopulated)
+
 ## Get started
 
 1. [Install Harbor](docs/install.md) on your computer.

@@ -1,0 +1,85 @@
+:root {
+  --radius: 0.6rem;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --focus-width: 3px;
+  --focus-color: color-mix(in oklab, var(--ring) 75%, var(--foreground));
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --background: #ffffff;
+  --foreground: #09090b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --success: #16a34a;
+  --warning: #ca8a04;
+  --border: #e4e4e7;
+  --ring: #a1a1aa;
+  --chart-1: #3f3f46;
+  --chart-2: #a1a1aa;
+  --chart-3: #52525b;
+  --chart-4: #71717a;
+  --chart-5: #d4d4d8;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #3f3f46;
+  /* Behind a panel that floats over the window. */
+  --overlay: rgb(0 0 0 / 0.4);
+}
+
+/* Keep derived colours out of the palette the theme editor imports.
+   These mirror complete() before the desktop starts. */
+:root {
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --input: var(--border);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+/* The site and the desktop's first frame follow the system. Once the
+   desktop sets a mode, applyTheme supplies its colours inline. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #09090b;
+    --foreground: #fafafa;
+    --card: #111113;
+    --popover: #18181b;
+    --muted: #1c1c1f;
+    --muted-foreground: #a1a1aa;
+    --primary: #fafafa;
+    --primary-foreground: #18181b;
+    --accent: #232326;
+    --accent-foreground: #fafafa;
+    --destructive: #ef4444;
+    --success: #22c55e;
+    --warning: #eab308;
+    --border: #27272a;
+    --ring: #52525b;
+    --chart-1: #e4e4e7;
+    --chart-2: #71717a;
+    --chart-3: #a1a1aa;
+    --chart-4: #52525b;
+    --chart-5: #d4d4d8;
+    --sidebar: #0c0c0e;
+    --sidebar-foreground: #d4d4d8;
+  }
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+}
