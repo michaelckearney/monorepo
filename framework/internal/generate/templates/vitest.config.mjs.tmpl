@@ -15,6 +15,8 @@ export default {
   test: {
     include: ["src/**/__tests__/**/*.test.ts"],
     environment: "jsdom",
+    // The theme picker reads Graphite as text. Vitest otherwise stubs CSS imports.
+    css: { include: [/graphite\.css/] },
     passWithNoTests: true,
     // DESKTOP_MODE is a global here, the default mode, not replaced as in a
     // build, so a test of another mode's UI can set it with
