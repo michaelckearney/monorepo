@@ -1,7 +1,3 @@
-// The app's story, on the fixture: you ask for a change in #general, the
-// implementer builds it, CI runs, and its pull request ends up waiting on
-// you for review. It is the move Harness's product page advertises, so the
-// picture this test ends on is the one site/index.md shows.
 package dev
 
 import (
@@ -14,71 +10,46 @@ import (
 	"github.com/mxschmitt/playwright-go"
 )
 
-// The ask, the item it opens, and the pull request that answers it: the
-// same words the fixture's scripts work from (fixture/stories.go).
-const (
-	ask     = "Can you add a friendly greeting to the README?"
-	askItem = "Add a friendly greeting to the README"
-	askPR   = "docs: add a friendly greeting to the README"
-)
-
-// A session and a CI run take minutes, which the fixture's story allows
-// each of its steps; e2e.Expect's five seconds is for a page that is
-// already there.
-const storyTimeout = 480_000
-
+// Play the hello project's scripted conversation in fixture/stories.go.
+// CI catches a missing default greeting before the implementer fixes it.
 func TestAskToReviewReadyPR(t *testing.T) {
 	if exec.Command("docker", "info").Run() != nil {
-		t.Skip("needs docker: the story's sessions and CI run in containers")
+		t.Skip("needs Docker for sessions and CI")
 	}
 	page := e2e.Open(t)
+	e2e.Do(t, page.SetViewportSize(1440, 1200))
+	e2e.Do(t, page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Messaging"}).Click())
+	request := page.GetByLabel("New request")
+	e2e.Do(t, request.Fill("Can you make the hello program better?"))
+	e2e.Do(t, request.Press("Enter"))
 
-	// You ask in #general, from the Messaging page.
-	goTo(t, page, "/#/messaging/general")
-	e2e.Do(t, page.GetByLabel("New request").Fill(ask))
-	e2e.Do(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send"}).Click())
-	// The harness answers in the thread with the item it opened for it.
-	contains(t, page.Locator("section.thread"), "Opened")
+	// Allow time for container builds and bot sessions.
+	wait := playwright.NewPlaywrightAssertions(240_000)
+	thread := wait.Locator(page.Locator("section.thread"))
+	e2e.Do(t, thread.ToContainText("What should change"))
+	reply := page.GetByLabel("Reply")
+	e2e.Do(t, reply.Fill("Yes: greet by name, from NAME, and World when it isn't set."))
+	e2e.Do(t, reply.Press("Enter"))
+	e2e.Do(t, thread.ToContainText("Opened"))
 
-	// The implementer builds it and CI runs, until the item waits on you.
-	goTo(t, page, "/#/")
-	row := page.Locator(".row.waiting", playwright.PageLocatorOptions{HasText: askItem})
-	contains(t, row, "on you: review requested")
-
-	// Its pull request is open, not a draft, with CI green and nobody's
-	// review yet: ready for yours.
+	e2e.Do(t, page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Home", Exact: playwright.Bool(true)}).Click())
+	const title = "Greet by name in the hello program"
+	row := page.Locator(".row.waiting", playwright.PageLocatorOptions{HasText: title})
+	e2e.Do(t, wait.Locator(row).ToContainText("on you: review requested"))
 	e2e.Do(t, row.Click())
 	details := page.GetByRole("complementary", playwright.PageGetByRoleOptions{Name: "Details"})
 	e2e.Do(t, details.GetByRole("tab", playwright.LocatorGetByRoleOptions{Name: "PR", Exact: playwright.Bool(true)}).Click())
-	contains(t, details, "CI passed")
-	contains(t, details, askPR)
-	contains(t, details, "No reviews yet")
-	contains(t, details.Locator(".pill"), "Open")
+	e2e.Expect(t, details.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: title})).ToBeVisible()
+	e2e.Expect(t, details).ToContainText("on you: review requested")
+	e2e.Expect(t, details.Locator(".pill")).ToHaveText("Open")
+	e2e.Expect(t, details).ToContainText("feat(hello): greet by name")
+	e2e.Expect(t, details).ToContainText("No reviews yet")
+	e2e.Do(t, playwright.NewPlaywrightAssertions().Locator(details.GetByText("CI passed")).ToBeInViewport())
 
-	// Leave the picture where harness site reads a product page's
-	// gallery: the default mode's folder. The fixture's world is the dev
-	// app's, so this dev-mode test is where the app can be shown doing it.
-	wd, err := os.Getwd()
-	e2e.Do(t, err)
-	shot := filepath.Join(wd, "..", "..", ".desktop", "gallery", "prod", t.Name()+".png")
+	// The site reads the default gallery. Capture just the panel so the
+	// request and review status stay readable at the page's column width.
+	shot := filepath.Join("..", "..", ".desktop", "gallery", "prod", t.Name()+".png")
 	e2e.Do(t, os.MkdirAll(filepath.Dir(shot), 0o755))
-	// The developer bar is for working on the app; the page shows it as
-	// someone who downloads it sees it.
-	_, err = page.Evaluate(`document.querySelector("nav[aria-label='Developer']")?.remove()`)
+	_, err := details.Screenshot(playwright.LocatorScreenshotOptions{Path: playwright.String(shot)})
 	e2e.Do(t, err)
-	_, err = page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(shot)})
-	e2e.Do(t, err)
-}
-
-// goTo opens one of the app's pages, by its address after the #.
-func goTo(t *testing.T, page playwright.Page, hash string) {
-	t.Helper()
-	_, err := page.Goto(hash)
-	e2e.Do(t, err)
-}
-
-// contains waits for l, a single element, to have text somewhere in it.
-func contains(t *testing.T, l playwright.Locator, text string) {
-	t.Helper()
-	e2e.Do(t, playwright.NewPlaywrightAssertions(storyTimeout).Locator(l).ToContainText(text))
 }
