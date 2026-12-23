@@ -173,3 +173,17 @@ th, td { border: 1px solid var(--border); padding: 0.4rem 0.75rem; text-align: l
   .with-nav { grid-template-columns: 1fr; gap: 0; }
   nav { flex-direction: row; flex-wrap: wrap; padding-top: 1rem; }
 }
+
+.downloads button {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border: none;
+  border-radius: var(--radius);
+  padding: .65rem 1rem;
+  font: inherit;
+  font-weight: 600;
+}
+
+.downloads details { margin-top: .75rem; }
+.downloads button, .downloads summary { cursor: pointer; }
+.downloads pre { white-space: pre-wrap; overflow-wrap: anywhere; }

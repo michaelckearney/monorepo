@@ -20,11 +20,10 @@ Run the download. If Windows SmartScreen stops it, choose **More info**, then **
 
 ## Linux
 
-Harbor needs GTK 4 and WebKitGTK 6.0, which Debian 12, Ubuntu 24.04 and later have. Make the download runnable, then run it:
+Use a 64-bit x86 (amd64) or Arm (arm64) desktop with GTK 4 and WebKitGTK 6.0, available on Debian 12 and Ubuntu 24.04 or later. Install curl and GNU coreutils.
 
-```bash
-chmod +x harbor-desktop-linux-*
-./harbor-desktop-linux-amd64
-```
+Copy the Linux command from the [download page](../index.md) into a Bash terminal. It checks the file against GitHub’s SHA-256 digest for that release before replacing `~/.local/bin/harbor`. Run `~/.local/bin/harbor` to open it.
 
-Use the `arm64` file on an Arm computer.
+No signing key or administrator access is required for the app. The checksum relies on GitHub and the download page being trusted. It does not verify a separate publisher signature.
+
+For a manual install, download the Linux file for your processor, compare its SHA-256 with the release’s **SHA256SUMS**, then make the file executable and open it.
