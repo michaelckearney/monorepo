@@ -188,23 +188,37 @@ func TestSaysWhatIsWrongWithAPage(t *testing.T) {
 	}
 }
 
-func TestInstallerUsesEachProductsStableRelease(t *testing.T) {
+func TestInstallersUseEachProductsStableRelease(t *testing.T) {
 	root := repo(t, merge(
-		app("harbor", "Harbor", map[string]string{"index.md": "# Harbor\n\nOne.\n"}),
-		app("harness", "Harness", map[string]string{"index.md": "# Harness\n\nTwo.\n"}),
-		map[string]string{"site/install-macos.sh": "install_app '@RELEASE@'"},
+		app("harbor", "Harbor", map[string]string{"index.md": "# Harbor\n\nApp."}),
+		app("harness", "Harness", map[string]string{"index.md": "# Harness\n\nApp."}),
+		app("unreleased", "Unreleased", map[string]string{"index.md": "# Unreleased\n\nApp."}),
+		map[string]string{
+			"site/install-macos.sh":    "install_app '@RELEASE@'",
+			"site/install-windows.ps1": "$release = '@RELEASE@'",
+		},
 	))
-	out := t.TempDir()
-	releases := []Release{
-		{Tag: "harbor/v2.0.0"}, {Tag: "harbor/v1.0.0"}, {Tag: "harness/v3.0.0"},
-		{Tag: "harbor/v4.0.0", Draft: true}, {Tag: "harness/v5.0.0", Prerelease: true},
-	}
-	if err := Build(Options{Root: root, Out: out, Releases: releases}); err != nil {
+	o := Options{Root: root, Out: t.TempDir(), Releases: []Release{
+		{Tag: "harness/v9.0.0"}, {Tag: "harbor/v3.0.0", Draft: true},
+		{Tag: "harbor/v2.0.0"}, {Tag: "harbor/v1.0.0"},
+		{Tag: "harness/v10.0.0", Prerelease: true},
+	}}
+	if err := Build(o); err != nil {
 		t.Fatal(err)
 	}
-	for slug, tag := range map[string]string{"harbor": "harbor/v2.0.0", "harness": "harness/v3.0.0"} {
-		if got := read(t, filepath.Join(out, slug, "install.sh")); got != "install_app '"+tag+"'" {
-			t.Errorf("%s installer: %s", slug, got)
+	for product, tag := range map[string]string{"harbor": "harbor/v2.0.0", "harness": "harness/v9.0.0"} {
+		for file, want := range map[string]string{
+			"install.sh":  "install_app '" + tag + "'",
+			"install.ps1": "$release = '" + tag + "'",
+		} {
+			if got := read(t, filepath.Join(o.Out, product, file)); got != want {
+				t.Errorf("%s/%s: want %q, got %q", product, file, want, got)
+			}
+		}
+	}
+	for _, file := range []string{"install.sh", "install.ps1"} {
+		if _, err := os.Stat(filepath.Join(o.Out, "unreleased", file)); !os.IsNotExist(err) {
+			t.Errorf("expected no %s before the first release, got %v", file, err)
 		}
 	}
 }

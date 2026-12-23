@@ -19,7 +19,7 @@ Keep Gatekeeper enabled. If **Open Anyway** is missing or macOS reports malware 
 
 ## Windows
 
-Run the download. If Windows SmartScreen stops it, choose **More info**, then **Run anyway**.
+See the [Windows prerequisites and PowerShell command](../index.md) for a verified install. For a direct download, choose the Windows file matching **Settings → System → About → System type** and check its SHA-256 against the release’s `SHA256SUMS` before opening it. If Windows blocks this unsigned app, wait for a signed release.
 
 ## Linux
 

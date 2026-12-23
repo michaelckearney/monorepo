@@ -335,19 +335,27 @@ func buildProduct(p *product, site string, o Options) error {
 	if p.release == nil {
 		return nil
 	}
-	// Pin the optional installer to the release used by the download buttons.
-	script, err := os.ReadFile(filepath.Join(o.Root, "install-macos.sh"))
-	if os.IsNotExist(err) {
-		return nil
+	// Pin each optional installer to the release used by the download buttons.
+	for _, installer := range []struct{ source, output string }{
+		{"install-macos.sh", "install.sh"},
+		{"install-windows.ps1", "install.ps1"},
+	} {
+		script, err := os.ReadFile(filepath.Join(o.Root, installer.source))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !installerTag.MatchString(p.release.Tag) {
+			return fail("invalid installer release tag %q", p.release.Tag)
+		}
+		script = bytes.ReplaceAll(script, []byte("@RELEASE@"), []byte(p.release.Tag))
+		if err := os.WriteFile(filepath.Join(out, installer.output), script, 0o644); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if !installerTag.MatchString(p.release.Tag) {
-		return fail("invalid installer release tag %q", p.release.Tag)
-	}
-	script = bytes.ReplaceAll(script, []byte("@RELEASE@"), []byte(p.release.Tag))
-	return os.WriteFile(filepath.Join(out, "install.sh"), script, 0o644)
+	return nil
 }
 
 // Only substitute shell-safe release tags into executable code.
