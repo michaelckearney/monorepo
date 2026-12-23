@@ -20,7 +20,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     :class="cn(
       'peer border-input bg-card size-4 shrink-0 rounded-sm border transition-[color,box-shadow] outline-none disabled:cursor-not-allowed disabled:opacity-50',
       'data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary',
-      'focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-3',
+      'focus-visible:border-ring focus-visible:focus-ring',
       'aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive',
       props.class,
     )"
