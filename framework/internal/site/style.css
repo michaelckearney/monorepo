@@ -1,28 +1,4 @@
-/* The website's look: the apps' default theme, Graphite, light or dark as
-   the reader's system is. */
-:root {
-  --background: #ffffff;
-  --foreground: #09090b;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
-  --border: #e4e4e7;
-  --radius: 0.6rem;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #09090b;
-    --foreground: #fafafa;
-    --muted: #1c1c1f;
-    --muted-foreground: #a1a1aa;
-    --primary: #fafafa;
-    --primary-foreground: #18181b;
-    --border: #27272a;
-  }
-}
+:root { color-scheme: light dark; }
 
 * { box-sizing: border-box; }
 
@@ -30,7 +6,7 @@ body {
   margin: 0;
   background: var(--background);
   color: var(--foreground);
-  font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 16px/1.6 var(--font-sans);
 }
 
 a { color: inherit; }
@@ -74,7 +50,7 @@ nav {
 
 nav a {
   padding: 0.25rem 0.5rem;
-  border-radius: calc(var(--radius) - 0.2rem);
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   text-decoration: none;
 }
@@ -94,16 +70,16 @@ h3 { font-size: 1.125rem; margin: 2rem 0 0.5rem; }
 main > p:first-of-type { font-size: 1.125rem; color: var(--muted-foreground); }
 
 code {
-  font: 0.875em ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 0.875em var(--font-mono);
   background: var(--muted);
   padding: 0.1em 0.35em;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-sm);
 }
 
 pre {
   background: var(--muted);
   padding: 1rem;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   overflow-x: auto;
 }
 
@@ -112,7 +88,7 @@ pre code { background: none; padding: 0; }
 img {
   max-width: 100%;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 table { border-collapse: collapse; }
@@ -134,7 +110,7 @@ th, td { border: 1px solid var(--border); padding: 0.4rem 0.75rem; text-align: l
   flex-direction: column;
   padding: 0.75rem 1rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   text-decoration: none;
 }
 
@@ -160,7 +136,7 @@ th, td { border: 1px solid var(--border); padding: 0.4rem 0.75rem; text-align: l
   height: 100%;
   padding: 1.25rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   text-decoration: none;
 }
 

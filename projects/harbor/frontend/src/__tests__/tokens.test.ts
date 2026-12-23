@@ -1,3 +1,4 @@
+import graphite from "@ui/graphite.css?raw";
 import { describe, expect, it } from "vitest";
 import { builtInThemes, colourVariables } from "../themes";
 
@@ -72,26 +73,18 @@ describe("tokens", () => {
   });
 });
 
-// The shared style.css, framework/ui's, as text: ?raw gives nothing for CSS
-// under vitest, so read it as it is, where desktop copies it.
-const here = (import.meta as unknown as { filename: string }).filename;
-const styleCss = (await import("node:fs" as string)).readFileSync(
-  here.slice(0, here.lastIndexOf("/frontend/src/__tests__/")) + "/.desktop/ui/style.css",
-  "utf8",
-) as string;
-
 describe("the colour variables", () => {
-  const root = (styleCss.match(/:root\s*\{([^}]*)\}/) ?? ["", ""])[1];
+  const root = [...graphite.matchAll(/:root\s*\{([^}]*)\}/g)].map((m) => m[1]).join("\n");
 
-  it("are the colours style.css declares", () => {
+  it("are the colours graphite.css declares", () => {
     const declared = [...root.matchAll(/--([\w-]+)\s*:/g)]
       .map((m) => m[1])
-      .filter((n) => !["overlay", "radius", "font-sans", "font-mono"].includes(n))
+      .filter((n) => !["overlay", "radius", "radius-sm", "radius-md", "radius-lg", "radius-xl", "focus-width", "focus-color", "font-sans", "font-mono"].includes(n))
       .sort();
     expect(declared).toEqual(colourVariables.map((v) => v.name).sort());
   });
 
-  it("keeps a fixed variable's one value the one in style.css", () => {
+  it("keeps a fixed variable's one value the one in graphite.css", () => {
     for (const v of colourVariables) {
       if (v.kind === "fixed") expect(root).toContain(`--${v.name}: ${v.value};`);
     }
