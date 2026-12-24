@@ -13,7 +13,7 @@ bots:
     agents: [opencode]
     repo_agents: [codex]
   coordinator:
-    agents: [codex]
+    agents: [opencode]
   # Discovery opens items for improvements no one asked for, at a lower
   # priority than yours, whenever fewer than cap are open: close or merge
   # one, and it proposes the next. It runs on Codex, which can see
