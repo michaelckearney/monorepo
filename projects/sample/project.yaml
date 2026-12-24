@@ -6,6 +6,7 @@ run:
 test:
   command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
 framework:
+  icon: icon.svg
   name: Sample
   id: com.michaelckearney.sample
   window:
