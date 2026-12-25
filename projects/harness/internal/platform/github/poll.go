@@ -95,6 +95,9 @@ func (c *Client) Poll(ctx context.Context, since time.Time) ([]platform.Event, e
 		}
 		var reviews []struct {
 			ID          int64     `json:"id"`
+			Body        string    `json:"body"`
+			Commit      string    `json:"commit_id"`
+			URL         string    `json:"html_url"`
 			User        ghUser    `json:"user"`
 			State       string    `json:"state"`
 			SubmittedAt time.Time `json:"submitted_at"`
@@ -106,9 +109,47 @@ func (c *Client) Poll(ctx context.Context, since time.Time) ([]platform.Event, e
 			if r.SubmittedAt.Before(since) {
 				continue
 			}
-			events = append(events, platform.Event{ID: fmt.Sprint("review-", r.ID), Kind: platform.PRReviewSubmitted, Number: i.Number, State: strings.ToLower(r.State),
-				User: r.User.Login, Self: r.User.Login == self, Link: i.HTMLURL})
+			event := platform.Event{ID: fmt.Sprint("review-", r.ID), Kind: platform.PRReviewSubmitted, Number: i.Number, State: strings.ToLower(r.State),
+				User: r.User.Login, Self: r.User.Login == self, Link: r.URL, Text: r.Body, SHA: r.Commit}
+			if !event.Self && event.State != "approved" {
+				inline, err := c.inlineComments(ctx, i.Number, r.ID)
+				if err != nil {
+					return nil, err
+				}
+				event.Inline = inline
+			}
+			events = append(events, event)
 		}
 	}
 	return events, nil
+}
+
+// A review's comments are on the diff, separate from PR conversation comments.
+func (c *Client) inlineComments(ctx context.Context, pr int, review int64) ([]platform.ReviewComment, error) {
+	var out []platform.ReviewComment
+	for page := 1; ; page++ {
+		var comments []struct {
+			ID           int64  `json:"id"`
+			Path         string `json:"path"`
+			Body         string `json:"body"`
+			Link         string `json:"html_url"`
+			SHA          string `json:"original_commit_id"`
+			Line         int    `json:"line"`
+			OriginalLine int    `json:"original_line"`
+		}
+		path := fmt.Sprintf("%s/pulls/%d/reviews/%d/comments?per_page=100&page=%d", c.repo(), pr, review, page)
+		if err := c.do(ctx, "GET", path, nil, &comments); err != nil {
+			return nil, err
+		}
+		for _, cm := range comments {
+			line := cm.Line
+			if cm.OriginalLine != 0 {
+				line = cm.OriginalLine
+			}
+			out = append(out, platform.ReviewComment{ID: cm.ID, Path: cm.Path, Body: cm.Body, Link: cm.Link, SHA: cm.SHA, Line: line})
+		}
+		if len(comments) < 100 {
+			return out, nil
+		}
+	}
 }

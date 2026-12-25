@@ -11,6 +11,10 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 )
 
+// Output is a fresh directory for one run. The transcript is kept
+// separately and survives the container.
+const Output = "/result"
+
 // Session is what an adapter needs to start an agent in a container. The
 // prompt and starting context are files in /session.
 type Session struct {
@@ -31,6 +35,9 @@ type Session struct {
 
 type Runtime interface {
 	Name() string
+	// FinalReply reads only the answer to the just-completed turn, from
+	// the agent's own output. An empty answer means it ended with a tool.
+	FinalReply(output string) (string, error)
 	// Pin is the agent's CLI: the version this harness supports, and where
 	// to download it.
 	Pin() Pin

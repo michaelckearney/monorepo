@@ -177,7 +177,7 @@ func run(t *testing.T, r Runtime, agents, state, proxy, prompt string, cont bool
 		Program: "/agents/" + filepath.ToSlash(Path(r)), Continue: cont}
 	args := []string{"run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--add-host", "host.docker.internal:host-gateway",
-		"-v", agents + ":/agents:ro", "-v", dir + ":/session:ro", "-v", state + ":" + State, "-v", work + ":" + workdir,
+		"-v", agents + ":/agents:ro", "-v", dir + ":/session:ro", "-v", state + ":" + State, "-v", work + ":" + workdir, "-v", state + ":" + Output,
 		"-w", workdir, "-e", "HOME=/tmp"}
 	for _, e := range r.Env(s) {
 		args = append(args, "-e", e)
@@ -224,6 +224,10 @@ func TestResume(t *testing.T) {
 			// Its own session, kept and continued.
 			state := t.TempDir()
 			run(t, r, agents, state, proxy, "Remember the word pelican.", false)
+			answer, err := r.FinalReply(state)
+			if err != nil || answer != "noted" {
+				t.Fatalf("final answer: %q, %v", answer, err)
+			}
 			turns, err := r.Transcript(state)
 			if err != nil || !has(turns, "user", "pelican") || !has(turns, "agent", "noted") {
 				t.Fatalf("transcript after one run: %+v %v", turns, err)

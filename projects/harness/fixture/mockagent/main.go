@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"io"
 	"net/http"
 	"os"
@@ -21,6 +23,7 @@ import (
 
 // Action is one thing the model asks for.
 type Action struct {
+	Reply string `json:"reply,omitempty"`
 	Sh    string `json:"sh,omitempty"`    // a shell command, run in /work
 	Stdin string `json:"stdin,omitempty"` // its input
 	Write string `json:"write,omitempty"` // a file to write, with Text
@@ -52,9 +55,17 @@ func main() {
 	check(err)
 	url, token := os.Getenv("MOCK_PROVIDER_URL"), os.Getenv("MOCK_PROVIDER_TOKEN")
 	fmt.Printf("mock agent: the %s, with a %d-byte prompt\n", *bot, len(prompt))
+	var history []api.Turn
+	path := filepath.Join(agent.State, "history.json")
+	if raw, err := os.ReadFile(path); err == nil {
+		check(json.Unmarshal(raw, &history))
+	} else if !os.IsNotExist(err) {
+		check(err)
+	}
+	var answer string
 	var steps []Step
 	for turn := 0; turn < 40; turn++ {
-		body, _ := json.Marshal(map[string]any{"bot": *bot, "prompt": string(prompt), "context": json.RawMessage(ctxRaw), "steps": steps})
+		body, _ := json.Marshal(map[string]any{"bot": *bot, "prompt": string(prompt), "context": json.RawMessage(ctxRaw), "steps": steps, "history": history})
 		req, _ := http.NewRequest("POST", url+"/v1/turn", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
@@ -68,8 +79,19 @@ func main() {
 		var r turnReply
 		check(json.Unmarshal(raw, &r))
 		if r.Done || r.Action == nil {
+			history = append(history, api.Turn{Role: "user", Text: string(prompt), Time: time.Now()})
+			if answer != "" {
+				history = append(history, api.Turn{Role: "agent", Text: answer, Time: time.Now()})
+			}
+			raw, err := json.Marshal(history)
+			check(err)
+			check(os.WriteFile(path, raw, 0o600))
+			check(os.WriteFile(filepath.Join(agent.Output, "answer"), []byte(answer), 0o600))
 			fmt.Println("mock agent: done")
 			return
+		}
+		if r.Action.Reply != "" {
+			answer = r.Action.Reply
 		}
 		steps = append(steps, do(*r.Action))
 	}
