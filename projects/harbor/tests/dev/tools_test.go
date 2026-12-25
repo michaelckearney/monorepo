@@ -93,7 +93,7 @@ func TestASignedOutServiceSaysSo(t *testing.T) {
 	view := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Sign in to Locked shop"})
 	e2e.Do(t, view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Cancel"}).Click())
 	e2e.Expect(t, view).Not().ToBeVisible()
-	e2e.Expect(t, form.GetByRole("alert")).ToContainText("sign in to Locked shop first")
+	e2e.Expect(t, form.GetByRole("alert")).ToHaveText("Sign in to Locked shop first.")
 }
 
 func TestSignsInThroughTheLiveViewPanel(t *testing.T) {
