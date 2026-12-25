@@ -187,6 +187,6 @@ func (c *Client) Webhook(r *http.Request, body []byte) ([]platform.Event, []byte
 	if thread == "" {
 		thread = e.TS
 	}
-	return []platform.Event{{Kind: platform.MessageCreated, Channel: e.Channel, Thread: thread, User: e.User,
+	return []platform.Event{{ID: "slack-" + e.Channel + "-" + e.TS, Kind: platform.MessageCreated, Channel: e.Channel, Thread: thread, User: e.User,
 		Text: e.Text, TS: e.TS, Link: c.Permalink(e.Channel, e.TS)}}, nil, nil
 }

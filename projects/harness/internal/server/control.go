@@ -47,21 +47,34 @@ type Thread struct {
 	Channel, TS, User, Text, Link string
 }
 
+// action is the result of a completed platform write. On retry, return
+// it to the agent rather than sending the write to the platform again.
+type action struct {
+	Key, Text string
+	Data      any
+}
+
 // Task is one bot session waiting or running.
 type Task struct {
-	ID      string
-	Bot     string
-	Item    *Item `json:"-"`
-	ItemN   int   // the item's issue, as state.db keeps it
-	Thread  *Thread
-	Reason  string // why it woke
-	Band    string // queued, running
-	Agent   string
-	Why     string // why a queued task waits
-	Seq     int
-	Now     string
-	Start   string
-	Attempt int // sessions that failed, for retries
+	ID     string
+	Bot    string
+	Item   *Item `json:"-"`
+	ItemN  int   // the item's issue, as state.db keeps it
+	Thread *Thread
+	Reason string           // why it woke
+	Events []platform.Event // new messages, in arrival order
+	// Completed actions and a prepared reply survive a retry or restart.
+	Actions   []action
+	Answer    string
+	Delivered bool
+	Started   bool
+	Band      string // queued, running
+	Agent     string
+	Why       string // why a queued task waits
+	Seq       int
+	Now       string
+	Start     string
+	Attempt   int // sessions that failed, for retries
 	// Discovery: the task this scan looks for.
 	Scan string
 	// Chat, writing the daily digest: what it is about, the plain list
@@ -113,21 +126,35 @@ func (s *Server) poke() {
 	}
 }
 
+// sameConversation also serializes turns when different agents have free
+// slots. The issue and its PR share one implementer and one checkout.
+func (t *Task) sameConversation(o *Task) bool {
+	if t.Item != nil {
+		return t.Item == o.Item
+	}
+	return t.Thread != nil && o.Thread != nil && t.Thread.TS == o.Thread.TS
+}
+
 // queue adds a task. A task already queued for the same item, or for the
 // same thread, absorbs it, so notes that arrive while waiting are read in
 // one turn. Called with the lock held.
 func (s *Server) queue(t *Task) {
 	for _, o := range s.tasks {
-		if o.Band != "queued" || o.Bot != t.Bot {
+		if o.Band != "queued" || o.Started || o.Bot != t.Bot || !t.sameConversation(o) {
 			continue
 		}
-		sameItem := o.Item != nil && o.Item == t.Item
-		sameThread := o.Item == nil && t.Item == nil && o.Thread != nil && t.Thread != nil && o.Thread.TS == t.Thread.TS
-		if sameItem || sameThread {
-			o.Reason += "\n" + t.Reason
-			s.db.saveTask(o)
-			return
+		// A reply has one destination. Keep issue and PR turns separate.
+		// CI and conflict wakes must retain their own completion rules.
+		if (len(o.Events) == 0) != (len(t.Events) == 0) {
+			continue
 		}
+		if len(o.Events) > 0 && o.Events[0].Number != t.Events[0].Number {
+			continue
+		}
+		o.Reason += "\n" + t.Reason
+		o.Events = append(o.Events, t.Events...)
+		s.db.saveTask(o)
+		return
 	}
 	if t.Item != nil {
 		t.ItemN = t.Item.Issue
@@ -168,11 +195,25 @@ func (s *Server) handle(e platform.Event) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Poll overlap, gateway reconnects and webhook retries can deliver
+	// the same message again, including across a restart.
+	if e.ID != "" && (e.Kind == platform.MessageCreated || e.Kind == platform.IssueCommented || e.Kind == platform.PRCommented || e.Kind == platform.PRReviewSubmitted) {
+		key := "event:" + e.ID
+		if s.db.get(key) != "" {
+			return
+		}
+		for _, task := range s.tasks {
+			if slices.ContainsFunc(task.Events, func(old platform.Event) bool { return old.ID == e.ID }) {
+				return
+			}
+		}
+		defer s.db.set(key, "seen")
+	}
 	switch e.Kind {
 	case platform.MessageCreated:
 		s.log(entry{Actor: "you", Platform: "messaging", Text: e.Text, Link: e.Link})
 		th := &Thread{Channel: e.Channel, TS: e.Thread, User: e.User, Text: e.Text, Link: s.msg.Permalink(e.Channel, e.Thread)}
-		s.queue(&Task{Bot: "chat", Thread: th, Reason: "a message in #" + e.Channel + ": " + e.Text, Now: "replying in #" + e.Channel})
+		s.queue(&Task{Bot: "chat", Thread: th, Events: []platform.Event{e}, Reason: "a message in #" + e.Channel, Now: "replying in #" + e.Channel})
 	case platform.PRReviewSubmitted:
 		it := s.itemByPR(e.Number)
 		if it == nil || it.State != "open" {
@@ -183,7 +224,9 @@ func (s *Server) handle(e platform.Event) {
 		if e.State == "changes_requested" {
 			it.Done, it.Requested = false, false
 			s.db.saveItem(it)
-			s.queue(&Task{Bot: "implementer", Item: it, Reason: "you requested changes on the PR", Now: "addressing your requested changes"})
+			s.queue(&Task{Bot: "implementer", Item: it, Events: []platform.Event{e}, Reason: "you requested changes on the PR", Now: "addressing your requested changes"})
+		} else if e.State == "commented" && (e.Text != "" || len(e.Inline) > 0) {
+			s.queue(&Task{Bot: "implementer", Item: it, Events: []platform.Event{e}, Reason: "your review on the PR", Now: "reading your review"})
 		}
 		go s.gate(it)
 	case platform.CICompleted:
@@ -202,7 +245,7 @@ func (s *Server) handle(e platform.Event) {
 				// passing run.
 				it.Done = false
 				s.db.saveItem(it)
-				s.queue(&Task{Bot: "implementer", Item: it, Reason: "CI failed on your last commit:\n" + e.Text, Now: "fixing the failing CI"})
+				s.queue(&Task{Bot: "implementer", Item: it, Reason: "CI failed on " + e.SHA + ":\n" + e.Text, Now: "fixing the failing CI"})
 			}
 			if it.CI == "success" && it.Done && !it.Requested {
 				go s.requestReview(it)
@@ -262,7 +305,7 @@ func (s *Server) handle(e platform.Event) {
 			return
 		}
 		s.log(entry{Actor: "you", Platform: source, Item: it.Issue, Text: "commented: " + e.Text, Link: e.Link})
-		s.queue(&Task{Bot: "implementer", Item: it, Reason: "your comment: " + e.Text, Now: "reading your comment"})
+		s.queue(&Task{Bot: "implementer", Item: it, Events: []platform.Event{e}, Reason: "your comment", Now: "reading your comment"})
 	case platform.MainPushed:
 		s.log(entry{Actor: "you", Platform: "git", Text: fmt.Sprintf("%s pushed to main", e.User)})
 		go s.mainChanged(context.Background(), nil, e.SHA)
@@ -296,7 +339,7 @@ func (s *Server) openItem(ctx context.Context, title, body, origin string, th *T
 		labels = []string{"repo"}
 	}
 	if th != nil {
-		body = fmt.Sprintf("%s\n\n> %s\n\nFrom [the thread](%s).", strings.TrimSpace(body), th.Text, th.Link)
+		body = fmt.Sprintf("%s\n\nFrom [the thread](%s).", strings.TrimSpace(body), th.Link)
 	}
 	branch := "item/" + slug(title)
 	if s.rev(ctx, "refs/heads/"+branch) != "" {
@@ -706,8 +749,8 @@ func (s *Server) schedule(ctx context.Context) {
 			}
 		}
 		for _, t := range queued {
-			// One session per item at a time: a wake waits for the turn.
-			if t.Item != nil && slices.ContainsFunc(s.tasks, func(o *Task) bool { return o.Item == t.Item && o.Band == "running" }) {
+			// A wake waits for the last turn, even with several agents free.
+			if slices.ContainsFunc(s.tasks, func(o *Task) bool { return t.sameConversation(o) && o.Band == "running" }) {
 				t.Why = "its last turn is still running"
 				continue
 			}
@@ -742,6 +785,7 @@ func (s *Server) schedule(ctx context.Context) {
 					}
 				}
 				t.Band, t.Agent, t.Start, t.Why = "running", a, now(), ""
+				t.Started = true
 				s.db.saveTask(t)
 				s.runs.Add(1)
 				go func() { defer s.runs.Done(); s.run(ctx, t) }()

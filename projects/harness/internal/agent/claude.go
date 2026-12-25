@@ -38,7 +38,7 @@ func (claude) Command(s Session) []string {
 	if s.Continue {
 		model += " --continue"
 	}
-	return []string{"sh", "-c", fmt.Sprintf("exec %s -p --dangerously-skip-permissions%s < %s", s.Program, model, s.Prompt)}
+	return []string{"sh", "-c", fmt.Sprintf("exec %s -p --output-format json --dangerously-skip-permissions%s < %s > /result/answer", s.Program, model, s.Prompt)}
 }
 
 func (claude) Env(s Session) []string {

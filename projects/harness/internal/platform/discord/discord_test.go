@@ -184,7 +184,7 @@ func TestDiscord(t *testing.T) {
 	// Only a message that mentions the bot is for it, in any channel.
 	ask := said("10", "<@900> Can you add a greeting?\nIn the README.", bot)
 	e, ok := c.mention(ctx, ask)
-	if !ok || e.Kind != platform.MessageCreated || e.Channel != "general" || e.Thread != ask.ID || e.User != "alex" || e.Text != "@Sparky Can you add a greeting?\nIn the README." {
+	if !ok || e.Kind != platform.MessageCreated || e.Channel != "general" || e.Thread != ask.ID || e.Original != ask.Content || e.User != "alex" || e.Text != "@Sparky Can you add a greeting?\nIn the README." {
 		t.Fatalf("mention: %v %+v", ok, e)
 	}
 	if e, ok := c.mention(ctx, said("11", "<@900> in another channel", bot)); !ok || e.Channel != "random" {
