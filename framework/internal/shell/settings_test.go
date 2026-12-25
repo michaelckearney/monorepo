@@ -5,8 +5,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestAppearanceIsKeptByTheDesktopApp(t *testing.T) {
@@ -141,6 +144,11 @@ func TestThisComputersServerKeepsItsPort(t *testing.T) {
 }
 
 func TestMenuHasSettingsAndRestartsToUpdateQuietly(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		// Wails reads the app name when creating the native About and Quit roles.
+		// Initialize it as the shell does before assembling the menu.
+		application.New(application.Options{Name: "Harbor"})
+	}
 	var did []string
 	m, restart := menu("Harbor", []Submenu{{Title: "Notes", Items: []MenuItem{{Label: "New note", Event: "new-note"}}}}, menuActions{
 		event:    func(e string) { did = append(did, e) },
