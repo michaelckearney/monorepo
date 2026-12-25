@@ -47,7 +47,7 @@ func (codex) Pin() Pin {
 }
 
 func (codex) Command(s Session) []string {
-	opts := "--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check"
+	opts := "--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message " + Output + "/answer"
 	if s.Model != "" {
 		opts += " --model " + s.Model
 	}

@@ -32,7 +32,7 @@ func (opencode) Command(s Session) []string {
 	if s.Continue {
 		cont += " --continue"
 	}
-	return []string{"sh", "-c", fmt.Sprintf(`if [ -f %[1]s ]; then %[2]s import %[1]s >/dev/null && rm %[1]s || exit 1; fi; exec %[2]s run%[3]s "$(cat %[4]s)"`, imp, s.Program, cont, s.Prompt)}
+	return []string{"sh", "-c", fmt.Sprintf(`if [ -f %[1]s ]; then %[2]s import %[1]s >/dev/null && rm %[1]s || exit 1; fi; exec %[2]s run --format json%[3]s "$(cat %[4]s)" > /result/answer`, imp, s.Program, cont, s.Prompt)}
 }
 
 func (opencode) Env(s Session) []string {

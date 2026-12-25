@@ -183,10 +183,14 @@ func (p *Platform) Review(ctx context.Context, n int, state, body string) error 
 	if state != "APPROVED" && strings.TrimSpace(body) == "" {
 		return errors.New("say what to change")
 	}
+	r, err := p.getPR(ctx, n)
+	if err != nil {
+		return err
+	}
 	if err := p.review(ctx, n, Owner, state, body); err != nil {
 		return err
 	}
-	p.event(platform.PRReviewSubmitted, n, platform.Event{State: strings.ToLower(state)})
+	p.event(platform.PRReviewSubmitted, n, platform.Event{State: strings.ToLower(state), Text: body, SHA: r.HeadSHA})
 	return nil
 }
 
