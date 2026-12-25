@@ -30,6 +30,8 @@ type Session struct {
 	ID, Token string
 	Task      *Task
 	Clone     string
+	Checkout  checkout
+	Stale     bool
 	Record    *api.Detail
 	// Touched is the items this session commented on or closed, which the
 	// coordinator's end needs.
@@ -37,23 +39,24 @@ type Session struct {
 	// Did is the commands that succeeded, by name.
 	Did map[string]bool
 
-	mu sync.Mutex // guards Record while the session runs
+	actionMu sync.Mutex
+	mu       sync.Mutex // guards Record while the session runs
 }
 
-// prompts are the bots' built-in prompts, each followed by the house
-// style. The repo's prompt from repo.yaml is added after each.
+// Chat follows the conversation. Other bots also get the house style.
 var prompts = map[string]string{
-	"chat": "You are the harness's chat bot. The owner talks with you about the repo and its work, and you answer as someone who knows both: " +
-		"the code is in front of you, and the items are a search away. " +
-		"An item is work someone wants done: open one when that is what they want, or comment on the open item that already covers it, " +
-		"and say in the thread what you opened or commented on, with its link. " +
-		"An item is in one project when the change fits in that project's folder, with what the framework already offers; otherwise it is for the whole repo. " +
-		"Close an item only when you are asked to. " +
-		"A thread under a PR's card in #pull-requests is about that PR: its first message is the card.\n\n" + issueStyle,
+	"chat": "Help the user understand and improve this repo as you would in a coding session. Investigate the code, discuss options and offer your judgment. " +
+		"When the user asks you to implement a change, open a work item instead of editing code. Opening it starts implementation. If an unresolved question would materially change the result, settle it first. " +
+		"Search for existing work and comment on the item that already covers the request. Link the item in your answer. Close an item only when asked. " +
+		"Use --project when the change fits one project with what the framework already offers. Otherwise open it for the whole repo. " +
+		"Write a self-contained specification for the implementer. Include the agreed outcome, rationale, decisions, constraints, relevant code, edge cases and how to verify the result. " +
+		"Under a PR card the thread is about that PR. Your final answer is posted in the thread.\n\n" + issueStyle,
 	"implementer": "You are the implementer for one work item. Build it, check your work, commit with `harness commit`, " +
 		"and mark it done with `harness done`: review is requested once CI passes on it, and if CI fails you are woken to fix it. " +
-		"Git is read-only: use the harness commands to write. " +
-		"If main changed under you, `harness sync` merges it in.\n\n" + prStyle,
+		"Git is read-only: use the harness commands to write. If main changed under you, `harness sync` merges it in. " +
+		"On a question or discussion, answer directly without making changes. Your final answer to a comment or review is posted on the issue or PR where it came from. " +
+		"End with that answer for discussion. For implementation, use done, escalate or ask for input with harness comment. " +
+		"You can read this item's issue, PR and originating thread with harness read.\n\n" + prStyle,
 	"discovery": "You are the discovery bot. Read the code, its recent history and the closed items, and open an item with `harness open` " +
 		"for the best idea you can find, until the free slots are full. Search the past items first: " +
 		"never propose again one that was turned down or already done.\n\n" + issueStyle,
@@ -107,12 +110,9 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 	c := map[string]any{"bot": t.Bot, "reason": t.Reason, "repo": s.host.Repo, "owner": s.owner()}
 	if t.Thread != nil {
 		th := map[string]any{"channel": t.Thread.Channel, "ts": t.Thread.TS, "link": t.Thread.Link}
-		msgs := []map[string]string{{"user": t.Thread.User, "text": t.Thread.Text}}
-		if hist, err := s.msg.History(ctx, t.Thread.Channel, t.Thread.TS); err == nil {
-			msgs = nil
-			for _, m := range hist {
-				msgs = append(msgs, map[string]string{"user": m.User, "text": m.Text})
-			}
+		var msgs []map[string]string
+		for _, e := range t.Events {
+			msgs = append(msgs, map[string]string{"user": e.User, "text": e.Text})
 		}
 		th["messages"] = msgs
 		c["thread"] = th
@@ -138,15 +138,9 @@ func (s *Server) startingContext(ctx context.Context, t *Task) map[string]any {
 		it := t.Item
 		item := map[string]any{"issue": it.Issue, "pr": it.PR, "title": it.Title, "body": it.Body, "branch": it.Branch,
 			"projects": it.Projects, "issue_url": it.IssueURL, "pr_url": it.PRURL}
-		var comments []map[string]string
-		for _, n := range []int{it.Issue, it.PR} {
-			if is, err := s.issues.GetIssue(ctx, n); err == nil {
-				for _, cm := range is.Comments {
-					comments = append(comments, map[string]string{"user": cm.User, "text": cm.Body})
-				}
-			}
+		if it.Thread != nil {
+			item["thread"] = it.Thread.Link
 		}
-		item["comments"] = comments
 		c["item"] = item
 	case t.Bot == "discovery":
 		d := s.repoBot("discovery")
@@ -218,11 +212,12 @@ func (s *Server) run(parent context.Context, t *Task) {
 	s.mu.Unlock()
 
 	out := &bytes.Buffer{}
-	err := s.session(ctx, sess, out)
-	if err == nil && t.Bot == "implementer" && !sess.Did["done"] && !sess.Did["comment"] && !sess.Did["escalate"] {
-		// It pushed nothing that review can see, and asked nothing: as
-		// good as failed, so it runs again, then waits on you.
-		err = errors.New("it ended without harness done, and asked nothing")
+	var err error
+	if t.Answer == "" {
+		err = s.session(ctx, sess, out)
+	}
+	if err == nil && t.Answer != "" && !t.Delivered {
+		err = s.deliver(ctx, sess)
 	}
 	cancel()
 	os.RemoveAll(sess.Clone)
@@ -338,20 +333,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	repoPrompt := s.repo.Bots[t.Bot].Prompt
-	s.mu.Unlock()
-	prompt, cjson := s.prompt(ctx, t, repoPrompt)
-	// The files its context links to, such as an issue's screenshots, are
-	// in its clone, linked there.
-	if local := s.localize(ctx, sess, string(cjson)); local != string(cjson) {
-		prompt = strings.Replace(prompt, string(cjson), local, 1)
-		cjson = []byte(local)
-	}
-	os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644)
-	os.WriteFile(filepath.Join(dir, "context.json"), cjson, 0o644)
 	defer os.RemoveAll(dir)
-
 	rt, ok := agent.Get(t.Agent)
 	if !ok {
 		return fmt.Errorf("no agent %s", t.Agent)
@@ -371,9 +353,28 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if err != nil {
 		return err
 	}
-	before, _ := rt.Transcript(state)
+	before, err := rt.Transcript(state)
+	if err != nil {
+		return err
+	}
+	output := filepath.Join(s.host.Storage, "sessions", sess.ID+"-output")
+	defer os.RemoveAll(output)
+	if err := os.Mkdir(output, 0o700); err != nil {
+		return err
+	}
+	prompt, cjson, err := s.turnPrompt(ctx, sess, cont)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "context.json"), cjson, 0o644); err != nil {
+		return err
+	}
 	mounts := []workspace.Mount{
 		{Host: state, Container: agent.State},
+		{Host: output, Container: agent.Output},
 		{Host: clone, Container: "/work"},
 		{Host: filepath.Join(clone, ".git"), Container: "/work/.git", ReadOnly: true},
 		{Host: filepath.Join(s.host.Storage, "agents"), Container: "/agents", ReadOnly: true},
@@ -431,14 +432,22 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if ctx.Err() != nil {
 		s.rt.Stop("harness-" + sess.ID)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if sess.Stale {
+		return errors.New("main changed before the work item could be opened")
+	}
+	return s.finishTurn(ctx, sess, rt, output)
 }
 
-// prompt is what a session is told: the bot's built-in prompt, then
-// repo.yaml's for the bot, then its project's AGENTS.md, then its commands
-// and harness tools, then its starting context, which it also gets as JSON.
-func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string, []byte) {
-	prompt := prompts[t.Bot] + "\n\n" + commentStyle
+// instructions are the standing guidance for the bot and the commands
+// available in this checkout.
+func (s *Server) instructions(ctx context.Context, t *Task, repoPrompt string) string {
+	prompt := prompts[t.Bot]
+	if t.Bot != "chat" {
+		prompt += "\n\n" + commentStyle
+	}
 	if t.Digest != "" {
 		prompt = digestPrompt
 	}
@@ -453,7 +462,11 @@ func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string
 			prompt += fmt.Sprintf("\n\nThis item is in the %s project, so you commit only in projects/%s. Read anything else in the repo you need, such as the framework's code. The project's rules, from projects/%s/AGENTS.md:\n\n%s", p, p, p, strings.TrimSpace(rules))
 		}
 	}
-	prompt += "\n\n" + s.commandsText(ctx, t)
+	return prompt + "\n\n" + s.commandsText(ctx, t)
+}
+
+func (s *Server) prompt(ctx context.Context, t *Task, repoPrompt string) (string, []byte) {
+	prompt := s.instructions(ctx, t, repoPrompt)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -504,33 +517,36 @@ func (s *Server) Preview(ctx context.Context, n int, branch string) (string, err
 // one per item, so each of its turns continues the last. When the item has
 // moved to another agent, the newest turns of the agent it was on are
 // written into this agent's own format first, so it carries on from them.
-// Every other session starts afresh, in a folder of its own. The folders
+// Chat continues per thread. Other sessions start afresh. The folders
 // stay, with the transcripts in them.
 func (s *Server) agentState(sess *Session, rt agent.Runtime) (string, bool, error) {
 	t := sess.Task
 	root := filepath.Join(s.host.Storage, "transcripts")
-	if t.Bot != "implementer" || t.Item == nil {
+	if t.Item == nil && t.Thread == nil {
 		dir := filepath.Join(root, sess.ID, rt.Name())
 		return dir, false, os.MkdirAll(dir, 0o755)
 	}
-	item := filepath.Join(root, fmt.Sprintf("item-%d", t.Item.Issue))
+	item := filepath.Join(root, t.conversationKey(s))
 	dir := filepath.Join(item, rt.Name())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", false, err
 	}
-	if turns, _ := rt.Transcript(dir); len(turns) > 0 {
-		return dir, true, nil
-	}
 	var from string
 	var last []api.Turn
-	others, _ := os.ReadDir(item)
+	others, err := os.ReadDir(item)
+	if err != nil {
+		return "", false, err
+	}
 	for _, e := range others {
 		o, ok := agent.Get(e.Name())
-		if !e.IsDir() || e.Name() == rt.Name() || !ok {
+		if !e.IsDir() || !ok {
 			continue
 		}
 		turns, err := o.Transcript(filepath.Join(item, e.Name()))
-		if err != nil || len(turns) == 0 {
+		if err != nil {
+			return "", false, err
+		}
+		if len(turns) == 0 {
 			continue
 		}
 		if from == "" || turns[len(turns)-1].Time.After(last[len(last)-1].Time) {
@@ -540,10 +556,15 @@ func (s *Server) agentState(sess *Session, rt agent.Runtime) (string, bool, erro
 	if from == "" {
 		return dir, false, nil
 	}
+	if from == rt.Name() {
+		return dir, true, nil
+	}
+	// A switch back to a previously used agent must resume the latest
+	// conversation, including what happened on the intervening agent.
 	if err := rt.Seed(dir, from, last); err != nil {
 		return "", false, fmt.Errorf("moving the session from %s to %s: %w", from, rt.Name(), err)
 	}
-	s.log(entry{Actor: "cp", Item: t.Item.Issue, Session: sess.ID, Text: fmt.Sprintf("moved the implementer's session from %s to %s", from, rt.Name())})
+	s.log(entry{Actor: "cp", Item: t.ItemN, Session: sess.ID, Text: fmt.Sprintf("moved the %s session from %s to %s", t.Bot, from, rt.Name())})
 	return dir, true, nil
 }
 

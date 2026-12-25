@@ -43,7 +43,7 @@ type command struct {
 }
 
 // order is how harness --help lists the commands.
-var order = []string{"search", "read", "reply", "comment", "open", "close", "commit", "sync", "restore", "rm", "escalate", "done", "digest"}
+var order = []string{"search", "read", "comment", "open", "close", "commit", "sync", "restore", "rm", "escalate", "done", "digest"}
 
 // digestCommands are what the chat bot can do while it writes the digest.
 var digestCommands = []string{"search", "read", "digest"}
@@ -58,29 +58,8 @@ var commands = map[string]command{
 	},
 	"read": {
 		help: "read <link>   read an item, a PR with its changes, CI and reviews, or a thread",
-		bots: []string{"chat", "coordinator"},
+		bots: []string{"chat", "coordinator", "implementer"},
 		run:  (*Server).read,
-	},
-	"reply": {
-		help: "reply --text-file -   reply in the current thread",
-		bots: []string{"chat"},
-		run: func(s *Server, ctx context.Context, sess *Session, c Call) (result, error) {
-			th := sess.Task.Thread
-			if th == nil {
-				return result{}, fmt.Errorf("there is no thread to reply in")
-			}
-			text := strings.TrimSpace(c.Flags["text"])
-			if text == "" {
-				return result{}, fmt.Errorf("reply needs --text-file -")
-			}
-			if _, err := s.msg.Post(ctx, th.Channel, th.TS, text); err != nil {
-				return result{}, err
-			}
-			s.mu.Lock()
-			s.log(entry{Actor: "chat", Platform: "messaging", Text: text, Link: th.Link})
-			s.mu.Unlock()
-			return result{Text: "replied"}, nil
-		},
 	},
 	"comment": {
 		help: "comment [--item <n>] --text-file -   comment on an item (the implementer: its own), which wakes its implementer",
@@ -352,14 +331,31 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	var err error
-	for _, k := range markdown {
-		if v, ok := c.Flags[k]; ok && err == nil {
-			c.Flags[k], err = s.attach(ctx, sess, c.Dir, v)
-		}
-	}
 	var out result
-	if err == nil {
-		out, err = cmd.run(s, ctx, sess, c)
+	if sess.Task.Thread != nil && (name == "open" || name == "comment" || name == "close") {
+		sess.actionMu.Lock()
+		defer sess.actionMu.Unlock()
+		key := name + ":" + c.Flags["item"] + ":" + c.Flags["title"]
+		if name == "comment" {
+			key += ":" + c.Flags["text"]
+		}
+		for _, a := range sess.Task.Actions {
+			if a.Key == key {
+				out = result{Text: a.Text, Data: a.Data}
+				break
+			}
+		}
+		if out.Text == "" {
+			out, err = s.execute(ctx, sess, cmd, c)
+			if err == nil {
+				s.mu.Lock()
+				sess.Task.Actions = append(sess.Task.Actions, action{Key: key, Text: out.Text, Data: out.Data})
+				s.db.saveTask(sess.Task)
+				s.mu.Unlock()
+			}
+		}
+	} else {
+		out, err = s.execute(ctx, sess, cmd, c)
 	}
 	sess.mu.Lock()
 	if err != nil {
@@ -368,6 +364,7 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		sess.Did[name] = true
 	}
 	sess.Record.Calls[i] = [2]string{name, arg}
+	s.changed()
 	sess.mu.Unlock()
 	s.db.saveSession(sess.Record)
 	if err != nil {
@@ -385,6 +382,19 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fmt.Fprintln(w, s.localize(ctx, sess, out.Text))
+}
+
+func (s *Server) execute(ctx context.Context, sess *Session, cmd command, c Call) (result, error) {
+	var err error
+	for _, k := range markdown {
+		if v, ok := c.Flags[k]; ok && err == nil {
+			c.Flags[k], err = s.attach(ctx, sess, c.Dir, v)
+		}
+	}
+	if err != nil {
+		return result{}, err
+	}
+	return cmd.run(s, ctx, sess, c)
 }
 
 // target is the item a chat or coordinator command names with --item, or
@@ -479,6 +489,12 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 		return result{}, fmt.Errorf("read takes one link")
 	}
 	link := c.Args[0]
+	if t := sess.Task; t.Bot == "implementer" {
+		it := t.Item
+		if link != it.IssueURL && link != it.PRURL && (it.Thread == nil || link != it.Thread.Link) {
+			return result{}, fmt.Errorf("read only this item's issue, PR or originating thread")
+		}
+	}
 	if n, ok := s.git.ParsePRLink(link); ok && !s.sharedIssues {
 		pr, err := s.prDetail(ctx, n)
 		if err != nil {
@@ -515,7 +531,7 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 		b.WriteString(pr.text())
 		return result{Text: b.String(), Data: map[string]any{"issue": is, "pr": pr}}, nil
 	}
-	if sess.Task.Bot == "chat" {
+	if sess.Task.Bot == "chat" || sess.Task.Bot == "implementer" {
 		if ch, ts, ok := s.msg.ParseLink(link); ok {
 			msgs, err := s.msg.History(ctx, ch, ts)
 			if err != nil {
@@ -574,6 +590,13 @@ func (s *Server) open(ctx context.Context, sess *Session, c Call) (result, error
 		}
 	} else {
 		th = sess.Task.Thread
+		if err := s.fetch(ctx); err != nil {
+			return result{}, err
+		}
+		if current := s.rev(ctx, "refs/heads/main"); current != sess.Checkout.Main {
+			sess.Stale = true
+			return result{}, fmt.Errorf("main advanced from %s to %s. Harness will retry this turn on the latest main", sess.Checkout.Main, current)
+		}
 	}
 	var projects []string
 	if p := c.Flags["project"]; p != "" {

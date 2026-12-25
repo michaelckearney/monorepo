@@ -188,7 +188,7 @@ func (c *Client) mention(ctx context.Context, m message) (platform.Event, bool) 
 	c.mu.Unlock()
 	if inChannel {
 		return platform.Event{ID: "discord-" + m.ID, Kind: platform.MessageCreated, Channel: name, Thread: m.ID,
-			User: m.Author.Username, Text: m.text(), TS: m.ID, Link: c.link(m.ChannelID, m.ID)}, true
+			User: m.Author.Username, Text: m.text(), Original: m.Content, TS: m.ID, Link: c.link(m.ChannelID, m.ID)}, true
 	}
 	parent, err := c.parent(ctx, m.ChannelID)
 	if err != nil {
@@ -202,7 +202,7 @@ func (c *Client) mention(ctx context.Context, m message) (platform.Event, bool) 
 		return platform.Event{}, false
 	}
 	return platform.Event{ID: "discord-" + m.ID, Kind: platform.MessageCreated, Channel: name, Thread: m.ChannelID,
-		User: m.Author.Username, Text: m.text(), TS: m.ID, Link: c.link(m.ChannelID, m.ID)}, true
+		User: m.Author.Username, Text: m.text(), Original: m.Content, TS: m.ID, Link: c.link(m.ChannelID, m.ID)}, true
 }
 
 // parent is the channel a thread is in. A channel made after the harness

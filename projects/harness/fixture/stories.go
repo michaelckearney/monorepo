@@ -118,7 +118,7 @@ var story = []Chapter{
 			},
 			{
 				Title: "You answer in the thread",
-				Text:  "Chat reads the whole thread, so it now opens the item, for the hello project.",
+				Text:  "Chat continues the conversation and opens the item for the hello project.",
 				Do: func(f *Fixture) error {
 					_, err := f.say(askAnswer, f.threadOf(askVague))
 					return err
@@ -522,9 +522,10 @@ func approve(title string) func(*Fixture) error {
 
 // Ctx is the harness's starting context, as the mock agent sends it.
 type Ctx struct {
-	Bot    string `json:"bot"`
-	Reason string `json:"reason"`
-	Thread *struct {
+	PreviousReplies []string
+	Bot             string `json:"bot"`
+	Reason          string `json:"reason"`
+	Thread          *struct {
 		TS       string `json:"ts"`
 		Messages []struct {
 			User string `json:"user"`
@@ -532,13 +533,10 @@ type Ctx struct {
 		} `json:"messages"`
 	} `json:"thread"`
 	Item *struct {
-		Issue    int    `json:"issue"`
-		PR       int    `json:"pr"`
-		Title    string `json:"title"`
-		Comments []struct {
-			User string `json:"user"`
-			Text string `json:"text"`
-		} `json:"comments"`
+		Issue int    `json:"issue"`
+		PR    int    `json:"pr"`
+		Title string `json:"title"`
+		Body  string `json:"body"`
 	} `json:"item"`
 	Task *struct {
 		Name string `json:"name"`
@@ -617,7 +615,7 @@ var (
 func replyWithLink(prev []Did) Action {
 	for _, s := range prev {
 		if m := issueURL.FindStringSubmatch(s.Output); m != nil {
-			return Action{Sh: "harness reply --text-file -", Stdin: "Opened " + m[1] + " for it."}
+			return Action{Reply: "Opened " + m[1] + " for it."}
 		}
 	}
 	return Action{Fail: "open printed no issue link"}
@@ -650,12 +648,12 @@ func change(edit []Act, commit, title, summary string, changes ...string) []Act 
 // answer comments on the item, unless an earlier turn already said the
 // same: your comment and your review can each wake a turn.
 func answer(c Ctx, text string) Act {
-	for _, cm := range c.Item.Comments {
-		if cm.Text == text {
+	for _, reply := range c.PreviousReplies {
+		if reply == text {
 			return sh("echo 'Already answered on the item.'")
 		}
 	}
-	return harness(text, "comment", "--text-file", "-")
+	return func([]Did) Action { return Action{Reply: text} }
 }
 
 // prBody is a pull request's description in the house style. checked is
@@ -714,7 +712,7 @@ func script(c Ctx) []Act {
 	r := c.Reason
 	switch c.Bot {
 	case "chat":
-		first := c.first()
+		first := strings.ReplaceAll(c.first(), "’", "'")
 		if title, ok := asks[first]; ok {
 			return []Act{
 				harness("", "search", strings.Fields(title)[len(strings.Fields(title))-1]),
@@ -723,9 +721,11 @@ func script(c Ctx) []Act {
 			}
 		}
 		switch first {
-		case askVague:
-			if len(c.Thread.Messages) < 3 {
-				return []Act{harness("Happy to. What should change? For example, it could greet you by name.", "reply", "--text-file", "-")}
+		case askVague, askAnswer:
+			if len(c.PreviousReplies) == 0 || !strings.Contains(c.PreviousReplies[0], "What should change") {
+				return []Act{func([]Did) Action {
+					return Action{Reply: "Happy to. What should change? For example, it could greet you by name."}
+				}}
 			}
 			return []Act{
 				harness(issueBody(tByName), "open", "--title", tByName, "--project", "hello", "--body-file", "-"),
@@ -739,7 +739,7 @@ func script(c Ctx) []Act {
 					return Action{Sh: "harness comment --item " + n + " --text-file -", Stdin: "Start the changelog at version **0.1.0**.\n\n> " + askNote + "\n\nFrom the thread in #general."}
 				},
 				func(prev []Did) Action {
-					return Action{Sh: "harness reply --text-file -", Stdin: "I added that to #" + found(prev) + "."}
+					return Action{Reply: "I added that to #" + found(prev) + "."}
 				},
 			}
 		case askDrop:
@@ -749,11 +749,11 @@ func script(c Ctx) []Act {
 					return Action{Sh: "harness close --item " + found(prev) + " --reason-file -", Stdin: "You asked to drop it in the thread:\n\n> " + askDrop}
 				},
 				func(prev []Did) Action {
-					return Action{Sh: "harness reply --text-file -", Stdin: "Closed #" + found(prev[:1]) + "."}
+					return Action{Reply: "Closed #" + found(prev[:1]) + "."}
 				},
 			}
 		}
-		return []Act{harness("The mock agent knows only the story's messages.", "reply", "--text-file", "-")}
+		return []Act{func([]Did) Action { return Action{Reply: "The mock agent knows only the story's messages."} }}
 
 	case "implementer":
 		switch c.Item.Title {

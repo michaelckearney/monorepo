@@ -123,3 +123,21 @@ func TestPRCommentHistoryWhenIssueNumberMatches(t *testing.T) {
 		t.Fatalf("expected the comment in the git feed, got %+v", got)
 	}
 }
+
+func TestDeliveredReplyHistory(t *testing.T) {
+	it := &Item{Issue: 7, State: "open"}
+	s := &Server{issues: &issuesLog{}, db: &store{db: desktop.TestDB(t), changed: func() {}}}
+	task := &Task{
+		Bot: "implementer", Item: it, Answer: "Here is why.\n\n**Details**",
+		Events: []platform.Event{{Kind: platform.IssueCommented, Number: it.Issue}},
+	}
+	if err := s.deliver(t.Context(), &Session{Task: task}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.db.hist(it); len(got) != 1 || !got[0].Said || got[0].Actor != "impl" || got[0].Text != task.Answer {
+		t.Fatalf("expected the implementer's full reply, got %+v", got)
+	}
+	if got := s.db.timeline(it.Issue); len(got) != 0 {
+		t.Fatalf("reply duplicated as a platform event: %+v", got)
+	}
+}
