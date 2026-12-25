@@ -104,9 +104,12 @@ type Task struct {
 
 // Hist is one entry of a task's history. Detail is a session's record.
 type Hist struct {
-	Time   string  `json:"time"`
-	Actor  string  `json:"actor"`
-	Text   string  `json:"text"`
+	Time  string `json:"time"` // RFC 3339
+	Actor string `json:"actor"`
+	Text  string `json:"text"`
+	// Said is a comment or message: Text is its words, as Markdown, rather
+	// than a line about what happened.
+	Said   bool    `json:"said,omitempty"`
 	Detail *Detail `json:"detail,omitempty"`
 }
 

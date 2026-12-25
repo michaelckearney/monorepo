@@ -123,3 +123,50 @@ describe("running a branch", () => {
     expect(w.find(".tabbody .state").exists()).toBe(true);
   });
 });
+
+describe("History sessions", () => {
+  it.each([
+    ["impl", "implementer", "claude-code", "Read", "file_path"],
+    ["impl", "implementer", "codex", "view_image", "path"],
+    ["coord", "coordinator", "opencode", "read", "filePath"],
+  ])("opens a %s session on %s (%s) down to its tool result", async (actor, bot, agent, tool, field) => {
+    const time = "2026-12-24T10:00:00Z";
+    const path = "layout.png";
+    const detail = {
+      session: "s1", bot, agent, label: "Review layout", provider: 2, result: "ok",
+      prompt: "Check the layout.",
+      calls: [["comment", "Posted feedback"]],
+      turns: [
+        { time, role: "agent", tool, input: JSON.stringify({ [field]: path }) },
+        { time, role: "tool", output: "Loaded layout.png" },
+        { time, role: "agent", text: "**Checked** the layout." },
+      ],
+    };
+    const item = { ...task(), hist: [{ time, actor, text: "session finished", detail }] };
+    const w = mount(DetailPanel, { props: { task: item, projects: projects(), tab: "history" } });
+    await flushPromises();
+
+    const open = async (selector: string) => {
+      const details = w.get(selector);
+      expect(details.attributes("open")).toBeUndefined();
+      await details.get("summary").trigger("click");
+      expect(details.attributes("open")).toBeDefined();
+      return details;
+    };
+    await open(".hist .steps");
+    const session = await open(".hist .step");
+    expect(session.get(".actor").text()).toBe(bot);
+    expect(session.get(".what").text()).toBe("session on " + agent);
+    const prompt = await open(".session > details");
+    expect(prompt.get("pre").text()).toBe(detail.prompt);
+    expect(session.get(".calls").text()).toContain("comment Posted feedback");
+    expect(session.get(".turns strong").text()).toBe("Checked");
+    await open(".turns .steps");
+    const call = await open(".turns .step");
+    expect(call.get(".what").text()).toBe(tool + " " + path);
+    const [input, output] = call.findAll("pre");
+    expect(JSON.parse(input.text())).toEqual({ [field]: path });
+    expect(output.text()).toBe("Loaded layout.png");
+    w.unmount();
+  });
+});

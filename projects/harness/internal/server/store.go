@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
@@ -181,9 +182,18 @@ func (st *store) timeline(item int) []api.Event {
 	return out
 }
 
-// hist is an item's history, oldest first, with each session's record.
-func (st *store) hist(item int) []api.Hist {
-	rows, err := st.db.Query("SELECT time, actor, text, session FROM audit WHERE item = ? ORDER BY id", item)
+// hist is an item's history, oldest first, with each session's record: what
+// happened to it, and before it, the messages in the thread that led to it.
+// A comment or message is Said, with its words as they were written.
+func (st *store) hist(it *Item) []api.Hist {
+	thread := ""
+	if it.Thread != nil {
+		thread = it.Thread.Link
+	}
+	rows, err := st.db.Query(`SELECT time, actor, item, text, session FROM audit
+		WHERE item = ? OR (? != '' AND item = 0 AND platform = 'messaging' AND link = ?
+			AND id < (SELECT MIN(id) FROM audit WHERE item = ?))
+		ORDER BY id`, it.Issue, thread, thread, it.Issue)
 	if err != nil {
 		return nil
 	}
@@ -191,9 +201,14 @@ func (st *store) hist(item int) []api.Hist {
 	var sessions []string
 	for rows.Next() {
 		var h api.Hist
+		var item int
 		var sess string
-		rows.Scan(&h.Time, &h.Actor, &h.Text, &sess)
-		h.Time = clock(h.Time)
+		rows.Scan(&h.Time, &h.Actor, &item, &h.Text, &sess)
+		if item == 0 {
+			h.Said = true
+		} else if text, ok := strings.CutPrefix(h.Text, "commented: "); ok {
+			h.Text, h.Said = text, true
+		}
 		out = append(out, h)
 		sessions = append(sessions, sess)
 	}
@@ -284,7 +299,7 @@ func (st *store) doneSessions(n int) []api.Task {
 		}
 		k := map[string]string{"chat": "chat", "discovery": "disc", "coordinator": "coord"}[d.Bot]
 		out = append(out, api.Task{ID: r.session, Kind: k, Band: "done", Title: d.Label, Now: d.Result, Agent: d.Agent, Seq: r.id,
-			Hist: []api.Hist{{Time: clock(r.time), Actor: r.actor, Text: r.text, Detail: d}}})
+			Hist: []api.Hist{{Time: r.time, Actor: r.actor, Text: r.text, Detail: d}}})
 	}
 	return out
 }

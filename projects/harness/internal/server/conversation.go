@@ -216,6 +216,7 @@ func (s *Server) deliver(ctx context.Context, sess *Session) error {
 		log.Platform, log.Link = "messaging", th.Link
 	} else {
 		event := t.Events[0]
+		log.Text = "commented: " + t.Answer
 		destination := s.issues.Comment
 		log.Item, log.Platform, log.Link = t.Item.Issue, "issues", t.Item.IssueURL
 		if event.Kind != platform.IssueCommented {
