@@ -186,3 +186,31 @@ func TestCloseIssueClosedFirst(t *testing.T) {
 		t.Fatal("an issue still open: no error")
 	}
 }
+
+func TestPollReviewWithInlineFeedback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/comments":
+			fmt.Fprint(w, "[]")
+		case "/repos/o/r/issues":
+			fmt.Fprint(w, `[{"number":4,"state":"open","pull_request":{}}]`)
+		case "/repos/o/r/pulls/4/reviews":
+			fmt.Fprint(w, `[{"id":8,"user":{"login":"owner"},"body":"Please revise","state":"CHANGES_REQUESTED","commit_id":"abc","submitted_at":"2026-01-01T00:00:00Z"}]`)
+		case "/repos/o/r/pulls/4/reviews/8/comments":
+			fmt.Fprint(w, `[{"id":12,"path":"x.go","line":21,"original_line":18,"original_commit_id":"abc","body":"Please keep the old name"}]`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "", "o/r", nil)
+	c.tok, c.tokExp = "t", time.Now().Add(time.Hour)
+	events, err := c.Poll(context.Background(), time.Time{})
+	if err != nil || len(events) != 1 {
+		t.Fatalf("poll: %+v %v", events, err)
+	}
+	e := events[0]
+	if e.Text != "Please revise" || e.SHA != "abc" || len(e.Inline) != 1 || e.Inline[0].Body != "Please keep the old name" || e.Inline[0].Line != 18 {
+		t.Fatalf("review: %+v", e)
+	}
+}

@@ -37,6 +37,10 @@ type Event struct {
 	Kind string
 	// Messaging
 	Channel, Thread, User, Text, TS string
+	// Original is the unmodified message when Text is rendered for display.
+	Original string
+	// Inline review comments are grouped with the review that submitted them.
+	Inline []ReviewComment
 	// Issues and git
 	Number int    // issue or PR
 	State  string // review: approved, changes_requested, commented; CI: success, failure, error
@@ -161,6 +165,12 @@ type PR struct {
 	Created  time.Time
 }
 
+type ReviewComment struct {
+	ID                    int64
+	Path, Body, Link, SHA string
+	Line                  int
+}
+
 type Review struct {
 	User, State string // APPROVED, CHANGES_REQUESTED, COMMENTED
 	Body        string
@@ -208,6 +218,7 @@ type Git interface {
 	// Approve records the owner's approval.
 	Approve(ctx context.Context, number int) error
 	PRComments(ctx context.Context, number int) ([]Comment, error)
+	Comment(ctx context.Context, number int, body string) error
 	SearchPRs(ctx context.Context, query string) ([]Issue, error)
 	ParsePRLink(link string) (int, bool)
 	// Merge squash-merges the PR with title as the commit's subject, and

@@ -3,6 +3,7 @@ package fixture
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"net/http"
 	"strconv"
 	"sync"
@@ -21,6 +22,7 @@ type provider struct {
 
 // Action is one thing the model asks the mock agent to do.
 type Action struct {
+	Reply string `json:"reply,omitempty"`
 	Sh    string `json:"sh,omitempty"`
 	Stdin string `json:"stdin,omitempty"`
 	Write string `json:"write,omitempty"`
@@ -39,6 +41,7 @@ type Did struct {
 // Turn is one request: the session's context, and the steps so far. The
 // provider is stateless, like a real one: each turn carries the history.
 type Turn struct {
+	History []api.Turn      `json:"history"`
 	Bot     string          `json:"bot"`
 	Prompt  string          `json:"prompt"`
 	Context json.RawMessage `json:"context"`
@@ -80,6 +83,11 @@ func (p *provider) turn(w http.ResponseWriter, r *http.Request) {
 	}
 	var c Ctx
 	json.Unmarshal(t.Context, &c)
+	for _, turn := range t.History {
+		if turn.Role == "agent" {
+			c.PreviousReplies = append(c.PreviousReplies, turn.Text)
+		}
+	}
 	plan := script(c)
 	i := len(t.Steps)
 	who := bots[t.Bot]
@@ -99,6 +107,8 @@ var bots = map[string]string{"chat": "chat", "implementer": "implementer", "disc
 
 func (a Action) summary() string {
 	switch {
+	case a.Reply != "":
+		return a.Reply
 	case a.Fail != "":
 		return "crash: " + a.Fail
 	case a.Write != "":
