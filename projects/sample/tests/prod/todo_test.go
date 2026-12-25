@@ -27,35 +27,70 @@ func TestEmpty(t *testing.T) {
 	e2e.Expect(t, page.GetByText("left")).Not().ToBeVisible()
 }
 
-// Items are added, checked off and removed, and the count beside the heading
-// tells how many are left.
+// Items are added, checked off and removed, and the status beside the heading
+// counts what is left until the list is all done.
 func TestItems(t *testing.T) {
 	page := e2e.Open(t)
 	box := page.GetByRole("textbox", exact("New item"))
-	left := func(want string) {
-		e2e.Expect(t, said(page, want)).ToBeVisible()
-	}
-	for _, s := range []string{"Buy milk", "Call Sam"} {
+	list := page.GetByRole("list", exact("Items"))
+	add := func(s string) {
 		e2e.Do(t, box.Fill(s))
 		e2e.Do(t, page.GetByRole("button", exact("Add")).Click())
 	}
-	list := page.GetByRole("list", exact("Items"))
-	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(2)
-	left("· 2 left")
+	heading := func() {
+		e2e.Expect(t, page.GetByRole("heading", exact("To-do"))).ToBeVisible()
+	}
+	status := func(want string) {
+		e2e.Expect(t, said(page, want)).ToBeVisible()
+	}
+	checkbox := func(name string) playwright.Locator {
+		return list.GetByRole("checkbox", playwright.LocatorGetByRoleOptions{Name: name, Exact: playwright.Bool(true)})
+	}
 	// The box changes when the server says the list did, so click it and
 	// wait, rather than Check, which wants it changed at once.
-	e2e.Do(t, list.GetByRole("checkbox").First().Click())
-	e2e.Expect(t, list.GetByRole("checkbox").First()).ToBeChecked()
-	left("· 1 left")
-	e2e.Do(t, page.GetByRole("button", exact("Remove Call Sam")).Click())
+	settle := func(name string, checked bool) {
+		e2e.Do(t, checkbox(name).Click())
+		a := e2e.Expect(t, checkbox(name))
+		if checked {
+			a.ToBeChecked()
+		} else {
+			a.Not().ToBeChecked()
+		}
+	}
+
+	add("Buy milk")
+	add("Call Sam")
+	add("Write docs")
+	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(3)
+	heading()
+	status("· 3 left")
+
+	settle("Buy milk", true)
+	status("· 2 left")
+	settle("Call Sam", true)
+	status("· 1 left")
+	settle("Write docs", true)
+	status("· All done")
+	e2e.Expect(t, page.GetByText("left")).Not().ToBeVisible()
+
+	settle("Write docs", false)
+	status("· 1 left")
+
+	e2e.Do(t, page.GetByRole("button", exact("Remove Write docs")).Click())
+	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(2)
+	status("· All done")
+
+	e2e.Do(t, page.GetByRole("button", exact("Remove Buy milk")).Click())
 	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(1)
-	left("· 0 left")
-	e2e.Do(t, list.GetByRole("checkbox").First().Click())
-	e2e.Expect(t, list.GetByRole("checkbox").First()).Not().ToBeChecked()
-	left("· 1 left")
-	e2e.Do(t, box.Fill("Write docs"))
-	e2e.Do(t, page.GetByRole("button", exact("Add")).Click())
-	left("· 2 left")
+	status("· All done")
+
+	e2e.Do(t, page.GetByRole("button", exact("Remove Call Sam")).Click())
+	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(0)
+	heading()
+	e2e.Expect(t, said(page, "Nothing to do yet. Add something above.")).ToBeVisible()
+	e2e.Expect(t, page.GetByText("left")).Not().ToBeVisible()
+	e2e.Expect(t, page.GetByText("All done")).Not().ToBeVisible()
+	e2e.Expect(t, said(page, "· All done")).Not().ToBeVisible()
 }
 
 // Settings, the framework's, opens on Ctrl+, as in every app. In a plain
