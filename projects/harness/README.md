@@ -119,15 +119,30 @@ pull requests or messages.
 
 ## Sessions
 
-Each agent keeps its sessions in a folder of the harness's,
-`transcripts/` in its folder, mounted into its container. The implementer has
-one per item, so each of its turns continues the last, with the agent's own
-resume. When an item moves to another agent, by its `agent:` label or
-repo.yaml, the last agent's turns are written into the new agent's own
-format, and it continues from them. The harness reads each session's turns
-into one format, the same for every agent, which History shows. The resume
-tests in `internal/agent` run each agent's pinned version: a pin moves only
-when they pass on the new one.
+Harness keeps each agent's native session under `transcripts/`. Each chat
+thread has one shared conversation, resumed on every mention. Start another
+thread for a new conversation. The implementer has one session for an item,
+shared by its issue and pull request. Turns for a conversation run one at a
+time. Messages queued for the same destination can arrive together.
+
+The agent gets its instructions at the start and when they change. A new
+turn carries the new messages, their authors and links, and any attached
+files. Earlier turns stay in the agent's session. Harness posts the final
+answer in the thread, issue or PR that prompted it. It records completed
+chat actions and saves the answer before posting so a delivery retry can
+send the answer without running the agent again.
+
+Each turn starts in a fresh checkout. Chat reads main, the implementer its
+branch. When either advances, Harness includes the previous and current
+commits and a brief summary of changes. If main moves before chat opens an
+item, the turn runs again on the latest main. CI failures name the commit
+that failed. GitHub reviews include their text and inline comments with
+the reviewed commit, file and line.
+
+When a conversation moves to another agent, Harness writes the last agent's
+turns into the new agent's format. History shows the turns in a common
+format. The resume tests in `internal/agent` run each pinned agent and
+check its final answer, native resume and transfer between agents.
 
 A bot runs a project's harness tools, the scripts in its `harness/tools/`,
 with `harness tool <name>`. In this monorepo, each app project's tools are
@@ -280,16 +295,18 @@ harness comments it on the issue, relabels the issue `repo`, and an
 implementer for the whole repo carries on from the session, moved into its
 agent's format.
 
-The chat bot talks with the owner about the repo and its work, and opens an
-item when someone wants work done, in a project when the change fits in its
-folder.
+The chat bot investigates the repo and discusses options with you. When
+you ask it to implement a change, it opens an item or comments on the one
+already covering the request. Opening an item starts implementation. The
+issue describes the agreed outcome, why it matters, constraints, relevant
+code, edge cases and what to check. The implementer can read the original
+thread with `harness read` and answer questions on the issue or PR. Work
+still ends with `harness done`, a question or escalation.
 
-A bot's prompt is its built-in prompt, repo.yaml's for it, a project item's
-`AGENTS.md`, the commands and harness tools it may run (what `harness help`
-and `harness tool` show, from the same table), and its starting context.
-The repo's rules are in `AGENTS.md` files: the agents read the root's
-themselves, and a project's is in its items' prompts. Each has a
-`CLAUDE.md` link to it, for Claude Code.
+Each bot gets its built-in instructions, repo.yaml's prompt, and the
+commands and tools listed by `harness help` and `harness tool`. Agents read
+the root's `AGENTS.md` themselves. A project item's instructions also include
+the project's `AGENTS.md`. Each has a `CLAUDE.md` link for Claude Code.
 
 Discovery leaves out a project that has no `build:`, which is never
 released, such as `projects/sample`, which is for trying the bots out.

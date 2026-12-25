@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -52,10 +55,26 @@ func (mock) Usage(h http.Header) (int, time.Time, bool) {
 
 func (mock) UsagePath() string { return "/usage" }
 
-// Transcript is empty: the mock agent keeps no sessions.
-func (mock) Transcript(string) ([]api.Turn, error) { return nil, nil }
+func (mock) Transcript(state string) ([]api.Turn, error) {
+	raw, err := os.ReadFile(filepath.Join(state, "history.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var turns []api.Turn
+	err = json.Unmarshal(raw, &turns)
+	return turns, err
+}
 
-func (mock) Seed(string, string, []api.Turn) error { return nil }
+func (mock) Seed(state, from string, turns []api.Turn) error {
+	raw, err := json.Marshal(conversation(from, turns))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(state, "history.json"), raw, 0o600)
+}
 
 // EnableMock makes the mock agent one this harness knows. The fixture calls
 // it before it starts its harness; nothing else does.
