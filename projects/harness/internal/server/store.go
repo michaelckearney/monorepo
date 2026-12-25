@@ -204,11 +204,10 @@ func (st *store) hist(it *Item) []api.Hist {
 		var item int
 		var sess string
 		rows.Scan(&h.Time, &h.Actor, &item, &h.Text, &sess)
-		if text, ok := strings.CutPrefix(h.Text, "commented: "); ok {
-			h.Text, h.Said = text, true
-		}
 		if item == 0 {
 			h.Said = true
+		} else if text, ok := strings.CutPrefix(h.Text, "commented: "); ok {
+			h.Text, h.Said = text, true
 		}
 		out = append(out, h)
 		sessions = append(sessions, sess)

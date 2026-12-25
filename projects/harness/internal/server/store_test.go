@@ -62,7 +62,7 @@ func TestHist(t *testing.T) {
 	st := &store{db: desktop.TestDB(t), changed: func() {}}
 	thread := "https://chat/t/1"
 	// The thread that led to the item, then another thread, then the item.
-	st.audit(entry{Actor: "you", Platform: "messaging", Text: "Add **dates**", Link: thread})
+	st.audit(entry{Actor: "you", Platform: "messaging", Text: "commented: Add **dates**", Link: thread})
 	st.audit(entry{Actor: "chat", Platform: "messaging", Text: "On it.\n\nI'll open an item.", Link: thread})
 	st.audit(entry{Actor: "you", Platform: "messaging", Text: "something else", Link: "https://chat/t/2"})
 	st.audit(entry{Actor: "chat", Platform: "issues", Item: 7, Text: "opened #7 Dates, from your ask"})
@@ -77,7 +77,7 @@ func TestHist(t *testing.T) {
 		said        bool
 	}
 	want := []h{
-		{"you", "Add **dates**", true},
+		{"you", "commented: Add **dates**", true},
 		{"chat", "On it.\n\nI'll open an item.", true},
 		{"chat", "opened #7 Dates, from your ask", false},
 		{"impl", "Done.\n\n- one\n- two", true},
