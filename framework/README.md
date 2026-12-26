@@ -902,7 +902,14 @@ Runs three phases in order and stops after the first one that fails:
 | e2e | `go test` in `tests/<mode>/`, against the app built in each mode | |
 
 `-lint`, `-unit`, and `-e2e` run only the phases you name, still in that
-order. `harness test -lint -unit` is the fast check: it needs no browser.
+order. Developers can use `harness test -lint -unit` for a fast check.
+In agent sessions `harness test [project]` runs `test.local`. CI runs
+`test.ci` with `HARNESS_EVIDENCE` set. Each `e2e.Open` records a WebM
+and named screenshots in that directory under the mode and test names.
+Use `e2e.Checkpoint(t, page, "name")` after asserting a state to add it
+to the scenario's `checkpoints.json` in milliseconds. Each scenario
+includes `start` and `end`. The evidence package cuts spans from these
+recordings without replaying the app.
 
 Every check in a phase runs before the phase stops, so all of a phase's
 problems are reported at once. File names in the output are relative to the

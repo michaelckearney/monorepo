@@ -19,7 +19,7 @@ FROM docker:28-cli AS docker
 
 FROM ubuntu:24.04
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep unzip xz-utils \
+ && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg fonts-dejavu-core git procps ripgrep unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
