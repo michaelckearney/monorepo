@@ -32,6 +32,7 @@ func TestEmpty(t *testing.T) {
 func TestItems(t *testing.T) {
 	page := e2e.Open(t)
 	box := page.GetByRole("textbox", exact("New item"))
+	e2e.Expect(t, box).ToHaveAttribute("placeholder", "Add a task")
 	left := func(want string) {
 		e2e.Expect(t, said(page, want)).ToBeVisible()
 	}
