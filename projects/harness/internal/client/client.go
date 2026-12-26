@@ -12,8 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 )
 
 // Commands is GET /cmd: the bot's commands and its harness tool folders.
@@ -29,6 +33,9 @@ type Commands struct {
 func Run(url, token string, args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		return help(url, token)
+	}
+	if args[0] == "test" {
+		return test(url, token, args[1:])
 	}
 	if args[0] == "tool" {
 		return tool(url, token, args[1:])
@@ -128,6 +135,9 @@ func help(url, token string) int {
 	for _, l := range c.Commands {
 		fmt.Println("  harness " + l)
 	}
+	if c.Bot == "implementer" || c.Bot == "discovery" {
+		fmt.Println("  harness test [project]   run test.local")
+	}
 	fmt.Println("  harness tool [name] [args]   list your harness tools, or run one")
 	fmt.Println("\nAdd --json to a command for JSON. Git is for reading; these commands are how you write.")
 	return 0
@@ -141,13 +151,13 @@ func tool(url, token string, args []string) int {
 		fmt.Fprintln(os.Stderr, "harness tool:", err)
 		return 1
 	}
-	// A name can be in several folders, such as each project's test: then
+	// A name can be in several folders, such as each project's build: then
 	// you run the one you mean by its path.
 	tools := map[string][]string{}
 	for _, dir := range c.Tools {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if !e.IsDir() {
+			if !e.IsDir() && e.Name() != "test" && e.Name() != "record" {
 				tools[e.Name()] = append(tools[e.Name()], filepath.Join(dir, e.Name()))
 			}
 		}
@@ -184,6 +194,67 @@ func tool(url, token string, args []string) int {
 			return e.ExitCode()
 		}
 		fmt.Fprintln(os.Stderr, "harness tool:", err)
+		return 1
+	}
+	return 0
+}
+
+// Run only the local command in the agent's container. The server selects
+// the allowed projects, and the current checkout supplies their commands.
+func test(url, token string, args []string) int {
+	c, err := commands(url, token)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	var names []string
+	for _, dir := range c.Tools {
+		if strings.HasPrefix(dir, "/work/projects/") {
+			names = append(names, filepath.Base(filepath.Dir(filepath.Dir(dir))))
+		}
+	}
+	if len(args) == 0 && len(names) == 1 {
+		args = names
+	}
+	if len(args) != 1 || !slices.Contains(names, args[0]) {
+		fmt.Fprintln(os.Stderr, "harness test <project> · choose one of:", strings.Join(names, ", "))
+		return 2
+	}
+	dir := filepath.Join("/work/projects", args[0])
+	raw, err := os.ReadFile(filepath.Join(dir, "project.yaml"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	p, err := config.ParseProject(args[0], raw)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if p.Test == nil {
+		fmt.Fprintln(os.Stderr, "no test.local for", args[0])
+		return 1
+	}
+	evidence := filepath.Join(dir, ".desktop", "evidence", "run-"+time.Now().UTC().Format("20060102-150405.000000000"))
+	if err := os.MkdirAll(evidence, 0755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	log, err := os.Create(filepath.Join(evidence, "local-tests.log"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer log.Close()
+	fmt.Println("Local test output:", log.Name())
+	cmd := exec.Command("sh", "-ec", p.Test.Local)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, log), io.MultiWriter(os.Stderr, log)
+	if err := cmd.Run(); err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			return e.ExitCode()
+		}
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return 0

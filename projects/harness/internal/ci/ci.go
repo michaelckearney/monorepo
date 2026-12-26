@@ -25,6 +25,7 @@ import (
 
 const usage = `usage: harness ci projects [--base <ref>]
        harness ci test --image <image> --cache <folder> <project>
+       harness ci evidence --repo <owner/name> <project>
        harness ci releases --repo <owner/name>
        harness ci release --image <image> --cache <folder> --repo <owner/name>
 
@@ -32,7 +33,7 @@ Run from the repo's root; test and release on a host with Docker.
   projects  prints, as a JSON list, the projects to test: with --base,
             those a change since the base touches, when it touches only
             projects; otherwise every project.
-  test      runs the project's test command, from project.yaml, in the
+  test      runs the project's test.ci command, from project.yaml, in the
             environment image. Each of the image's VOLUMEs is a folder in
             the cache folder, which CI keeps between runs.
   releases  prints the published release catalog as JSON.
@@ -71,6 +72,10 @@ func Run(ctx context.Context, args []string) int {
 		}
 	case verb == "test" && fs.NArg() == 1:
 		err = Test(ctx, root, *image, *cache, fs.Arg(0), os.Stdout)
+	case verb == "baseline" && fs.NArg() == 1 && *repo != "" && *base != "" && *image != "" && *cache != "":
+		err = baseline(ctx, root, *repo, *base, *image, *cache, fs.Arg(0), os.Stdout)
+	case verb == "evidence" && fs.NArg() == 1 && *repo != "":
+		err = publishEvidence(ctx, root, *repo, fs.Arg(0))
 	case verb == "releases" && fs.NArg() == 0 && *repo != "":
 		var catalog []publishedRelease
 		if catalog, err = fetchReleases(ctx, *repo, os.Getenv("GITHUB_TOKEN")); err == nil {
@@ -92,7 +97,7 @@ func Run(ctx context.Context, args []string) int {
 // sock is the Docker daemon's socket.
 const sock = "/var/run/docker.sock"
 
-// Test runs the project's test command, in the checkout at root, in the
+// Test runs the project's test.ci command, in the checkout at root, in the
 // image. What it prints goes to out.
 const frameworkTarget = "./framework"
 
@@ -126,7 +131,10 @@ func Test(ctx context.Context, root, image, cache, name string, out io.Writer) e
 		fmt.Fprintf(out, "%s has no test command\n", name)
 		return nil
 	}
-	return inImage(ctx, root, image, cache, name, p.Test.Command, nil, out)
+	if err := os.RemoveAll(filepath.Join(root, "projects", name, ".desktop", "ci-evidence")); err != nil {
+		return err
+	}
+	return inImage(ctx, root, image, cache, name, p.Test.CI, []string{"HARNESS_EVIDENCE=" + filepath.Join(root, "projects", name, ".desktop", "ci-evidence")}, out)
 }
 
 // inImage runs a project.yaml command in the project's folder, in the

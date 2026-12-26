@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"path"
 	"regexp"
@@ -105,7 +107,11 @@ func (s *Server) showCard(ctx context.Context, b platform.Board, it Item, c *car
 		}
 		return nil
 	}
-	card := platform.Card{Title: title, URL: pr.URL, Text: text, Color: color, Button: button, Files: s.download(ctx, urls, captions(pr.Body)), Thread: true}
+	files := s.download(ctx, urls, captions(pr.Body))
+	if len(files) < len(urls) || slices.ContainsFunc(files, func(f platform.File) bool { return len(f.Data) > 10<<20 }) {
+		text += "\n\n[View attachments on the PR](" + pr.URL + ")"
+	}
+	card := platform.Card{Title: title, URL: pr.URL, Text: text, Color: color, Button: button, Files: files, Thread: true}
 	id, err := b.Show(ctx, prChannel, c.Message, card)
 	if err != nil {
 		return err
@@ -145,6 +151,10 @@ func (s *Server) cardStatus(ctx context.Context, it Item, pr platform.PR) (strin
 		return "🟡 The bot is working on it", yellow, nil, false
 	case it.Failed != "":
 		return "🔴 The bot failed, and waits on you: " + it.Failed, red, nil, false
+	case it.EvidenceFor != "" && it.CI == "pending":
+		return "🟡 Testing: CI is running", yellow, nil, false
+	case it.EvidenceFor != "" && it.ReviewedHead != pr.Head:
+		return "🟡 Waiting for review footage", yellow, nil, false
 	case !it.Done:
 		return "🟡 The bot is working on it", yellow, nil, false
 	case it.CI != "success" || pr.Draft:
@@ -403,6 +413,16 @@ func (s *Server) download(ctx context.Context, urls []string, caps map[string]st
 	var out []platform.File
 	for i, u := range urls {
 		data, ctype, err := s.git.Download(ctx, u)
+		if s.artifacts != nil && s.db.get("attachment:"+hash(u)) != "" {
+			var file platform.Artifact
+			if e := json.Unmarshal([]byte(s.db.get("attachment:"+hash(u))), &file); e == nil {
+				var buf bytes.Buffer
+				if err = s.artifacts.Read(ctx, file, &buf); err == nil {
+					data = buf.Bytes()
+					ctype = mime.TypeByExtension(path.Ext(file.Path))
+				}
+			}
+		}
 		if errors.Is(err, platform.ErrNotOurs) {
 			data, ctype, err = fetch(ctx, u)
 		}
