@@ -93,7 +93,16 @@ func TestASignedOutServiceSaysSo(t *testing.T) {
 	view := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Sign in to Locked shop"})
 	e2e.Do(t, view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Cancel"}).Click())
 	e2e.Expect(t, view).Not().ToBeVisible()
-	e2e.Expect(t, form.GetByRole("alert")).ToHaveText("Sign in to Locked shop first.")
+	// A run that waits on your sign-in is the state the app already says in
+	// its needs-you amber, as the Signed out dot does.
+	e2e.Expect(t, form.Locator("[role=alert].need")).ToHaveText("Sign in to Locked shop first.")
+	e2e.Checkpoint(t, page, "amber-says-sign-in-first")
+
+	// A real failure, such as input that isn't JSON, is still the red.
+	e2e.Do(t, form.GetByLabel("Input for stock").Fill("not json"))
+	e2e.Do(t, form.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Run", Exact: playwright.Bool(true)}).Click())
+	e2e.Expect(t, form.Locator("[role=alert].text-destructive")).ToHaveText("The input is not JSON.")
+	e2e.Checkpoint(t, page, "red-says-input-is-not-json")
 }
 
 func TestSignsInThroughTheLiveViewPanel(t *testing.T) {
