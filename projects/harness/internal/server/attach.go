@@ -1,12 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -53,7 +52,7 @@ func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (s
 			failed = err
 			return m
 		}
-		data, err := os.ReadFile(filepath.Join(sess.Clone, p))
+		data, err := s.readFile(ctx, sess, p)
 		if err != nil {
 			failed = fmt.Errorf("the markdown links %s, which is not a file: %v", target, err)
 			return m
@@ -62,7 +61,7 @@ func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (s
 			failed = fmt.Errorf("%s is over %d MB, too big to attach", target, maxAttachment>>20)
 			return m
 		}
-		link, err := s.git.Attach(ctx, path.Base(p), data)
+		link, err := s.publishFile(ctx, sess, p, data)
 		if err != nil {
 			failed = fmt.Errorf("attaching %s: %v", target, err)
 			return m
@@ -73,6 +72,28 @@ func (s *Server) attach(ctx context.Context, sess *Session, dir, text string) (s
 		return link
 	})
 	return out, failed
+}
+
+func (s *Server) publishFile(ctx context.Context, sess *Session, p string, data []byte) (string, error) {
+	if s.artifacts == nil {
+		return s.git.Attach(ctx, path.Base(p), data)
+	}
+	s.artifactMu.Lock()
+	defer s.artifactMu.Unlock()
+	f, err := s.artifacts.Put(ctx, "attachments/"+path.Base(p), bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	key := "published:" + f.Digest + ":" + path.Base(p)
+	if link := s.db.get(key); link != "" {
+		return link, nil
+	}
+	link, err := s.git.Attach(ctx, path.Base(p), data)
+	if err == nil {
+		s.remember("attachment:"+hash(link), f)
+		s.db.set(key, link)
+	}
+	return link, err
 }
 
 // shown makes a link to an image an image, so it is shown in place: on the

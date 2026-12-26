@@ -67,6 +67,9 @@ jobs:
             "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
           echo "projects=$("$RUNNER_TEMP/harness" ci projects ${BASE:+--base "$BASE"})" >> "$GITHUB_OUTPUT"
   test:
+    permissions:
+      contents: read
+      packages: write
     needs: image
     strategy:
       fail-fast: false
@@ -78,6 +81,9 @@ jobs:
       TEST_TARGET: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # The image's VOLUMEs: Go's, npm's and the desktop framework's caches.
       - uses: actions/cache@v4
         with:
@@ -93,6 +99,20 @@ jobs:
             -v "$RUNNER_TEMP/cache/home-harness-go-pkg-mod:/home/harness/go/pkg/mod" -v "$RUNNER_TEMP/cache/home-harness-.cache:/home/harness/.cache" \
             "$IMAGE" go -C projects/harness build -o "$RUNNER_TEMP/harness" ./cli
           "$RUNNER_TEMP/harness" ci test --image "$IMAGE" --cache "$RUNNER_TEMP/cache" "$TEST_TARGET"
+      - name: Publish private CI evidence
+        if: always() && matrix.project != './framework' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          HARNESS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/harness" ci evidence --repo "$GITHUB_REPOSITORY" "$TEST_TARGET"
+      - name: Capture missing base evidence
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.project != './framework'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/harness" ci baseline --repo "$GITHUB_REPOSITORY" --base "$BASE" --image "$IMAGE" --cache "$RUNNER_TEMP/cache" "$TEST_TARGET"
       # On main, the website shows screenshots from each project's gallery.
       - if: github.event_name == 'push' && matrix.project != './framework'
         uses: actions/upload-artifact@v4

@@ -27,6 +27,7 @@ type Host struct {
 	Messaging Messaging         `yaml:"messaging"`
 	Issues    RepoIntegration   `yaml:"issues"`
 	CI        RepoIntegration   `yaml:"ci"`
+	Artifacts Integration       `yaml:"artifacts"`
 	Image     string            `yaml:"image"`
 	Git       GitConfig         `yaml:"git"`
 	Secrets   map[string]string `yaml:"secrets"`
@@ -121,9 +122,14 @@ type Limit struct {
 type Project struct {
 	Name      string    `yaml:"-"`
 	Run       *Run      `yaml:"run"`
-	Test      *Command  `yaml:"test"`
+	Test      *Tests    `yaml:"test"`
 	Build     *Command  `yaml:"build"`
 	Framework yaml.Node `yaml:"framework"`
+}
+
+type Tests struct {
+	Local string `yaml:"local"`
+	CI    string `yaml:"ci"`
 }
 
 type Command struct {
@@ -240,6 +246,15 @@ func LoadHost(dir string) (*Host, error) {
 	} else if !strings.Contains(h.Repo, "/") {
 		return nil, fmt.Errorf("harness.yaml: repo must be owner/name, like repo: alex/monorepo")
 	}
+	if h.Artifacts.Platform == "" {
+		h.Artifacts.Platform = h.CI.Platform
+	}
+	if h.Artifacts.Platform != Builtin && h.Artifacts.Platform != "github" {
+		return nil, fmt.Errorf("harness.yaml: artifacts.platform must be builtin or github")
+	}
+	if h.CI.Platform == "github" && h.Artifacts.Platform != "github" {
+		return nil, fmt.Errorf("GitHub CI needs the GitHub artifact store")
+	}
 	if h.Image == "" {
 		switch {
 		case h.CI.Platform == Builtin:
@@ -313,6 +328,9 @@ func ParseProject(name string, raw []byte) (*Project, error) {
 	p := &Project{Name: name}
 	if err := strict(raw, p, "projects/"+name+"/project.yaml"); err != nil {
 		return nil, err
+	}
+	if t := p.Test; t != nil && (strings.TrimSpace(t.Local) == "" || strings.TrimSpace(t.CI) == "") {
+		return nil, fmt.Errorf("projects/%s/project.yaml: test needs local and ci commands", name)
 	}
 	if r := p.Run; r != nil && (len(r.Modes) == 0 || strings.TrimSpace(r.Command) == "") {
 		return nil, fmt.Errorf("projects/%s/project.yaml: run needs modes, and a command", name)

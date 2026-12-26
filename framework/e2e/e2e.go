@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 
@@ -75,7 +76,7 @@ func Open(t testing.TB) playwright.Page {
 	if err != nil {
 		t.Fatalf("could not start WebKit: %v", err)
 	}
-	ctx, err := b.NewContext(playwright.BrowserNewContextOptions{
+	opts := playwright.BrowserNewContextOptions{
 		BaseURL:  playwright.String(url),
 		Viewport: viewport(),
 		// Pinned so a screenshot or a formatted date is the same on every
@@ -83,7 +84,9 @@ func Open(t testing.TB) playwright.Page {
 		ColorScheme: playwright.ColorSchemeLight,
 		Locale:      playwright.String("en-US"),
 		TimezoneId:  playwright.String("UTC"),
-	})
+	}
+	capture := newCapture(t, &opts)
+	ctx, err := b.NewContext(opts)
 	if err != nil {
 		t.Fatalf("could not open a browser context: %v", err)
 	}
@@ -94,28 +97,63 @@ func Open(t testing.TB) playwright.Page {
 	}); err != nil {
 		t.Fatalf("could not start the trace: %v", err)
 	}
+	if capture != nil {
+		capture.started = time.Now()
+	}
 	page, err := ctx.NewPage()
 	if err != nil {
 		t.Fatalf("could not open a page: %v", err)
 	}
 	t.Cleanup(func() {
 		t.Helper()
-		finish(t, ctx, page)
+		finish(t, ctx, page, capture)
 	})
+	if capture != nil {
+		capture.start(t, page)
+	}
 	if _, err := page.Goto("/"); err != nil {
 		t.Fatalf("could not open the app: %v", err)
+	}
+	if capture != nil {
+		capture.mark(t, page, "start")
 	}
 	return page
 }
 
-func finish(t testing.TB, ctx playwright.BrowserContext, page playwright.Page) {
+func finish(t testing.TB, ctx playwright.BrowserContext, page playwright.Page, capture *recording) {
 	t.Helper()
-	defer ctx.Close()
+	defer func() {
+		if capture == nil {
+			ctx.Close()
+			return
+		}
+		if err := ctx.Close(); err != nil {
+			t.Errorf("closing recording: %v", err)
+			return
+		}
+		capture.save(t, page)
+	}()
+	if capture != nil && !t.Failed() {
+		capture.mark(t, page, "end")
+	}
 	if gallery := os.Getenv(appstate.EnvE2EGallery); gallery != "" && os.MkdirAll(gallery, 0o755) == nil {
 		png := filepath.Join(gallery, galleryName(t.Name())+".png")
 		page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(png)})
 	}
 	dir := os.Getenv(appstate.EnvE2EResults)
+	if capture != nil && t.Failed() {
+		failure := filepath.Join(capture.dir, "failure")
+		if err := os.MkdirAll(failure, 0755); err != nil {
+			t.Error(err)
+		}
+		if _, err := page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(filepath.Join(failure, "screenshot.png"))}); err != nil {
+			t.Error(err)
+		}
+		if err := ctx.Tracing().Stop(filepath.Join(failure, "trace.zip")); err != nil {
+			t.Error(err)
+		}
+		return
+	}
 	if !t.Failed() || dir == "" {
 		ctx.Tracing().Stop()
 		return

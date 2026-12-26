@@ -16,4 +16,4 @@
 
 # TESTS
 
-- `harness tool test` builds the site and fails on what is wrong with a page
+- `harness test` builds the site and fails on what is wrong with a page

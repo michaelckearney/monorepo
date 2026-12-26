@@ -15,16 +15,16 @@
 
 # COMMANDS
 
-- `harness <verb>` in these docs (`harness test`, `harness record`, `harness build`, `harness cli`) is the desktop framework's verb. As a bot, run it as a harness tool: `harness tool test`, `harness tool record`, and so on. On your own computer, run it from `projects/harness` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
+- `harness <verb>` in these docs (`harness test`, `harness record`, `harness build`, `harness cli`) is the desktop framework's verb. As a bot, run it as `harness test` for local checks, and so on. On your own computer, run it from `projects/harness` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
 - `harness run -mode=dev`, on your own computer, opens the app on the fixture
 
 # TESTS
 
-- `harness test` is everything: lint, then unit tests, then e2e tests. It takes minutes; run it once before you are done, not to find things out
-- while you work, run only what covers your change: `harness test -lint -unit`, or `go test` on the packages you changed
+- `harness test` runs the local checks. CI runs the full suite including E2E.
+- while you work, run only what covers your change: `harness test`, or `go test` on the packages you changed
 - a change a person can see in the app is recorded as evidence, as `framework/AGENTS.md` says under Evidence
 
 # RELEASES
 
 - every change reaches `main` through a squash-merged pull request whose title is a conventional commit (`feat:`, `fix:`, `docs:`, `chore:`…, with `!` for a breaking change)
-- CI runs `harness test` for each project on every push to a pull request and to main. A merge to main that changes the harness releases it
+- CI runs `test.ci` for each project on every push to a pull request and to main. A merge to main that changes the harness releases it

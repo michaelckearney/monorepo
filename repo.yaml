@@ -30,11 +30,9 @@ bots:
           problems and judge fixes, not as rules to enforce. A fix that adds
           parts needs to be clearly worth it.
 
-          1. Read framework/DESIGN.md. Then make the gallery of each project
-             your harness tools are for, one screenshot per e2e test, with
-             its test tool: projects/<name>/harness/tools/test -e2e
-             The screenshots are in projects/<name>/.desktop/gallery/<mode>/.
-             Look at every picture, in every project, before choosing.
+          1. Read framework/DESIGN.md. Look at the latest main CI screenshots
+             under /work/.harness/files/ci/ for the projects you can improve.
+             Look at every picture before choosing.
           2. Pick the one problem that matters most to someone using the
              app: something you can see, not a general wish. Look across
              every app and screen, not only at what past items touched.

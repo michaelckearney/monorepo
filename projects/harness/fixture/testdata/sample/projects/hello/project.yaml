@@ -5,7 +5,8 @@ run:
       -e GOOS="$HARNESS_OS" -e GOARCH="$HARNESS_ARCH" "$HARNESS_IMAGE" go build -o out/hello .
     exec out/hello
 test:
-  command: go test ./...
+  local: go test ./...
+  ci: go test ./...
 build:
   command: |
     go build -o out/hello . &&

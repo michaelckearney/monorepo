@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	hci "github.com/michaelckearney/monorepo/projects/harness/internal/ci"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
@@ -28,13 +29,16 @@ import (
 // A run starts when the control plane first asks for a commit's CI, and
 // when a merge moves main. Each run has the environment image, built here
 // from the commit's Dockerfile, and never pushed.
+func (p *Platform) SetArtifacts(store platform.Artifacts) { p.ci.artifacts = store }
+
 type ci struct {
-	p       *Platform
-	source  string
-	image   string
-	enabled bool
-	queue   sync.Mutex
-	closed  bool
+	artifacts platform.Artifacts
+	p         *Platform
+	source    string
+	image     string
+	enabled   bool
+	queue     sync.Mutex
+	closed    bool
 	// steps runs a run's steps: harness ci's, unless a test says otherwise.
 	steps func(ctx context.Context, sha, ref string, out io.Writer) error
 
@@ -131,7 +135,7 @@ func (c *ci) run(ctx context.Context, id int64, sha, ref string) {
 	if steps == nil {
 		steps = c.harnessCI
 	}
-	err := steps(ctx, sha, ref, w)
+	err := steps(context.WithValue(ctx, runID{}, id), sha, ref, w)
 	state, desc := "success", ""
 	if err != nil {
 		fmt.Fprintf(w, "\n%v\n", err)
@@ -149,6 +153,8 @@ func (c *ci) run(ctx context.Context, id int64, sha, ref string) {
 	c.mu.Unlock()
 	c.p.touch()
 }
+
+type runID struct{}
 
 // harnessCI checks out the commit and runs harness ci's steps on it.
 func (c *ci) harnessCI(ctx context.Context, sha, ref string, out io.Writer) error {
@@ -191,7 +197,28 @@ func (c *ci) harnessCI(ctx context.Context, sha, ref string, out io.Writer) erro
 	var failed []string
 	for _, name := range projects {
 		fmt.Fprintf(out, "== %s: test\n", name)
-		if err := hci.Test(ctx, root, image, cache, name, out); err != nil {
+		err := hci.Test(ctx, root, image, cache, name, out)
+		if c.artifacts != nil && name != "./framework" {
+			run := fmt.Sprintf("run-%d-attempt-1", ctx.Value(runID{}))
+			if upload := hci.Upload(ctx, c.artifacts, root, sha, run, name); upload != nil {
+				err = errors.Join(err, upload)
+			}
+			if err == nil && base != "" {
+				b, baseErr := gitIn(ctx, root, nil, "merge-base", base, sha)
+				if baseErr != nil {
+					return baseErr
+				}
+				commit := strings.TrimSpace(b)
+				existing, baseErr := c.artifacts.Run(ctx, commit, name)
+				if baseErr != nil {
+					return baseErr
+				}
+				if len(existing) == 0 {
+					err = hci.CaptureBase(ctx, c.artifacts, root, commit, run, image, cache, name, out)
+				}
+			}
+		}
+		if err != nil {
 			fmt.Fprintln(out, err)
 			failed = append(failed, name)
 		}
