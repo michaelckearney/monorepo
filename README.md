@@ -24,7 +24,7 @@ AGENTS.md               the rules for agents, here and in each project and the f
                         each CLAUDE.md links to its folder's
 ```
 
-Each project's `project.yaml` has `test` and `build` commands, `run`, and
+Each project's `project.yaml` can define `test.local`, `test.ci`, `build`, `run`, and
 the framework's own settings under `framework:`. `run` is how the Harness
 app runs a branch of the project on your computer: its `command`, a shell
 script, runs in the project's folder of the branch, in the mode you pick,

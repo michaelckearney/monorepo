@@ -43,7 +43,7 @@ type command struct {
 }
 
 // order is how harness --help lists the commands.
-var order = []string{"search", "read", "comment", "open", "close", "commit", "sync", "restore", "rm", "escalate", "done", "digest"}
+var order = []string{"evidence", "artifact", "search", "read", "comment", "open", "close", "commit", "sync", "restore", "rm", "escalate", "done", "digest"}
 
 // digestCommands are what the chat bot can do while it writes the digest.
 var digestCommands = []string{"search", "read", "digest"}
@@ -51,6 +51,8 @@ var digestCommands = []string{"search", "read", "digest"}
 // commands are the bot commands. Each is a single action, checked against
 // the session's bot and item. Long text comes from stdin, with --<name>-file -.
 var commands = map[string]command{
+	"evidence": {help: "evidence <project/mode/TestName:from..to> [...] [--shot project/mode/TestName:checkpoint] [--compare no]   publish CI footage for this PR", bots: []string{"implementer"}, run: (*Server).evidence},
+	"artifact": {help: "artifact save <path>   save a private, read-only snapshot for this conversation", bots: []string{"implementer", "chat", "discovery", "coordinator"}, run: (*Server).saveArtifact},
 	"search": {
 		help: "search <query>   search items, open and closed (and threads, for chat)",
 		bots: []string{"chat", "discovery", "coordinator"},
@@ -102,7 +104,7 @@ var commands = map[string]command{
 		run:  (*Server).escalate,
 	},
 	"done": {
-		help: "done --title <conventional title> --summary-file -   set the PR's title and summary; review is requested once CI passes",
+		help: "done --title <conventional title> --summary-file - --visible yes|no   set the PR summary and wait for CI",
 		bots: []string{"implementer"},
 		run:  (*Server).done,
 	},
@@ -274,6 +276,9 @@ func (s *Server) commandsText(ctx context.Context, t *Task) string {
 	for _, l := range c.Commands {
 		b.WriteString("  harness " + l + "\n")
 	}
+	if t.Bot == "implementer" || t.Bot == "discovery" {
+		b.WriteString("  harness test [project]   run test.local for one project. Only CI runs test.ci.\n")
+	}
 	b.WriteString("  harness tool [name] [args]   list your harness tools, or run one\n")
 	b.WriteString("Add --json to a command for JSON. Git is for reading; these commands are how you write.\n")
 	var tools []string
@@ -281,6 +286,9 @@ func (s *Server) commandsText(ctx context.Context, t *Task) string {
 		rel := strings.TrimPrefix(dir, "/work/")
 		list, _ := s.mirrorGit(ctx, "ls-tree", "--name-only", "main", rel+"/")
 		for _, f := range strings.Fields(list) {
+			if path.Base(f) == "test" || path.Base(f) == "record" {
+				continue
+			}
 			about := ""
 			if raw, err := s.mirrorGit(ctx, "show", "main:"+f); err == nil {
 				if lines := strings.SplitN(raw, "\n", 3); len(lines) > 1 {
@@ -473,7 +481,9 @@ func (s *Server) search(ctx context.Context, sess *Session, c Call) (result, err
 		if err != nil {
 			return result{}, err
 		}
-		for _, m := range msgs {
+		for i, m := range msgs {
+			m.Text = s.localizeAt(ctx, sess, m.Text, s.eventSource(platform.Event{Thread: m.Thread, TS: m.TS}))
+			msgs[i] = m
 			hits = append(hits, hit{Kind: "message", Title: m.Text, Link: m.Link})
 			lines = append(lines, fmt.Sprintf("message %s: %s %s", m.User, m.Text, m.Link))
 		}
@@ -491,11 +501,16 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 	link := c.Args[0]
 	if t := sess.Task; t.Bot == "implementer" {
 		it := t.Item
-		if link != it.IssueURL && link != it.PRURL && (it.Thread == nil || link != it.Thread.Link) {
-			return result{}, fmt.Errorf("read only this item's issue, PR or originating thread")
+		if link != it.IssueURL && link != it.PRURL {
+			return result{}, fmt.Errorf("read only this item's issue or PR")
 		}
 	}
 	if n, ok := s.git.ParsePRLink(link); ok && !s.sharedIssues {
+		desc, err := s.git.GetPR(ctx, n)
+		if err != nil {
+			return result{}, err
+		}
+		desc.Body = s.localizeAt(ctx, sess, desc.Body, fmt.Sprintf("prs/%d/description", n))
 		pr, err := s.prDetail(ctx, n)
 		if err != nil {
 			return result{}, err
@@ -505,11 +520,14 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 			return result{}, err
 		}
 		var body strings.Builder
+		body.WriteString(desc.Body + "\n")
 		body.WriteString(pr.text())
-		for _, comment := range comments {
+		for i, comment := range comments {
+			comment.Body = s.localizeAt(ctx, sess, comment.Body, fmt.Sprintf("prs/%d/comments/comment-%d", n, i+1))
+			comments[i] = comment
 			fmt.Fprintf(&body, "\n%s: %s\n", comment.User, comment.Body)
 		}
-		return result{Text: body.String(), Data: map[string]any{"pr": pr, "comments": comments}}, nil
+		return result{Text: body.String(), Data: map[string]any{"pr": pr, "description": desc.Body, "comments": comments}}, nil
 	}
 	if n, ok := s.issues.ParseLink(link); ok {
 		is, err := s.issues.GetIssue(ctx, n)
@@ -517,8 +535,15 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 			return result{}, err
 		}
 		var b strings.Builder
+		kind := "issues"
+		if is.IsPR {
+			kind = "prs"
+		}
+		is.Body = s.localizeAt(ctx, sess, is.Body, fmt.Sprintf("%s/%d/description", kind, n))
 		fmt.Fprintf(&b, "#%d [%s] %s\n%s\n\n%s\n", is.Number, is.State, is.Title, is.URL, is.Body)
-		for _, cm := range is.Comments {
+		for i, cm := range is.Comments {
+			cm.Body = s.localizeAt(ctx, sess, cm.Body, fmt.Sprintf("%s/%d/comments/comment-%d", kind, n, i+1))
+			is.Comments[i] = cm
 			fmt.Fprintf(&b, "\n%s: %s\n", cm.User, cm.Body)
 		}
 		if !is.IsPR {
@@ -531,14 +556,16 @@ func (s *Server) read(ctx context.Context, sess *Session, c Call) (result, error
 		b.WriteString(pr.text())
 		return result{Text: b.String(), Data: map[string]any{"issue": is, "pr": pr}}, nil
 	}
-	if sess.Task.Bot == "chat" || sess.Task.Bot == "implementer" {
+	if sess.Task.Bot == "chat" {
 		if ch, ts, ok := s.msg.ParseLink(link); ok {
 			msgs, err := s.msg.History(ctx, ch, ts)
 			if err != nil {
 				return result{}, err
 			}
 			var b strings.Builder
-			for _, m := range msgs {
+			for i, m := range msgs {
+				m.Text = s.localizeAt(ctx, sess, m.Text, s.eventSource(platform.Event{Thread: m.Thread, TS: m.TS}))
+				msgs[i] = m
 				fmt.Fprintf(&b, "%s: %s\n", m.User, m.Text)
 			}
 			return result{Text: b.String(), Data: msgs}, nil
@@ -698,6 +725,7 @@ func (s *Server) commit(ctx context.Context, sess *Session, c Call) (result, err
 	s.fetch(ctx)
 	s.mu.Lock()
 	it.CI = "pending"
+	it.Done, it.Requested, it.EvidenceFor, it.ReviewedHead = false, false, "", ""
 	s.db.saveItem(it)
 	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("pushed to #%d: %s", it.PR, msg), Link: it.PRURL})
 	s.mu.Unlock()
@@ -718,6 +746,7 @@ func (s *Server) sync(ctx context.Context, sess *Session, c Call) (result, error
 			Data: map[string]any{"conflicts": files}}, nil
 	}
 	it.CI = "pending"
+	it.Done, it.Requested, it.EvidenceFor, it.ReviewedHead = false, false, "", ""
 	s.db.saveItem(it)
 	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: "synced with main and pushed", Link: it.PRURL})
 	return result{Text: "merged main and pushed", Data: map[string]any{"conflicts": []string{}}}, nil
@@ -804,6 +833,10 @@ func (s *Server) escalate(ctx context.Context, sess *Session, c Call) (result, e
 }
 
 func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error) {
+	visible := c.Flags["visible"]
+	if visible != "yes" && visible != "no" {
+		return result{}, fmt.Errorf("use --visible yes for a visible change or --visible no for other changes")
+	}
 	title := strings.TrimSpace(c.Flags["title"])
 	if !conventional.MatchString(title) {
 		return result{}, fmt.Errorf("the title becomes the squash commit, so it must be a conventional commit, like feat: add PDF export")
@@ -829,10 +862,20 @@ func (s *Server) done(ctx context.Context, sess *Session, c Call) (result, error
 		return result{}, err
 	}
 	s.mu.Lock()
-	it.Done, it.PRTitle, it.Summary, it.CI = true, title, summary, ci.State
+	it.Done, it.PRTitle, it.Summary, it.CI = visible == "no", title, summary, ci.State
+	it.EvidenceFor, it.ReviewedHead = "", ""
+	if visible == "yes" {
+		it.EvidenceFor = strings.TrimSpace(head)
+		if ci.State == "success" {
+			s.queueEvidence(it)
+		}
+	}
 	s.db.saveItem(it)
 	s.log(entry{Actor: "impl", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("marked #%d done: %s", it.PR, title), Link: it.PRURL})
 	s.mu.Unlock()
+	if visible == "yes" {
+		return result{Text: "Waiting for CI evidence. End this turn. Harness will resume you to choose the montage after CI passes."}, nil
+	}
 	if ci.State == "success" {
 		s.requestReview(it)
 		return result{Text: "done: CI passed, so review is requested"}, nil

@@ -47,15 +47,19 @@ func TestItems(t *testing.T) {
 	e2e.Do(t, list.GetByRole("checkbox").First().Click())
 	e2e.Expect(t, list.GetByRole("checkbox").First()).ToBeChecked()
 	left("· 1 left")
+	e2e.Checkpoint(t, page, "one-left")
 	e2e.Do(t, page.GetByRole("button", exact("Remove Call Sam")).Click())
 	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(1)
 	left("· 0 left")
+	e2e.Checkpoint(t, page, "all-done")
 	e2e.Do(t, list.GetByRole("checkbox").First().Click())
 	e2e.Expect(t, list.GetByRole("checkbox").First()).Not().ToBeChecked()
 	left("· 1 left")
+	e2e.Checkpoint(t, page, "reopened")
 	e2e.Do(t, box.Fill("Write docs"))
 	e2e.Do(t, page.GetByRole("button", exact("Add")).Click())
 	left("· 2 left")
+	e2e.Checkpoint(t, page, "two-left")
 }
 
 // Settings, the framework's, opens on Ctrl+, as in every app. In a plain

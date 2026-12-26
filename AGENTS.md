@@ -17,21 +17,16 @@ settings for this repo and the image sessions and CI run in.
 
 # TESTS
 
-- each project's tests are its harness tool `test`: `-lint -unit` while you
-  work, and `-e2e` when you change what someone sees. The e2e tests take
-  minutes
-- a framework change is checked in every project that uses what changed
-- CI runs the full tests, e2e too, of each project a pull request changes,
-  and of every project when it changes anything outside `projects/`, so an
-  item in one project has no need to run another project's tests
+- use `harness test [project]` for the project's `test.local` (lint and unit)
+- CI runs `test.ci`, including E2E, for every changed project, or all projects
+  for a change outside `projects/`. Add scenarios to the existing suite.
 
 # EVIDENCE
 
-- a change someone can see is recorded as one video with the project's
-  harness tool `record`, as `framework/AGENTS.md` says under Evidence: the
-  Before, recorded before you change anything, then the After
-- files linked in what you are given, such as an issue's screenshots, are
-  in `/work/.harness/files/`
+- attachments are under `/work/.harness/files/`, grouped by source
+- use `harness done --visible yes` for a visible change, and `--visible no`
+  otherwise. After CI passes, select the review spans as described in
+  `framework/AGENTS.md`. Harness publishes the video.
 
 # RELEASES
 

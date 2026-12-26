@@ -113,7 +113,7 @@ func (s *Server) turnPrompt(ctx context.Context, sess *Session, resume bool) (st
 				return "", nil, err
 			}
 			if len(history) > 0 {
-				prompt.WriteString(s.localize(ctx, sess, history[0].Text) + "\n\n")
+				prompt.WriteString(s.localizeAt(ctx, sess, history[0].Text, s.eventSource(platform.Event{Thread: t.Thread.TS, TS: history[0].TS})) + "\n\n")
 			}
 		}
 	}
@@ -123,6 +123,11 @@ func (s *Server) turnPrompt(ctx context.Context, sess *Session, resume bool) (st
 			prompt.WriteString(a.Text + "\n")
 		}
 		prompt.WriteString("\n")
+	}
+	if sess.view != nil && (t.Item != nil || t.Bot == "discovery") {
+		if err := s.ciFiles(ctx, sess, &prompt); err != nil {
+			return "", nil, err
+		}
 	}
 	if len(t.Events) == 0 || t.Attempt > 0 {
 		prompt.WriteString(s.localize(ctx, sess, t.Reason) + "\n")
@@ -155,7 +160,7 @@ func (s *Server) message(ctx context.Context, sess *Session, prompt *strings.Bui
 	// Preserve the message exactly. Only the file paths and the names
 	// behind Discord mention IDs need extra context.
 	for _, link := range fileLink.FindAllString(e.Text, -1) {
-		if local := s.localize(ctx, sess, link); local != link {
+		if local := s.localizeAt(ctx, sess, link, s.eventSource(e)); local != link {
 			fmt.Fprintf(prompt, "[File: %s → %s]\n", link, local)
 		}
 	}
@@ -167,7 +172,7 @@ func (s *Server) message(ctx context.Context, sess *Session, prompt *strings.Bui
 	}
 	prompt.WriteString(text)
 	for _, cm := range e.Inline {
-		fmt.Fprintf(prompt, "\n\n[%s:%d at %s · %s]\n%s", cm.Path, cm.Line, cm.SHA, cm.Link, cm.Body)
+		fmt.Fprintf(prompt, "\n\n[%s:%d at %s · %s]\n%s", cm.Path, cm.Line, cm.SHA, cm.Link, s.localizeAt(ctx, sess, cm.Body, s.eventSource(e)))
 	}
 }
 
@@ -195,6 +200,12 @@ func (s *Server) finishTurn(ctx context.Context, sess *Session, rt agent.Runtime
 	raw, err := json.Marshal(sess.Checkout)
 	if err != nil {
 		return err
+	}
+	if answer != "" {
+		answer, err = s.attach(ctx, sess, "", answer)
+		if err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,7 +249,7 @@ func (s *Server) deliver(ctx context.Context, sess *Session) error {
 // An answer alone suffices for a question. A build, requested change
 // or turn that modified the checkout still has to finish via the tools.
 func (s *Server) checkCompletion(ctx context.Context, sess *Session) error {
-	if sess.Did["done"] || sess.Did["escalate"] || sess.Did["comment"] {
+	if sess.Did["evidence"] || sess.Did["done"] || sess.Did["escalate"] || sess.Did["comment"] {
 		return nil
 	}
 	status, err := s.gitIn(ctx, sess.Clone, false, "status", "--porcelain")

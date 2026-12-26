@@ -114,6 +114,9 @@ func main() {
 			r.Artifacts = append(r.Artifacts, artifact{Path: path, Name: filepath.Base(path)})
 		}
 	case c.verb == "record":
+		if os.Getenv("HARNESS_TOKEN") != "" {
+			usageError("Use harness evidence after CI passes.")
+		}
 		switch {
 		case len(c.args) == 0:
 			fmt.Print(record.Usage())

@@ -13,5 +13,4 @@
 
 # TESTS
 
-- `harness tool test -lint -unit` while you work, and `harness tool test`
-  once before you are done
+- `harness test` runs lint and unit tests. CI runs the E2E suite.
