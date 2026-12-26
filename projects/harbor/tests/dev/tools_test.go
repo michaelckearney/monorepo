@@ -75,9 +75,11 @@ func TestRunsAToolInTheBrowser(t *testing.T) {
 	click(t, role(page, "button", "Run stock"))
 	form := page.GetByRole("form", playwright.PageGetByRoleOptions{Name: "Run stock"})
 	e2e.Expect(t, form.GetByLabel("Input for stock")).ToHaveValue("{\n  \"item\": \"\"\n}")
+	e2e.Checkpoint(t, page, "input-open")
 	e2e.Do(t, form.GetByLabel("Input for stock").Fill(`{"item": "kettle"}`))
 	e2e.Do(t, form.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Run", Exact: playwright.Bool(true)}).Click())
 	e2e.Expect(t, form.GetByLabel("Output of stock")).ToHaveText("{\n  \"item\": \"kettle\",\n  \"count\": 3\n}")
+	e2e.Checkpoint(t, page, "result")
 
 	// Input the schema forbids never reaches the site.
 	e2e.Do(t, form.GetByLabel("Input for stock").Fill(`{}`))
@@ -85,6 +87,7 @@ func TestRunsAToolInTheBrowser(t *testing.T) {
 	e2e.Expect(t, form.GetByRole("alert")).ToContainText("does not match stock's inputSchema")
 	// One Run per tool, even with its input open.
 	oneRunPerTool(t, page, "stock")
+	e2e.Checkpoint(t, page, "all-done")
 }
 
 func TestASignedOutServiceSaysSo(t *testing.T) {
@@ -106,8 +109,10 @@ func TestASignedOutServiceSaysSo(t *testing.T) {
 	e2e.Do(t, view.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Cancel"}).Click())
 	e2e.Expect(t, view).Not().ToBeVisible()
 	e2e.Expect(t, form.GetByRole("alert")).ToContainText("sign in to Locked shop first")
+	e2e.Checkpoint(t, page, "signed-out")
 	// One Run per tool, even while the run waits on a sign-in.
 	oneRunPerTool(t, page, "stock")
+	e2e.Checkpoint(t, page, "all-done")
 }
 
 func TestSignsInThroughTheLiveViewPanel(t *testing.T) {
