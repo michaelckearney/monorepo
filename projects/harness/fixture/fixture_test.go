@@ -87,3 +87,26 @@ func TestStory(t *testing.T) {
 		t.Errorf("nothing was released (%v)", err)
 	}
 }
+
+// The saved history is available before any live bot session starts.
+func TestSeedHistory(t *testing.T) {
+	p, err := builtin.Open(t.TempDir(), "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	db := desktop.TestDB(t)
+	if err := seedHistory(t.Context(), db, p); err != nil {
+		t.Fatal(err)
+	}
+	var issue, days, sessions int
+	err = db.QueryRow(`SELECT items.issue, count(DISTINCT date(audit.time)), count(sessions.id)
+		FROM items JOIN audit ON audit.item = items.issue
+		LEFT JOIN sessions ON sessions.id = audit.session GROUP BY items.issue`).Scan(&issue, &days, &sessions)
+	if err != nil || days != 2 || sessions != 3 {
+		t.Fatalf("history has %d days and %d sessions: %v", days, sessions, err)
+	}
+	if got, err := p.GetIssue(t.Context(), issue); err != nil || got.State != "closed" {
+		t.Fatalf("expected a closed issue for the sample history, got %v (%v)", got, err)
+	}
+}
