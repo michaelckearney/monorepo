@@ -642,7 +642,7 @@ func change(edit []Act, commit, title, summary string, changes ...string) []Act 
 		// A wake can find its change already made by the turn before, so
 		// commit only when there is something new.
 		sh(`if [ -z "$(git status --porcelain)" ]; then echo "nothing new to commit"; else harness commit --message `+q(commit)+`; fi`),
-		harness(summary, "done", "--title", title, "--summary-file", "-"))
+		harness(summary, "done", "--visible", "no", "--title", title, "--summary-file", "-"))
 }
 
 // answer comments on the item, unless an earlier turn already said the
@@ -817,7 +817,7 @@ func script(c Ctx) []Act {
 			if strings.Contains(r, "coordinator commented") {
 				return []Act{harness("", "sync"), harness(prBody("The intro names hello and what it does.", []string{"`README.md`: one sentence more in the intro."},
 					"Read the intro again after the Contributing section merged, as the coordinator asked, and synced with main: it still reads well."),
-					"done", "--title", "docs: mention hello in the README intro", "--summary-file", "-")}
+					"done", "--visible", "no", "--title", "docs: mention hello in the README intro", "--summary-file", "-")}
 			}
 			return change([]Act{sh(`sed -i 's/^A small monorepo the dev harness works on\.$/A small monorepo the dev harness works on. Its one project, hello, greets you./' README.md`)},
 				"docs: mention hello in the README intro", "docs: mention hello in the README intro",

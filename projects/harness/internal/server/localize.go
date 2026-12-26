@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
+	"fmt"
+
 	"errors"
 	"log"
 	"mime"
@@ -16,12 +18,13 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 )
 
-// filesDir is where a session's clone keeps the files linked in what the
-// bot reads, apart from the repo: git ignores it through .git/info/exclude.
+// filesDir is where the read-only artifact view is mounted in the clone.
+// Git ignores it through .git/info/exclude.
 const filesDir = ".harness/files"
 
 // fileLink is a link a platform may host a file at: a web address, or the
 // built-in platform's own.
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 var fileLink = regexp.MustCompile(`(?:https://|harness:(?:file|raw)/)[^\s<>()"'\\\]]+`)
 
 // downloader reads a file a messaging platform hosts, such as a screenshot
@@ -30,45 +33,101 @@ type downloader interface {
 	Download(ctx context.Context, link string) ([]byte, string, error)
 }
 
-// localize downloads each file text links to that a platform hosts into
-// the session's clone, and links it there instead, as /work/.harness/files/…:
-// what a bot reads links files as local paths, as what it writes does.
-// Other links are left as they are, and so is one that fails to download.
+const mountPath = "/work/" + filesDir + "/"
+
+func (s *Server) downloadAttachment(ctx context.Context, link string) (platform.Artifact, error) {
+	s.artifactMu.Lock()
+	defer s.artifactMu.Unlock()
+	key := "attachment:" + hash(link)
+	var f platform.Artifact
+	if raw := s.db.get(key); raw != "" {
+		err := json.Unmarshal([]byte(raw), &f)
+		return f, err
+	}
+	data, ctype, err := s.git.Download(ctx, link)
+	if d, ok := s.msg.(downloader); ok && errors.Is(err, platform.ErrNotOurs) {
+		data, ctype, err = d.Download(ctx, link)
+	}
+	if err != nil {
+		return f, err
+	}
+	f, err = s.artifacts.Put(ctx, "attachments/"+fileName(link, ctype), bytes.NewReader(data))
+	if err == nil {
+		s.remember(key, f)
+	}
+	return f, err
+}
+
+func (s *Server) remember(key string, f platform.Artifact) {
+	raw, _ := json.Marshal(f)
+	s.db.set(key, string(raw))
+}
+
+func (s *Server) grant(ctx context.Context, sess *Session, f platform.Artifact) (string, error) {
+	if err := sess.view.Add(ctx, f); err != nil {
+		return "", err
+	}
+	if sess.scope != "" {
+		s.remember("grant:"+sess.scope+":"+f.Path, f)
+	}
+	return mountPath + f.Path, nil
+}
+
 func (s *Server) localize(ctx context.Context, sess *Session, text string) string {
-	if sess == nil || sess.Clone == "" {
+	return s.localizeAt(ctx, sess, text, sess.source())
+}
+
+func (sess *Session) source() string {
+	if sess.Task != nil && sess.Task.Item != nil {
+		return fmt.Sprintf("issues/%d/description", sess.Task.Item.Issue)
+	}
+	return "attachments"
+}
+
+func (s *Server) localizeAt(ctx context.Context, sess *Session, text, source string) string {
+	if sess == nil || sess.view == nil {
 		return text
 	}
-	done := map[string]string{}
 	return fileLink.ReplaceAllStringFunc(text, func(link string) string {
-		if local, ok := done[link]; ok {
-			return local
-		}
-		done[link] = link
-		data, ctype, err := s.git.Download(ctx, link)
-		if d, ok := s.msg.(downloader); ok && errors.Is(err, platform.ErrNotOurs) {
-			data, ctype, err = d.Download(ctx, link)
-		}
+		f, err := s.downloadAttachment(ctx, link)
 		if errors.Is(err, platform.ErrNotOurs) {
 			return link
 		}
-		if err != nil {
-			log.Printf("harness: downloading %s for %s: %v", link, sess.ID, err)
-			return link
+		if err == nil {
+			f.Path = path.Join(source, path.Base(f.Path))
+			if old, ok := sess.view.Lookup(f.Path); ok && old.Digest != f.Digest {
+				f.Path = path.Join(source, f.Digest[:12], path.Base(f.Path))
+			}
+			var local string
+			local, err = s.grant(ctx, sess, f)
+			if err == nil {
+				return local
+			}
 		}
-		sum := sha256.Sum256(data)
-		prefix := hex.EncodeToString(sum[:6]) + "-"
-		name := prefix + strings.TrimPrefix(fileName(link, ctype), prefix)
-		dir := filepath.Join(sess.Clone, filepath.FromSlash(filesDir))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return link
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
-			return link
-		}
-		excludeFiles(sess.Clone)
-		done[link] = "/work/" + filesDir + "/" + name
-		return done[link]
+		log.Printf("localizing attachment: %v", err)
+		return link
 	})
+}
+
+func (s *Server) eventSource(e platform.Event) string {
+	id := unsafeName.ReplaceAllString(e.ID, "-")
+	if id == "" {
+		id = hash(e.Link, e.Text)[:12]
+	}
+	switch e.Kind {
+	case platform.IssueCommented:
+		return fmt.Sprintf("issues/%d/comments/comment-%s", e.Number, id)
+	case platform.PRCommented, platform.PRReviewSubmitted:
+		return fmt.Sprintf("prs/%d/comments/comment-%s", e.Number, id)
+	}
+	thread, ts := e.Thread, e.TS
+	if thread == "" {
+		thread = ts
+	}
+	if ts == "" {
+		ts = id
+	}
+	return fmt.Sprintf("%s/thread-%s/message-%s", s.host.Messaging.Platform, unsafeName.ReplaceAllString(thread, "-"), unsafeName.ReplaceAllString(ts, "-"))
 }
 
 // fileName is a file name for a link: its last part, with an extension for
@@ -81,6 +140,9 @@ func fileName(link, ctype string) string {
 	}
 	if path.Ext(base) == "" {
 		base += extFor(ctype)
+	}
+	if base == "." || base == ".." {
+		return "file"
 	}
 	return base
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/artifacts"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
@@ -30,6 +31,10 @@ type Session struct {
 	ID, Token string
 	Task      *Task
 	Clone     string
+	view      *artifacts.View
+	scope     string
+	scenes    map[string]scenario
+	base      string
 	Checkout  checkout
 	Stale     bool
 	Record    *api.Detail
@@ -52,11 +57,11 @@ var prompts = map[string]string{
 		"Write a self-contained specification for the implementer. Include the agreed outcome, rationale, decisions, constraints, relevant code, edge cases and how to verify the result. " +
 		"Under a PR card the thread is about that PR. Your final answer is posted in the thread.\n\n" + issueStyle,
 	"implementer": "You are the implementer for one work item. Build it, check your work, commit with `harness commit`, " +
-		"and mark it done with `harness done`: review is requested once CI passes on it, and if CI fails you are woken to fix it. " +
+		"and mark it done with `harness done`. If CI fails you are woken to fix it. " +
 		"Git is read-only: use the harness commands to write. If main changed under you, `harness sync` merges it in. " +
 		"On a question or discussion, answer directly without making changes. Your final answer to a comment or review is posted on the issue or PR where it came from. " +
 		"End with that answer for discussion. For implementation, use done, escalate or ask for input with harness comment. " +
-		"You can read this item's issue, PR and originating thread with harness read.\n\n" + prStyle,
+		"You can read this item's issue and PR with harness read.\n\n" + prStyle,
 	"discovery": "You are the discovery bot. Read the code, its recent history and the closed items, and open an item with `harness open` " +
 		"for the best idea you can find, until the free slots are full. Search the past items first: " +
 		"never propose again one that was turned down or already done.\n\n" + issueStyle,
@@ -71,7 +76,8 @@ const (
 		"a checklist (`- [ ] …`) of what review will check. The harness adds where it came from."
 	prStyle = "The summary you give `harness done` is the pull request's description, in markdown, and the card in #pull-requests shows it whole, so keep it short: " +
 		"a few sentences on what changes for someone using it, in their terms, not how the code changed, which the diff shows; " +
-		"then, when there is something to see, the one video you recorded: its path, alone on its line. " +
+		"Run harness test for local checks. Use --visible yes for changes a person can see, --visible no otherwise. " +
+		"For visible changes, end the turn after done. On the CI wake, use harness evidence with the named spans from the prompt. Harness publishes the montage. " +
 		"What a reviewer must know besides, such as a risk or something not done, goes in a comment on the item. " +
 		"The harness adds the line that closes the issue."
 	commentStyle = "Write markdown. Comment only to ask, to answer, or to say why you changed course, in a few sentences, " +
@@ -362,23 +368,34 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if err := os.Mkdir(output, 0o700); err != nil {
 		return err
 	}
+	if err := s.prepareFiles(ctx, sess, dir); err != nil {
+		return err
+	}
+	defer sess.view.Close()
 	prompt, cjson, err := s.turnPrompt(ctx, sess, cont)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o644); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "prompt"), 0755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "context.json"), cjson, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "prompt", "prompt.md"), []byte(prompt), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "prompt", "context.json"), cjson, 0o644); err != nil {
 		return err
 	}
 	mounts := []workspace.Mount{
 		{Host: state, Container: agent.State},
 		{Host: output, Container: agent.Output},
 		{Host: clone, Container: "/work"},
+		{Host: filepath.Join(dir, "files"), Container: strings.TrimSuffix(mountPath, "/"), ReadOnly: true},
 		{Host: filepath.Join(clone, ".git"), Container: "/work/.git", ReadOnly: true},
 		{Host: filepath.Join(s.host.Storage, "agents"), Container: "/agents", ReadOnly: true},
-		{Host: dir, Container: "/session", ReadOnly: true},
+		{Host: filepath.Join(dir, "prompt"), Container: "/session", ReadOnly: true},
+	}
+	if err := s.scratch(sess, &mounts); err != nil {
+		return err
 	}
 	// The image's VOLUMEs are its caches: each is a folder on the host,
 	// shared by every container, so a wake doesn't download or build again.
@@ -656,7 +673,7 @@ func (s *Server) State() api.State {
 			}
 		case it.Failed != "":
 			row.Band, row.Failed, row.Now = "waiting", true, "on you: the implementer "+it.Failed
-		case it.Done && it.CI == "pending":
+		case (it.Done || it.EvidenceFor != "") && it.CI == "pending":
 			row.Band, row.Now = "waiting", "on CI: checks running"
 		case it.Done:
 			row.Band, row.Now = "waiting", "on you: review requested"

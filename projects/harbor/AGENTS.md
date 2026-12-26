@@ -8,7 +8,7 @@
 
 # COMMANDS
 
-- `harness <verb>` in these docs and in Harbor's messages (`harness run`, `harness test`, `harness build`, `harness cli`) is the desktop framework's verb. As a bot, run it as a harness tool: `harness tool test`, `harness tool cli`, and so on. On your own computer, run it from `projects/harbor` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
+- `harness <verb>` in these docs and in Harbor's messages (`harness run`, `harness test`, `harness build`, `harness cli`) is the desktop framework's verb. As a bot, run it as `harness test` for local checks, `harness tool cli`, and so on. On your own computer, run it from `projects/harbor` as `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`, as `project.yaml` does
 
 # BENCHMARKS
 
@@ -18,8 +18,8 @@
 
 # TESTS
 
-- `harness test` is everything: lint, then unit tests, then e2e tests. It takes minutes; run it once before you are done, not to find things out
-- while you work, run only what covers your change: `harness test -unit -run <regexp>` (Go test names and vitest test names), or `harness test <path>...` (a `.test.ts` file, or a folder of Go tests). These pass `-short`, which skips `TestABenchmarkTrial`
+- `harness test` runs the local checks. CI runs the full suite including E2E.
+- while you work, run only what covers your change: `go test` for affected Go packages or `harness test` for the project
 - the unit tests are go test, as a server build, and vitest, in jsdom. the desktop framework generates their configuration into `.desktop/`, so there is no vitest config in the repository to read
 - in a frontend test, there are no Node types, so `import "node:fs"` fails lint. Read a `.vue` or `.ts` file's text with `import.meta.glob(..., { query: "?raw", import: "default", eager: true })`, as `tokens.test.ts` does; `?raw` gives an empty string for a `.css` file
 - a change a person can see in the app is recorded as evidence, as `framework/AGENTS.md` says under Evidence
@@ -27,4 +27,4 @@
 # RELEASES
 
 - every change reaches `main` through a squash-merged pull request whose title is a conventional commit (`feat:`, `fix:`, `docs:`, `chore:`…, with `!` for a breaking change)
-- CI (the monorepo's `.github/workflows/ci.yml`) runs `harness test` for each project on every push to a pull request and to main, and the harness's merge gate waits for it. There are no releases yet
+- CI (the monorepo's `.github/workflows/ci.yml`) runs `test.ci` for each project on every push to a pull request and to main, and the harness's merge gate waits for it. There are no releases yet
