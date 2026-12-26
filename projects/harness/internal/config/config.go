@@ -19,7 +19,7 @@ import (
 // Host is harness.yaml, read from the folder harness start runs in. Only
 // whoever runs the host can change it. Secrets are commands, never values.
 //
-// Messaging, issues, Git, CI and the environment image can be configured separately.
+// Messaging, issues, Git, CI, artifacts and the environment image can be configured separately.
 type Host struct {
 	// Repo is the one monorepo this server works on: owner/name on GitHub,
 	// or its name on the built-in platform, where it is you/<name>.

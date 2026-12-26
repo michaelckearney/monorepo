@@ -279,8 +279,9 @@ change can affect shared tooling. They also run the affected project tests.
 The artifact platform defaults to the CI platform. Built-in storage keeps
 private blobs on the host. GitHub uses the private package
 `ghcr.io/<owner>/<repo>-artifacts`, separate from the build image. Keep
-that package private and give the repository's Actions workflow write
-access. The host uses `artifact_github_token` or `owner_github_token`
+that package private, disable inherited access from a public repository
+and give the repository's Actions workflow write access. Before uploading
+bytes, the adapter rejects a package that grants anonymous pull access. The host uses `artifact_github_token` or `owner_github_token`
 with GitHub Packages read and write permissions. Only platform adapters
 hold credentials. The host database tracks source links and conversation
 grants, and the store identifies bytes by SHA-256.

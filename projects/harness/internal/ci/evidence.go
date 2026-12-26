@@ -3,12 +3,15 @@ package ci
 import (
 	"context"
 	"fmt"
+	"golang.org/x/sync/errgroup"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/artifacts"
@@ -78,6 +81,9 @@ func Upload(ctx context.Context, store platform.Artifacts, root, sha, run, proje
 		return nil
 	}
 	var files []platform.Artifact
+	var mu sync.Mutex
+	group, uploadCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
 	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -97,20 +103,29 @@ func Upload(ctx context.Context, store platform.Artifacts, root, sha, run, proje
 			return fmt.Errorf("invalid scenario file %s", rel)
 		}
 		name := "ci/" + project + "/" + sha + "/" + strings.Replace(run, "-attempt-", "/attempt-", 1) + "/" + filepath.ToSlash(rel)
-		f, err := os.Open(file)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		item, err := store.Put(ctx, name, f)
-		if err != nil {
-			return err
-		}
-		files = append(files, item)
+		group.Go(func() error {
+			f, err := os.Open(file)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			item, err := store.Put(uploadCtx, name, f)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			files = append(files, item)
+			mu.Unlock()
+			return nil
+		})
 		return nil
 	})
+	if uploadErr := group.Wait(); uploadErr != nil {
+		return uploadErr
+	}
 	if err != nil || len(files) == 0 {
 		return err
 	}
+	slices.SortFunc(files, func(a, b platform.Artifact) int { return strings.Compare(a.Path, b.Path) })
 	return store.PublishRun(ctx, sha, run, project, files)
 }

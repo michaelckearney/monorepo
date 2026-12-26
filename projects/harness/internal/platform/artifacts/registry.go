@@ -7,7 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/opencontainers/go-digest"
@@ -21,8 +25,9 @@ import (
 // Keep private evidence in a package separate from the public environment
 // image. The agent never gets a registry credential or an unrestricted URL.
 type Registry struct {
-	repo   *remote.Repository
-	source string
+	repo    *remote.Repository
+	mu      sync.Mutex
+	checked time.Time
 }
 
 func GitHub(repo string, secret platform.Secret) (*Registry, error) {
@@ -38,7 +43,7 @@ func GitHub(repo string, secret platform.Secret) (*Registry, error) {
 		tok, err := secret("artifact_github_token")
 		return auth.Credential{Username: strings.Split(name, "/")[0], Password: tok}, err
 	}}
-	return &Registry{r, "https://github.com/" + repo}, nil
+	return &Registry{repo: r}, nil
 }
 
 func layer(f File) oci.Descriptor {
@@ -81,8 +86,7 @@ func (r *Registry) publish(ctx context.Context, tag string, files []File) error 
 	if err := r.repo.Push(ctx, cfg, strings.NewReader("{}")); err != nil && !errors.Is(err, errdef.ErrAlreadyExists) {
 		return err
 	}
-	m := oci.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: oci.MediaTypeImageManifest, Config: cfg,
-		Annotations: map[string]string{oci.AnnotationSource: r.source}}
+	m := oci.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: oci.MediaTypeImageManifest, Config: cfg}
 	for _, f := range files {
 		m.Layers = append(m.Layers, layer(f))
 	}
@@ -93,9 +97,43 @@ func (r *Registry) publish(ctx context.Context, tag string, files []File) error 
 	return r.repo.PushReference(ctx, oci.Descriptor{MediaType: m.MediaType, Size: int64(len(raw)), Digest: digest.FromBytes(raw)}, bytes.NewReader(raw), tag)
 }
 
+// GHCR can inherit a public repository's visibility. Check anonymous
+// access before sending bytes, even when authenticating would succeed.
+func (r *Registry) checkPrivate(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if time.Since(r.checked) < time.Minute {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	query := url.Values{"service": {"ghcr.io"}, "scope": {"repository:" + r.repo.Reference.Repository + ":pull"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ghcr.io/token?"+query.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		r.checked = time.Now()
+		return nil
+	case http.StatusOK:
+		return fmt.Errorf("refusing to upload to public package %s", r.repo.Reference.Repository)
+	default:
+		return fmt.Errorf("checking package visibility: %s", resp.Status)
+	}
+}
+
 // Standalone files need a manifest too, so registry garbage collection
 // cannot discard a private attachment before its first read.
 func (r *Registry) Put(ctx context.Context, name string, src io.ReadSeeker) (File, error) {
+	if err := r.checkPrivate(ctx); err != nil {
+		return File{}, err
+	}
 	f, err := r.pushBlob(ctx, name, src)
 	if err != nil {
 		return f, err
@@ -107,6 +145,9 @@ func (r *Registry) Put(ctx context.Context, name string, src io.ReadSeeker) (Fil
 }
 
 func (r *Registry) PublishRun(ctx context.Context, commit, run, project string, files []File) error {
+	if err := r.checkPrivate(ctx); err != nil {
+		return err
+	}
 	key, err := catalog(commit, project)
 	if err != nil {
 		return err
