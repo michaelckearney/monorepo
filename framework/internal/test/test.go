@@ -106,6 +106,9 @@ func Run(ctx context.Context, dir string, ph Phases) error {
 		t.phases = ph
 	}
 	all := ph.all()
+	if os.Getenv("HARNESS_TOKEN") != "" && (all || ph.E2E) {
+		return steps.Fail("E2E runs in CI. Use harness test for local checks.")
+	}
 	phases := []phase{
 		{"lint", all || ph.Lint, (*tester).lint},
 		{"unit", all || ph.Unit, (*tester).unit},
@@ -686,6 +689,9 @@ func (t *tester) e2eMode(ctx context.Context, mode project.Mode, browsers []stri
 		appstate.EnvE2EResults+"="+t.paths.TestResultsDir,
 		appstate.EnvE2EGallery+"="+gallery,
 	)
+	if dir := os.Getenv("HARNESS_EVIDENCE"); dir != "" {
+		env = append(env, "HARNESS_E2E_CAPTURE="+filepath.Join(dir, mode.Mode))
+	}
 	// -count=1: go test would otherwise reuse a passing result from an
 	// earlier run, against an earlier build of the app.
 	args := []string{"-count=1"}

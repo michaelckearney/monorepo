@@ -16,9 +16,10 @@ run:
   modes: [prod, dev]
   command: sh ../../framework/preview.sh
 test:
+  local: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -lint -unit
   # Dev tests don't clear the prod gallery. Require a new screenshot
   # even if the story skips because Docker is unavailable.
-  command: |
+  ci: |
     set -e
     shot=.desktop/gallery/prod/TestAskToReviewReadyPR.png
     rm -f "$shot"

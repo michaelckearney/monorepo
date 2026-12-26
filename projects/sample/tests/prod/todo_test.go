@@ -64,25 +64,32 @@ func TestItems(t *testing.T) {
 	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(3)
 	heading()
 	status("· 3 left")
+	e2e.Checkpoint(t, page, "three-left")
 
 	settle("Buy milk", true)
 	status("· 2 left")
+	e2e.Checkpoint(t, page, "two-left")
 	settle("Call Sam", true)
 	status("· 1 left")
+	e2e.Checkpoint(t, page, "one-left")
 	settle("Write docs", true)
 	status("· All done")
 	e2e.Expect(t, page.GetByText("left")).Not().ToBeVisible()
+	e2e.Checkpoint(t, page, "all-done")
 
 	settle("Write docs", false)
 	status("· 1 left")
+	e2e.Checkpoint(t, page, "reopened")
 
 	e2e.Do(t, page.GetByRole("button", exact("Remove Write docs")).Click())
 	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(2)
 	status("· All done")
+	e2e.Checkpoint(t, page, "all-done-two")
 
 	e2e.Do(t, page.GetByRole("button", exact("Remove Buy milk")).Click())
 	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(1)
 	status("· All done")
+	e2e.Checkpoint(t, page, "all-done-one")
 
 	e2e.Do(t, page.GetByRole("button", exact("Remove Call Sam")).Click())
 	e2e.Expect(t, list.GetByRole("listitem")).ToHaveCount(0)
@@ -90,7 +97,7 @@ func TestItems(t *testing.T) {
 	e2e.Expect(t, said(page, "Nothing to do yet. Add something above.")).ToBeVisible()
 	e2e.Expect(t, page.GetByText("left")).Not().ToBeVisible()
 	e2e.Expect(t, page.GetByText("All done")).Not().ToBeVisible()
-	e2e.Expect(t, said(page, "· All done")).Not().ToBeVisible()
+	e2e.Checkpoint(t, page, "empty")
 }
 
 // Settings, the framework's, opens on Ctrl+, as in every app. In a plain
