@@ -1,7 +1,7 @@
 // Command harness is the harness's client and CI tool. Inside a session's
 // container it is the client bots call, with only their own bot's
 // commands. In CI, harness ci runs the pipeline's steps. The server itself,
-// harness start, is the desktop app's binary: the runtime (see backend).
+// harness serve, is the desktop app's binary: the runtime (see backend).
 package main
 
 import (

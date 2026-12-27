@@ -10,22 +10,19 @@ import (
 func TestNext(t *testing.T) {
 	for _, c := range []struct {
 		last, name string
-		repoMajor  int
 		titles     []string
 		want       string
 	}{
-		{"", "harbor", -1, []string{"feat: x"}, "v0.1.0"},
-		{"harbor/v0.2.15", "harbor", -1, []string{"fix(harbor): y (#3)", "docs: z (#4)"}, "v0.2.16"},
-		{"harbor/v0.2.15", "harbor", -1, []string{"fix: y (#3)", "feat(harbor): x (#5)"}, "v0.3.0"},
-		{"harbor/v0.2.15", "harbor", -1, []string{"feat!: x (#5)", "fix: y"}, "v1.0.0"},
-		{"", "harness", 1, []string{"fix: y"}, "v1.0.0"},
-		{"harness/v1.4.0", "harness", 1, []string{"feat(harness): x (#9)"}, "v1.5.0"},
-		{"harness/v1.4.0", "harness", 1, []string{"chore: y"}, "v1.4.1"},
-		{"harness/v1.4.0", "harness", 1, []string{"feat!: x"}, "v1.5.0"},
-		{"harness/v1.4.0", "harness", 2, []string{"feat!: x"}, "v2.0.0"},
+		{"", "harbor", []string{"feat: x"}, "v0.1.0"},
+		{"harbor/v0.2.15", "harbor", []string{"fix(harbor): y (#3)", "docs: z (#4)"}, "v0.2.16"},
+		{"harbor/v0.2.15", "harbor", []string{"fix: y (#3)", "feat(harbor): x (#5)"}, "v0.3.0"},
+		{"harbor/v0.2.15", "harbor", []string{"feat!: x (#5)", "fix: y"}, "v1.0.0"},
+		{"harness/v1.4.0", "harness", []string{"feat(harness): x (#9)"}, "v1.5.0"},
+		{"harness/v1.4.0", "harness", []string{"chore: y"}, "v1.4.1"},
+		{"harness/v1.4.0", "harness", []string{"feat!: x"}, "v2.0.0"},
 	} {
-		if got := next(c.last, c.name, c.repoMajor, bump(c.titles)); got != c.want {
-			t.Errorf("next(%q, %d, %q) = %s, want %s", c.last, c.repoMajor, c.titles, got, c.want)
+		if got := next(c.last, c.name, bump(c.titles)); got != c.want {
+			t.Errorf("next(%q, %q) = %s, want %s", c.last, c.titles, got, c.want)
 		}
 	}
 }
@@ -77,7 +74,7 @@ func TestReadAssetsUsesPublishedNames(t *testing.T) {
 	}
 }
 
-func TestConfiguredMajorRequiresReleaseEvenWithNoProjectDiff(t *testing.T) {
+func TestRepositoryFormatDoesNotTriggerServerRelease(t *testing.T) {
 	root := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "--quiet"},
@@ -89,10 +86,16 @@ func TestConfiguredMajorRequiresReleaseEvenWithNoProjectDiff(t *testing.T) {
 		}
 	}
 	paths := []string{"projects/harness", "framework"}
-	if !releaseCurrent(root, "harness/v1.4.0", "HEAD", "harness", 1, paths) {
-		t.Fatal("the same major and no changes should skip a release")
+	if err := os.WriteFile(filepath.Join(root, "repo.yaml"), []byte("version: 2"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if releaseCurrent(root, "harness/v1.4.0", "HEAD", "harness", 2, paths) {
-		t.Fatal("the newly configured major needs a release")
+	if _, err := git(root, "add", "repo.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "feat!: repository format"); err != nil {
+		t.Fatal(err)
+	}
+	if !releaseCurrent(root, "harness/v1.4.0", "HEAD", paths) {
+		t.Fatal("a repository format change triggered a server release")
 	}
 }

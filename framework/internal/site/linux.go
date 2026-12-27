@@ -47,6 +47,7 @@ curl -qfsSL --proto '=https' "$url" -o "$tmp"
 actual=$(sha256sum < "$tmp")
 [ "$actual" = "$hash  -" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
 chmod 755 "$tmp"
-mv -fT "$tmp" "$dir/%s"
-)`, cases.String(), slug, slug)
+[ ! -d "$dir/%s" ] || { echo "Installation path is a directory" >&2; exit 1; }
+mv -f "$tmp" "$dir/%s"
+)`, cases.String(), slug, slug, slug)
 }

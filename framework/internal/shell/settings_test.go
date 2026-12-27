@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"net"
 	"os"
 	"path/filepath"
@@ -141,6 +142,7 @@ func TestThisComputersServerKeepsItsPort(t *testing.T) {
 }
 
 func TestMenuHasSettingsAndRestartsToUpdateQuietly(t *testing.T) {
+	application.New(application.Options{Name: "Harbor"})
 	var did []string
 	m, restart := menu("Harbor", []Submenu{{Title: "Notes", Items: []MenuItem{{Label: "New note", Event: "new-note"}}}}, menuActions{
 		event:    func(e string) { did = append(did, e) },

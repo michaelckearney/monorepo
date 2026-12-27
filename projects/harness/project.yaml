@@ -25,22 +25,9 @@ test:
     rm -f "$shot"
     HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
     test -s "$shot" || { echo "Missing product page screenshot $shot" >&2; exit 1; }
-# A release is the launcher (harness-launcher) and the runtime
-# (harness-runtime), for each host the harness runs on, and the desktop
-# app (harness-desktop), which harness build packs and reports for the
-# release, with its dev build's. The runtime is the desktop app's binary:
-# on Linux the app itself, on macOS the one inside the app. CI releases it when it changes, as the next minor version under
-# repo.yaml's version; the launcher on a host runs the newest one.
+# The framework publishes desktop, launcher and runtime assets together.
 build:
-  command: |
-    set -e
-    set --
-    for p in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-      asset="dist/harness-launcher-$p"
-      GOOS=${p%-*} GOARCH=${p#*-} CGO_ENABLED=0 go build -trimpath -o "$asset" ./launcher
-      set -- "$@" -asset "$asset"
-    done
-    HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets "$@"
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets
 framework:
   icon: icon.svg
   name: Harness

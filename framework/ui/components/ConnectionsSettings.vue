@@ -64,7 +64,10 @@ async function add() {
     </div>
 
     <section v-if="desktop" aria-label="Servers" class="grid gap-2">
-      <h3 class="font-medium">Servers</h3>
+      <div class="flex items-center justify-between">
+        <h3 class="font-medium">Servers</h3>
+        <Button variant="outline" size="sm" :disabled="busy" @click="ask({ op: 'manage' })">Manage servers</Button>
+      </div>
       <ul class="flex flex-col">
         <li v-for="s in servers" :key="s.id" class="flex h-row items-center gap-3">
           <ServerIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

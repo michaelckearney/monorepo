@@ -1,9 +1,8 @@
 # harness
 
 ```
-launcher/            the harness command on a host: runs the newest runtime
-backend/, frontend/  the desktop app, whose binary is the runtime: harness
-                     start serves the harness and the app together
+backend/, frontend/  the desktop app and headless server, run with harness serve
+internal/integrations/  agent and platform definitions, including settings
 cli/                 the bots' client in containers, and harness ci
 internal/server/     control plane, command API, provider proxy, webhooks,
                      merge gate, and its tables (database/)
@@ -24,7 +23,7 @@ HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode=dev
 ```
 
 The app starts the fixture, which runs this harness on the built-in
-platform, in the app's own process, as `harness start` would, with a
+platform, in the app's own process, as `harness serve` would, with a
 sample repo, a fake model provider and a mock agent. Its page, open from the
 app's header, plays the story, chapter by chapter, one step per **Next**,
 beside the world log of what you did and what the bots asked the provider.
@@ -62,9 +61,8 @@ for the repository: start a new one, or bring one in from a folder or an
 address git clones from, such as a GitHub URL, with every branch and tag.
 It asks for Docker, which sessions and CI run in, and for a Claude sign-in
 (what `claude setup-token` prints) only once a bot needs them. Settings ▸
-Connections adds a harness on a server, such as the Spark, by its address: for
-the Spark its name on the tailnet, where Tailscale serves the harness (the
-dgx-spark repo's `harness` role sets that up). Connections, the Servers… menu item, and the page for a server that
+Connections adds a server by address or opens Manage servers to install it over SSH.
+Connections, the Servers… menu item, and the page for a server that
 can't be reached switch between them, and the window's title names the
 server shown; switching to a server stops the harness on this computer, and keeps
 its data.
@@ -151,31 +149,18 @@ the desktop framework's `build`, `cli` and `modes`. The separate
 
 ## Running it for real
 
-`harness start` runs the harness for one monorepo, from a folder with a
-`harness.yaml`. The Spark runs it for michaelckearney/monorepo, on GitHub
-and Discord; the dgx-spark repo's `harness` role installs the launcher and
-sets it up.
+The desktop app manages a server from Settings ▸ Connections ▸ Manage
+servers. Set up over SSH needs a known SSH host, a Linux user with systemd
+lingering, Git, Docker and access to the release store. The launcher runs
+as desktop-harness.service under the user. It checks for patches and minor
+releases every five minutes and drains sessions before switching. Choose
+a new major version in the desktop app. An early failure rolls back to
+the last good runtime.
 
-```
-merge to main that changes projects/harness or framework
-   └─► CI: tests ─► release harness/v2.x.y: launcher and runtime, per platform
-
-harness start (the launcher, on the host)
-   ├─ reads version: 2 from repo.yaml on main
-   ├─ downloads the newest harness/v2.* runtime, checks its SHA-256, runs it
-   ├─ every 5 minutes: a newer release? download it, tell the runtime to start
-   │  no new session, and switch once the running ones end
-   └─ a runtime that exits within 3 minutes is marked bad: back to the last good one
-```
-
-The runtimes are in `~/.harness/server/runtimes`, with `good` (the last that
-stayed up) and `bad`. A bad release is fixed by reverting it on main; CI
-releases the revert as the next version. A breaking change bumps
-`version:` in repo.yaml in the same PR, and begins a new major release series.
-
-A harness keeps everything in the folder its `harness.yaml` is in. For
-`harness start`, on a server, that is `~/.harness/server`; for the app's
-harness on This computer, `~/.harness/data/<mode>/harness`. What it can't
+The managed server keeps its data under `~/.harness/managed/data`, with
+private credential files in `secrets/`. The desktop writes `harness.yaml`
+with references to these files. A stand-alone `harness serve` uses
+`~/.harness/server`. For the app's harness on This computer, `~/.harness/data/<mode>/harness`. What it can't
 get back from the platforms (items, the queue, the audit log and each
 session's record) is in tables of the app's database, `database/` here:
 `app.db` beside `harness.yaml` on a server, and in the app's data folder on
@@ -183,9 +168,10 @@ This computer. A `state.db` from before is copied in once, the first time,
 and renamed `state.db.imported`. The app's pages are live: the harness
 tells them when anything they show changes, so they never ask again. Everything the
 harness writes sits under `~/.harness`, beside the framework tool's cache in
-`~/.harness/desktop`. The Spark's `~/.harness/server/harness.yaml`:
+`~/.harness/desktop`. Example host configuration:
 
 ```yaml
+version: 1
 repo: michaelckearney/monorepo
 messaging:
   platform: discord
@@ -195,15 +181,27 @@ git:    { platform: github }
 agents:
   # opencode runs on the Spark's own model server.
   opencode: { api: http://127.0.0.1:8000/v1, model: nvidia/Qwen3.8-Flash-Next-FP4-Local }
-secrets:                          # commands, run each time a secret is needed
-  github_app_id: cat "$CREDENTIALS_DIRECTORY/github_app_id"
-  github_app_private_key: cat "$CREDENTIALS_DIRECTORY/github_app_private_key"
-  discord_bot_token: cat "$CREDENTIALS_DIRECTORY/discord_bot_token"
-  claude_code_oauth_token: cat "$CREDENTIALS_DIRECTORY/claude_code_oauth_token"
-  codex_auth: cat "$CREDENTIALS_DIRECTORY/codex_auth"
-  owner_github_token: cat "$CREDENTIALS_DIRECTORY/github"   # Approve, and attachments
+secrets:
+  github_app_id: file:github_app_id
+  github_app_private_key: file:github_app_private_key
+  discord_bot_token: file:discord_bot_token
+  claude_code_oauth_token: file:claude_code_oauth_token
+  codex_auth: file:codex_auth
+  owner_github_token: file:owner_github_token
 port: 7420
 ```
+
+The host format and repository format have independent versions. The
+TypeScript modules in `internal/config` select their rules and project
+layout. The integration catalog supplies the settings and capabilities
+for each platform and the launch plan for each agent.
+
+For a fresh deployment with live work, supply a private JSON handoff file
+during setup. It has `Main` (the last observed commit), `Items` (open items),
+`Tasks` (queued tasks) and `Seq` (the previous sequence number).
+Export only after draining and stopping the old service. The new server
+imports the handoff once, reconciles tracked PRs and processes changes to
+main. Keep the old database separately for history.
 
 The host can choose its issue tracker and CI separately from Git. For
 example, with Git on GitHub, set `issues: { platform: builtin }` and
@@ -389,7 +387,6 @@ CI tests only the projects a PR changes, when it changes only projects;
 any other change, and every push to main, tests them all. On main, each
 project that changed is released, versioned by the titles of the PRs that
 changed it: `fix:` and the rest a patch, `feat:` a minor, and a `!` a
-major. The harness's major is `version:` in repo.yaml, so a `!` in a
-harness PR is a minor until repo.yaml's version moves.
+major. The repository format in repo.yaml is independent of releases.
 
 What it can't do yet is in [BACKLOG.md](BACKLOG.md).
