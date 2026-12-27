@@ -293,10 +293,27 @@ paths under `/work/.harness/files/`. A thread sees
 `discord/thread-8/message-42/completed-list.png`. Sharing it on issue
 171 gives the implementer `issues/171/description/completed-list.png`
 pointing to the same bytes. Comments and PR descriptions have their own
-paths. Linux hosts with FUSE serve directory listings and sizes from
-metadata. The first read fills a verified cache outside the checkout.
-Hosts without FUSE materialize the same read-only tree before the turn.
-The view is rebuilt from the conversation's grants on resume.
+paths. The view is rebuilt from the conversation's grants on resume.
+
+On Linux with Docker and `/dev/fuse`, Harness starts a mount helper for
+the turn. It runs the installed Harness client in a pinned Ubuntu image
+with no network, a read-only root and only the session's artifact staging
+directory shared with the host. Only this helper gets `/dev/fuse`,
+`SYS_ADMIN` and an AppArmor exception for the mount. It passes the FUSE
+descriptor to Harness over a Unix socket. The server keeps the registry
+credentials and cache. The agent runs as the usual user with a read-only
+bind of the files alone.
+
+Docker needs shared mount propagation on the filesystem containing the
+server's storage. Harness checks the bind in a separate unprivileged
+container before starting the agent. Listings and sizes use metadata.
+The first read verifies the bytes and fills the cache outside the
+checkout. Closing the socket ends the helper and detaches the mount.
+On restart Harness stops leftover containers and detaches abandoned
+mounts. If mounting or the bind check fails, Harness cleans up and
+materializes the same tree before the turn, as it does on hosts without
+Docker FUSE support. No changes to `/etc/fuse.conf` or Docker's daemon
+configuration are required.
 
 `harness test` runs `test.local` and writes a log under
 `projects/<project>/.desktop/evidence/run-<time>/`. This writable
