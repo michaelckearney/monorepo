@@ -336,7 +336,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		return err
 	}
 	dir := filepath.Join(s.host.Storage, "sessions", sess.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
@@ -371,7 +371,11 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 	if err := s.prepareFiles(ctx, sess, dir); err != nil {
 		return err
 	}
-	defer sess.view.Close()
+	defer func() {
+		if err := sess.view.Close(); err != nil {
+			log.Printf("harness: %s: closing artifact mount: %v", sess.ID, err)
+		}
+	}()
 	prompt, cjson, err := s.turnPrompt(ctx, sess, cont)
 	if err != nil {
 		return err
@@ -389,7 +393,7 @@ func (s *Server) session(ctx context.Context, sess *Session, out io.Writer) erro
 		{Host: state, Container: agent.State},
 		{Host: output, Container: agent.Output},
 		{Host: clone, Container: "/work"},
-		{Host: filepath.Join(dir, "files"), Container: strings.TrimSuffix(mountPath, "/"), ReadOnly: true},
+		{Host: sess.view.Dir(), Container: strings.TrimSuffix(mountPath, "/"), ReadOnly: true},
 		{Host: filepath.Join(clone, ".git"), Container: "/work/.git", ReadOnly: true},
 		{Host: filepath.Join(s.host.Storage, "agents"), Container: "/agents", ReadOnly: true},
 		{Host: filepath.Join(dir, "prompt"), Container: "/session", ReadOnly: true},

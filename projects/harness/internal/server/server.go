@@ -138,6 +138,9 @@ func newServer(ctx context.Context, dir string, db *sql.DB, opts Options) (_ *Se
 	s.db = &store{db: db, changed: s.changed, notify: s.notify}
 	// A harness that was killed leaves its containers and clones behind.
 	s.rt.StopAll(s.label)
+	if err := artifacts.Recover(ctx, s.rt, s.label, filepath.Join(h.Storage, "sessions")); err != nil {
+		return nil, err
+	}
 	os.RemoveAll(filepath.Join(h.Storage, "clones"))
 	os.MkdirAll(filepath.Join(h.Storage, "clones"), 0o755)
 	s.recover()
