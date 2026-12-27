@@ -7,7 +7,33 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
+
+func TestEagerViewWithoutDocker(t *testing.T) {
+	ctx := t.Context()
+	store := Disk{Root: t.TempDir()}
+	file, err := store.Put(ctx, "issues/171/description/shot.png", strings.NewReader("picture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := NewView(store, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Mount(ctx, workspace.Runtime{Bin: "podman"}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	if err := view.Add(ctx, file); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(view.Dir(), file.Path))
+	if err != nil || string(data) != "picture" {
+		t.Fatal(string(data), err)
+	}
+}
 
 func TestPrivateSnapshotAndVerifiedCache(t *testing.T) {
 	ctx := context.Background()

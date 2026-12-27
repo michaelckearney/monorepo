@@ -21,11 +21,12 @@ func (s *Server) prepareFiles(ctx context.Context, sess *Session, dir string) er
 	if t.Item != nil || t.Thread != nil {
 		sess.scope = t.conversationKey(s)
 	}
-	v, err := artifacts.NewView(s.artifacts, filepath.Join(s.host.Storage, "caches", "artifacts"), filepath.Join(dir, "files"))
+	v, err := artifacts.NewView(s.artifacts, filepath.Join(s.host.Storage, "caches", "artifacts"), dir)
 	if err != nil {
 		return err
 	}
-	if err := v.Mount(); err != nil {
+	client := filepath.Join(s.host.Storage, "agents", "harness", "harness")
+	if err := v.Mount(ctx, s.rt, s.label, client); err != nil {
 		return err
 	}
 	ready := false

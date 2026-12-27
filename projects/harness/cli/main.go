@@ -13,11 +13,15 @@ import (
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/ci"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/client"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/artifacts"
 )
 
 func main() {
 	if tok := os.Getenv("HARNESS_TOKEN"); tok != "" {
 		os.Exit(client.Run(os.Getenv("HARNESS_URL"), tok, os.Args[1:]))
+	}
+	if code, ok := artifacts.MountCommand(os.Args[1:]); ok {
+		os.Exit(code)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "ci" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
