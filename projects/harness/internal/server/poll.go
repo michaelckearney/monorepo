@@ -98,12 +98,18 @@ func (s *Server) pollCI(ctx context.Context) {
 	}
 	s.mu.Lock()
 	waiting := slices.DeleteFunc(slices.Clone(s.items), func(it *Item) bool {
-		return it.State != "open" || (it.CI != "" && it.CI != "pending")
+		return it.State != "open" || (it.CI != "" && it.CI != "pending" && it.EvidenceFor == "")
 	})
 	s.mu.Unlock()
 	for _, it := range waiting {
 		head := s.rev(ctx, "refs/heads/"+it.Branch)
 		if head == "" {
+			continue
+		}
+		s.mu.Lock()
+		current := it.CI == "success" && it.EvidenceFor == head
+		s.mu.Unlock()
+		if current {
 			continue
 		}
 		ci, err := s.ci.Status(ctx, head)

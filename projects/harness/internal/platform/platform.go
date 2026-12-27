@@ -7,6 +7,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 )
@@ -237,4 +238,20 @@ type Git interface {
 	// Poll is what people did since a time: comments, reviews, and closes.
 	// The control plane reads CI and main for itself.
 	Poll(ctx context.Context, since time.Time) ([]Event, error)
+}
+
+// Artifact is an immutable file. Path is a logical name, scoped to a
+// session by the server. Digest identifies the same bytes under every alias.
+type Artifact struct {
+	Path, Digest string
+	Size         int64
+}
+
+// Artifacts stores private bytes independently of publishing to a platform.
+// A run has one catalog per project, published only after all its blobs.
+type Artifacts interface {
+	Put(ctx context.Context, name string, src io.ReadSeeker) (Artifact, error)
+	Read(ctx context.Context, file Artifact, dst io.Writer) error
+	PublishRun(ctx context.Context, sha, run, project string, files []Artifact) error
+	Run(ctx context.Context, sha, project string) ([]Artifact, error)
 }

@@ -19,8 +19,8 @@ before any change to UI, in `ui/` or in a project's frontend.
 
 ## Commands
 
-In a project's folder, each of the framework's verbs is a harness tool:
-`harness tool test`, `harness tool record`, `harness tool build`,
+Developers can run the framework's verbs in a project folder. Agents run
+`harness test [project]` for local checks, and `harness tool build`,
 `harness tool cli` and `harness tool modes`. They take what the README says
 `harness <verb>` takes. On your own computer, run a verb as
 `HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop <verb>`,
@@ -28,11 +28,9 @@ from the project's folder.
 
 ## Tests
 
-- `harness test` here runs the framework's own Go tests, then each project's
-  whole test. It takes minutes; run it once before you are done.
-- While you work, run what covers your change: `harness test -run <regexp>`
-  here passes `-run` to `go test` on the framework's packages, or
-  `harness test -p <project> -unit` for one project.
+- CI runs the framework tests and each affected project’s full suite.
+- Run `go test` for the framework packages you change and
+  `harness test <project>` for affected projects.
 - Read the tests already there to learn what a test can use, rather than
   writing a throwaway test to find out: each run of the suite costs minutes.
 
@@ -44,57 +42,21 @@ from the project's folder.
 
 ## Evidence
 
-Record every change a person can see in an app with `harness tool record`,
-from the project's folder, before `harness done`, and check it yourself. For
-a change nobody can see, such as the backend alone or tests, record nothing
-and say so in the description. The README's `harness record` section has
-every command; each is `harness tool record` here.
+Use the existing E2E tests to exercise the change. Add
+`e2e.Checkpoint(t, page, "all-done")` after asserting a meaningful state.
+Every scenario already has `start` and `end`. CI captures the whole
+scenario, its timestamps and screenshots. Use the same checkpoint names
+on both revisions when comparing them.
 
-- `harness tool record start` builds and starts the app and lists what is on
-  screen. Act on it with the names from that list.
-- `harness tool record see "<text>"` for each thing the change should put
-  on screen, and `harness tool record shot "<what it shows>"` at each state
-  you want to check.
-- `harness tool record stop` replays the steps on a fresh app and prints the
-  path of the video, of each screenshot with its caption, and of the
-  report. If the replay stops early, the report says at which step: fix the
-  change or the steps, and record again.
-- Look at every screenshot with your read tool and check that it shows what
-  its caption says. You cannot watch the video, so the screenshots are your
-  proof. They are for you: the description has only the video.
+For a visible change, run `harness test`, commit and push with
+`harness commit`, then use `harness done --visible yes` with the title and
+summary. End the turn. When CI passes, the next turn lists the scenarios
+and checkpoints. Choose ordered spans, for example
 
-When the change fixes or changes something already there, record the Before
-first, on the app as it is, before you change anything: the steps that show
-the problem. A screenshot of it in the item, under `/work/.harness/files/`,
-shows you what to look for. After the change, record what it does now, with
-whatever steps that takes: they need not be the same. Then join the two into
-one video with `harness tool record cut <file>`, where the file lists the
-steps of each recording to show, each under a title. It plays each recording
-on the app it was recorded on, so the Before shows the old app:
-
-```yaml
-- recording: .desktop/recordings/<time of the Before>
-  steps: 1-3
-  title: "Before: the list said it twice"
-- recording: .desktop/recordings/<time of the After>
-  steps: 2-4
-  title: "After: the list says it once"
+```
+harness evidence sample/prod/TestItems:one-left..all-done   sample/prod/TestItems:all-done..reopened --shot sample/prod/TestItems:all-done
 ```
 
-A part's earlier steps run under its title, to set the app up. `cut`
-prints the video's path. For something new, with nothing before it, the
-After's video is the evidence.
-
-Put that one video in the summary you give `harness done`: its full path,
-alone on its line. `stop` and `cut` print paths from the project's folder,
-so put `/work/projects/<project>/` before them:
-
-```markdown
-The list says it once now.
-
-/work/projects/<project>/.desktop/recordings/<time>-cut/video.webm
-```
-
-The harness uploads it. Never commit a recording, and never link one by a
-URL of your own: if an upload fails, say so in a comment on the item, with
-the error.
+Use `--compare no` for a new scenario with no equivalent on the base.
+Harness cuts the existing videos and attaches the montage to the PR.
+For backend or test changes with no visible effect, use `--visible no`.

@@ -27,6 +27,7 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/artifacts"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/builtin"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/discord"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/github"
@@ -41,6 +42,8 @@ type Server struct {
 	issues       platform.Issues
 	git          platform.Git
 	ci           platform.Checks
+	artifacts    platform.Artifacts
+	artifactMu   sync.Mutex
 	sharedIssues bool
 	change       func(...string)
 	authorize    func(*http.Request) bool
@@ -135,6 +138,9 @@ func newServer(ctx context.Context, dir string, db *sql.DB, opts Options) (_ *Se
 	s.db = &store{db: db, changed: s.changed, notify: s.notify}
 	// A harness that was killed leaves its containers and clones behind.
 	s.rt.StopAll(s.label)
+	if err := artifacts.Recover(ctx, s.rt, s.label, filepath.Join(h.Storage, "sessions")); err != nil {
+		return nil, err
+	}
 	os.RemoveAll(filepath.Join(h.Storage, "clones"))
 	os.MkdirAll(filepath.Join(h.Storage, "clones"), 0o755)
 	s.recover()
@@ -158,6 +164,21 @@ func (s *Server) configurePlatforms() error {
 		}
 		if h.Git.Platform == config.Builtin && !s.builtin.Ready() {
 			return ErrNoRepo
+		}
+	}
+	s.artifacts = artifacts.Disk{Root: filepath.Join(h.Storage, "artifacts")}
+	if h.Artifacts.Platform == "github" {
+		repo := h.CI.Repo
+		if repo == "" {
+			repo = h.Repo
+		}
+		secret := s.secret
+		if h.Secrets["artifact_github_token"] == "" {
+			secret = func(string) (string, error) { return s.secret("owner_github_token") }
+		}
+		s.artifacts, err = artifacts.GitHub(repo, secret)
+		if err != nil {
+			return err
 		}
 	}
 	switch h.Messaging.Platform {
@@ -206,6 +227,7 @@ func (s *Server) configurePlatforms() error {
 			source = s.mirrorDir()
 		}
 		s.builtin.ConfigureCI(source, h.Image, h.CI.Platform == config.Builtin)
+		s.builtin.SetArtifacts(s.artifacts)
 		s.builtin.OnChange(func() { s.notify(builtin.Key) })
 	}
 	return nil

@@ -146,8 +146,8 @@ check its final answer, native resume and transfer between agents.
 
 A bot runs a project's harness tools, the scripts in its `harness/tools/`,
 with `harness tool <name>`. In this monorepo, each app project's tools are
-the desktop framework's verbs: `test`, `record`, `build`, `cli` and
-`modes`.
+the desktop framework's `build`, `cli` and `modes`. The separate
+`harness test [project]` command runs only the project's `test.local`.
 
 ## Running it for real
 
@@ -274,8 +274,68 @@ change can affect shared tooling. They also run the affected project tests.
   containers reach it, and puts its own binary in the containers as the
   client the bots call.
 
+## Artifacts and review evidence
+
+The artifact platform defaults to the CI platform. Built-in storage keeps
+private blobs on the host. GitHub uses the private package
+`ghcr.io/<owner>/<repo>-artifacts`, separate from the build image. Keep
+that package private, disable inherited access from a public repository
+and give the repository's Actions workflow write access. Before uploading
+bytes, the adapter rejects a package that grants anonymous pull access. The host uses `artifact_github_token` or `owner_github_token`
+with GitHub Packages read and write permissions. Only platform adapters
+hold credentials. The host database tracks source links and conversation
+grants, and the store identifies bytes by SHA-256.
+
+Harness ingests attachments when messages arrive and exposes authorized
+paths under `/work/.harness/files/`. A thread sees
+`discord/thread-8/message-42/completed-list.png`. Sharing it on issue
+171 gives the implementer `issues/171/description/completed-list.png`
+pointing to the same bytes. Comments and PR descriptions have their own
+paths. The view is rebuilt from the conversation's grants on resume.
+
+On Linux with Docker and `/dev/fuse`, Harness starts a mount helper for
+the turn. It runs the installed Harness client in a pinned Ubuntu image
+with no network, a read-only root and only the session's artifact staging
+directory shared with the host. Only this helper gets `/dev/fuse`,
+`SYS_ADMIN` and an AppArmor exception for the mount. It passes the FUSE
+descriptor to Harness over a Unix socket. The server keeps the registry
+credentials and cache. The agent runs as the usual user with a read-only
+bind of the files alone.
+
+Docker needs shared mount propagation on the filesystem containing the
+server's storage. Harness checks the bind in a separate unprivileged
+container before starting the agent. Listings and sizes use metadata.
+The first read verifies the bytes and fills the cache outside the
+checkout. Closing the socket ends the helper and detaches the mount.
+On restart Harness stops leftover containers and detaches abandoned
+mounts. If mounting or the bind check fails, Harness cleans up and
+materializes the same tree before the turn, as it does on hosts without
+Docker FUSE support. No changes to `/etc/fuse.conf` or Docker's daemon
+configuration are required.
+
+`harness test` runs `test.local` and writes a log under
+`projects/<project>/.desktop/evidence/run-<time>/`. This writable
+directory survives a new checkout in the same conversation. Use
+`harness artifact save <path>` for a private immutable snapshot. A
+markdown link to a file in an issue, comment or reply publishes a copy.
+
+Both CI runners use `test.ci` and publish each scenario's recording,
+checkpoint index, screenshots and failure diagnostics under
+`ci/<project>/<commit>/run-<id>/attempt-<n>/<mode>/<test>/`.
+They reuse the merge base's recording or capture a missing base with
+its own suite. For visible changes, `harness done --visible yes` schedules
+a new turn once CI passes. The implementer selects ordered spans with
+`harness evidence sample/prod/TestItems:one-left..all-done`. Use
+`--shot sample/prod/TestItems:all-done` for a screenshot or
+`--compare no` for a new scenario. Harness cuts the recordings with
+FFmpeg, stores the montage under `prs/<number>/<head>/review/` and
+checks the PR head before publishing to GitHub and the Discord card.
+The card links to the PR when a file is too large for Discord.
+A changed head requires new evidence. Use `--visible no` for changes
+without a visible effect.
+
 An item's PR stays a draft until its implementer marks it done and CI
-passes on that commit: CI runs the full tests of the projects it changes.
+passes on that commit, with review evidence for visible changes.
 Then the harness asks the owner for review. If CI fails, the implementer
 is woken to fix it, and marks it done again. An item's branch is deleted
 when it merges or closes. Reopen its issue, with a comment saying what to

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -28,6 +29,8 @@ type Item struct {
 	Thread          *Thread
 	State           string // open, merged, closed
 	MergeSHA        string // the commit its merge made on main
+	EvidenceFor     string // commit waiting for a montage
+	ReviewedHead    string // commit whose evidence was published
 	Done            bool   // marked done: review is requested once CI passes
 	Requested       bool   // review was requested, and has not been answered with changes since
 	PRTitle         string
@@ -193,6 +196,17 @@ func (s *Server) handle(e platform.Event) {
 		(e.Kind == platform.IssueCommented && e.User != s.issueOwner()) {
 		return
 	}
+	// Signed attachments can expire while an agent is queued. Save them
+	// on receipt, before the queue or session needs them.
+	if s.artifacts != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		for _, link := range fileLink.FindAllString(e.Text, -1) {
+			if _, err := s.downloadAttachment(ctx, link); err != nil && !errors.Is(err, platform.ErrNotOurs) {
+				log.Printf("saving attachment: %v", err)
+			}
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Poll overlap, gateway reconnects and webhook retries can deliver
@@ -223,6 +237,7 @@ func (s *Server) handle(e platform.Event) {
 		s.log(entry{Actor: "you", Platform: "git", Item: it.Issue, Text: fmt.Sprintf("%s PR #%d", words, it.PR), Link: e.Link})
 		if e.State == "changes_requested" {
 			it.Done, it.Requested = false, false
+			it.EvidenceFor, it.ReviewedHead = "", ""
 			s.db.saveItem(it)
 			s.queue(&Task{Bot: "implementer", Item: it, Events: []platform.Event{e}, Reason: "you requested changes on the PR", Now: "addressing your requested changes"})
 		} else if e.State == "commented" && (e.Text != "" || len(e.Inline) > 0) {
@@ -244,8 +259,16 @@ func (s *Server) handle(e platform.Event) {
 				// The tests failed, so it is not done: review waits for a
 				// passing run.
 				it.Done = false
+				it.EvidenceFor, it.ReviewedHead = "", ""
 				s.db.saveItem(it)
 				s.queue(&Task{Bot: "implementer", Item: it, Reason: "CI failed on " + e.SHA + ":\n" + e.Text, Now: "fixing the failing CI"})
+			}
+			if it.CI == "success" && it.EvidenceFor != "" && it.EvidenceFor != e.SHA {
+				it.EvidenceFor, it.ReviewedHead, it.Done, it.Requested = e.SHA, "", false, false
+				s.db.saveItem(it)
+			}
+			if it.CI == "success" && it.EvidenceFor == e.SHA && !it.Done {
+				s.queueEvidence(it)
 			}
 			if it.CI == "success" && it.Done && !it.Requested {
 				go s.requestReview(it)
@@ -438,7 +461,7 @@ func (s *Server) gate(it *Item) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s.mu.Lock()
-	ok := it.State == "open" && it.Done
+	ok := it.State == "open" && it.Done && (it.EvidenceFor == "" || it.ReviewedHead == it.EvidenceFor)
 	busy := slices.ContainsFunc(s.tasks, func(t *Task) bool { return t.Item == it })
 	s.mu.Unlock()
 	if !ok || busy {
@@ -470,6 +493,12 @@ func (s *Server) gate(it *Item) {
 		return
 	}
 	head := s.rev(ctx, "refs/heads/"+it.Branch)
+	s.mu.Lock()
+	valid := it.Done && (it.EvidenceFor == "" || it.ReviewedHead == head)
+	s.mu.Unlock()
+	if !valid {
+		return
+	}
 	if ci, err := s.ci.Status(ctx, head); err != nil || ci.State != "success" {
 		return
 	}
@@ -613,6 +642,12 @@ func (s *Server) coordinated(ctx context.Context, t *Task, touched map[int]bool)
 		}
 		s.mu.Lock()
 		it.CI = "pending"
+		if it.EvidenceFor != "" {
+			it.EvidenceFor = s.rev(ctx, "refs/heads/"+it.Branch)
+			it.Done = false
+			it.Requested = false
+			it.ReviewedHead = ""
+		}
 		s.db.saveItem(it)
 		s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: "merged main in: the coordinator found it unaffected, so CI runs again", Link: it.PRURL})
 		s.mu.Unlock()
@@ -652,6 +687,12 @@ func (s *Server) mainIn(ctx context.Context, it *Item) {
 	}
 	s.mu.Lock()
 	it.CI = "pending"
+	if it.EvidenceFor != "" {
+		it.EvidenceFor = s.rev(ctx, "refs/heads/"+it.Branch)
+		it.Done = false
+		it.Requested = false
+		it.ReviewedHead = ""
+	}
 	s.db.saveItem(it)
 	s.log(entry{Actor: "cp", Platform: "git", Item: it.Issue, Text: "merged main in, which changed while it was worked on, so CI runs again", Link: it.PRURL})
 	s.mu.Unlock()
@@ -876,6 +917,7 @@ func (s *Server) reopenItem(it *Item) {
 		return
 	}
 	it.State, it.Done, it.Requested, it.Failed, it.CI = "open", false, false, "", "pending"
+	it.EvidenceFor, it.ReviewedHead = "", ""
 	s.db.saveItem(it)
 	// Its card follows it again.
 	if c := s.loadCard(it.PR); c.Message != "" {
@@ -898,7 +940,7 @@ func (s *Server) requestReview(it *Item) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s.mu.Lock()
-	ok := it.State == "open" && it.Done && !it.Requested
+	ok := it.State == "open" && it.Done && !it.Requested && (it.EvidenceFor == "" || it.ReviewedHead == it.EvidenceFor && it.ReviewedHead == s.rev(ctx, "refs/heads/"+it.Branch))
 	s.mu.Unlock()
 	if !ok {
 		return
