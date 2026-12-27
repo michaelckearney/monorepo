@@ -27,6 +27,7 @@ import (
 
 // Service is what the engine needs of a saved service.
 type Service struct {
+	Format   int
 	Manifest service.Manifest
 	Source   string
 }

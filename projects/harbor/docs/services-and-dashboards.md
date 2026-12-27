@@ -234,6 +234,11 @@ CREATE TABLE dashboards (
 );
 ```
 
+Each saved service and dashboard has its own format number. Existing
+documents use format 1. The backend loads the corresponding TypeScript
+module for compilation and uses the matching dashboard renderer. The
+source stays as written when the server updates.
+
 Everything that lists or describes a service reads the manifest. Nothing
 runs the file again. There is no version history.
 

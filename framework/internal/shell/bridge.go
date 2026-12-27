@@ -74,6 +74,8 @@ func (s *shell) hello(origin string) {
 		switch {
 		case s.shown.ID == Local && s.localURL != "":
 			allowed = originOf(origin) == originOf(s.localURL)
+		case s.remoteURL != "":
+			allowed = originOf(origin) == originOf(s.remoteURL)
 		case s.shown.URL != "":
 			allowed = originOf(origin) == originOf(s.shown.URL)
 		}
@@ -178,7 +180,7 @@ func (s *shell) do(own bool, m message) (any, error) {
 // reserved are the names of the shell's own capabilities, which a feature
 // of the app's can't take.
 var reserved = map[string]bool{"hello": true, "shell": true, "state": true, "select": true,
-	"retry": true, "local": true, "add": true, "remove": true, "settings": true, "back": true}
+	"retry": true, "local": true, "add": true, "remove": true, "settings": true, "back": true, "manage": true}
 
 // appFeatures are the native features the app added, but for any that
 // would take a name of the shell's.
@@ -214,6 +216,8 @@ func (s *shell) doOwn(m message) (any, error) {
 	var a struct{ ID, Name, URL string }
 	json.Unmarshal(m.Args, &a)
 	switch m.Cap {
+	case "manage":
+		return s.manage(m.Args)
 	case "state":
 		return s.state(), nil
 	case "select":
@@ -282,7 +286,9 @@ func (s *shell) target() (string, string, error) {
 	switch {
 	case s.shown.ID == Local && s.localURL != "":
 		return s.localURL, s.localTok, nil
-	case s.shown.URL != "":
+	case s.remoteURL != "":
+		return s.remoteURL, s.remoteToken, nil
+	case s.shown.URL != "" && s.shown.SSH == nil:
 		return s.shown.URL, "", nil
 	}
 	return "", "", errors.New("no server is shown")

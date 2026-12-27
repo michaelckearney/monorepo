@@ -9,12 +9,14 @@
 package dashboard
 
 import (
+	"context"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/michaelckearney/monorepo/framework/typescript"
 	"strings"
 	"sync"
 
@@ -29,6 +31,7 @@ var compilerJS string
 
 // Compiled is a dashboard ready to show.
 type Compiled struct {
+	Renderer string `json:"renderer"`
 	// JS is a CommonJS module. It gets "vue" and "harbor" with require, and
 	// sets module.exports.default to the component.
 	JS string `json:"js"`
@@ -54,7 +57,20 @@ type Use struct {
 
 // Compile compiles a dashboard. A file with problems gives an error that
 // lists them, one to a line, with the line of the file each is on.
+//
+//go:embed v*.ts
+var sources embed.FS
+var formats = typescript.Bundle(sources)
+
 func Compile(source string) (Compiled, error) {
+	return CompileFormat(1, source)
+}
+func CompileFormat(version int, source string) (Compiled, error) {
+	var spec struct{ Source, Renderer string }
+	if err := formats.Version(context.Background(), version, "prepare", source, &spec); err != nil {
+		return Compiled{}, err
+	}
+	source = spec.Source
 	out, err := run(source, scopeID(source))
 	if err != nil {
 		return Compiled{}, err
@@ -70,7 +86,7 @@ func Compile(source string) (Compiled, error) {
 	for i, u := range out.Uses {
 		uses[i] = Use{Service: u[0], Tool: u[1]}
 	}
-	return Compiled{JS: js, CSS: out.CSS, Uses: uses}, nil
+	return Compiled{Renderer: spec.Renderer, JS: js, CSS: out.CSS, Uses: uses}, nil
 }
 
 // Check returns the problems in a dashboard. None means it compiles.

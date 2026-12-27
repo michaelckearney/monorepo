@@ -1,19 +1,5 @@
-// Command harness, as installed on a host, is the launcher: a small program
-// that runs the right version of the harness's runtime and keeps it up to
-// date, like nvm. It changes rarely; the runtime holds everything else.
-//
-// repo.yaml on main names the harness's major version. The launcher runs
-// the newest release of the runtime under that major, harness/v<major>.*,
-// downloaded from the repo's releases and checked against GitHub's SHA-256
-// for it. While the runtime serves, the launcher looks for a newer release
-// every few minutes. When there is one, it tells the runtime, which starts
-// no new session, and it switches once the running ones end. A runtime
-// that exits within its first minutes is marked bad and the launcher goes
-// back to the last one that stayed up, so a bad release never stops the
-// bots: revert it on main, and CI releases the revert as the next version.
-//
-// It reads ~/.harness/server/harness.yaml, as the runtime does, and keeps
-// the runtimes in that folder too.
+// Command launcher supervises one app on one host. It keeps the selected
+// release series independent of the user's files.
 package main
 
 import (
@@ -21,8 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"github.com/michaelckearney/monorepo/framework/internal/managed"
 	"io"
 	"log"
 	"net/http"
@@ -30,91 +16,39 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Settings are the launcher's, set by tests.
 var (
 	api       = "https://api.github.com"
-	raw       = "https://raw.githubusercontent.com"
 	checkEach = 5 * time.Minute
 	settle    = 3 * time.Minute // how long a new runtime must stay up to count as good
 	idleEach  = 30 * time.Second
 )
 
-// host is what the launcher reads of harness.yaml. It reads leniently:
-// the runtime checks the rest.
-type host struct {
-	Repo string `yaml:"repo"`
-	Port int    `yaml:"port"`
-}
+type host = managed.Host
 
 func main() {
 	log.SetFlags(0)
-	log.SetPrefix("harness: ")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if err := command(ctx, os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
-	server := filepath.Join(home, ".harness", "server")
-	h, err := readHost(server)
-	if err != nil {
-		log.Fatal(err)
-	}
-	l := &launcher{host: h, dir: filepath.Join(server, "runtimes")}
-	if err := os.MkdirAll(l.dir, 0o755); err != nil {
-		log.Fatal(err)
-	}
-	if len(os.Args) == 2 && os.Args[1] == "start" {
-		os.Exit(l.serve(ctx))
-	}
-	// Anything else runs once, on the version start would run.
-	v, err := l.pick(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-	cmd := exec.CommandContext(ctx, l.bin(v), os.Args[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			os.Exit(ee.ExitCode())
-		}
-		log.Fatal(err)
-	}
-}
-
-func readHost(dir string) (host, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "harness.yaml"))
-	if err != nil {
-		return host{}, fmt.Errorf("reading harness.yaml: %w", err)
-	}
-	var h host
-	if err := yaml.Unmarshal(data, &h); err != nil {
-		return host{}, fmt.Errorf("harness.yaml: %w", err)
-	}
-	if h.Repo == "" {
-		return host{}, fmt.Errorf("harness.yaml: repo is needed")
-	}
-	return h, nil
 }
 
 type launcher struct {
 	host host
-	dir  string // ~/.harness/server/runtimes: one folder per version, and good and bad
+	dir  string // one folder per version, and good and bad
 }
 
-func (l *launcher) bin(v string) string { return filepath.Join(l.dir, v, "harness") }
+func (l *launcher) bin(v string) string { return filepath.Join(l.dir, v, l.host.Project) }
 
 // serve runs the runtime until ctx ends, switching to newer releases and
 // back from bad ones. Its result is the exit code.
@@ -141,7 +75,8 @@ func (l *launcher) serve(ctx context.Context) int {
 // run runs one version. next is whether to pick a version again: a newer
 // release is out, or this one failed before it settled.
 func (l *launcher) run(ctx context.Context, v string) (code int, next bool) {
-	cmd := exec.Command(l.bin(v), "start")
+	cmd := exec.Command(l.bin(v), "serve")
+	cmd.Env = append(os.Environ(), "DESKTOP_DATA_DIR="+filepath.Join(filepath.Dir(l.dir), "data"), "DESKTOP_TOKEN_FILE="+filepath.Join(filepath.Dir(l.dir), "token"), "DESKTOP_ADDRESS="+fmt.Sprintf("127.0.0.1:%d", l.host.Port))
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		log.Printf("starting %s: %v", v, err)
@@ -153,7 +88,11 @@ func (l *launcher) run(ctx context.Context, v string) (code int, next bool) {
 		exited <- cmd.ProcessState.ExitCode()
 	}()
 	started := time.Now()
+	l.status(v, "Starting")
+	defer l.status(v, "Stopped")
 	settled := time.After(settle)
+	ready := time.NewTicker(time.Second)
+	defer ready.Stop()
 	check := time.NewTicker(checkEach)
 	defer check.Stop()
 	newer := ""
@@ -168,7 +107,17 @@ func (l *launcher) run(ctx context.Context, v string) (code int, next bool) {
 				return code, l.markBad(v)
 			}
 			return code, false
+		case <-ready.C:
+			if l.healthy(v) {
+				l.status(v, "Running")
+				ready.Stop()
+			}
 		case <-settled:
+			if !l.healthy(v) {
+				cmd.Process.Signal(syscall.SIGTERM)
+				<-exited
+				return 1, l.markBad(v)
+			}
 			os.WriteFile(filepath.Join(l.dir, "good"), []byte(v), 0o644)
 		case <-check.C:
 			if newer == "" {
@@ -178,11 +127,15 @@ func (l *launcher) run(ctx context.Context, v string) (code int, next bool) {
 						continue
 					}
 					newer = n
+					l.status(v, "Waiting for active work before updating to "+n)
 					log.Printf("the runtime %s is out; switching once the sessions running end", n)
 					// The runtime starts no new session from here, so the
 					// running ones end: a busy harness would otherwise
 					// never be idle.
-					cmd.Process.Signal(syscall.SIGUSR1)
+					if !l.request("POST", "drain") {
+						newer = ""
+						continue
+					}
 					check.Reset(idleEach)
 				}
 			}
@@ -245,62 +198,66 @@ func (l *launcher) pick(ctx context.Context) (string, error) {
 
 // idle is whether the runtime has no session running, as its REST API
 // says. A runtime that does not answer is not idle.
-func (l *launcher) idle() bool {
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/state", l.host.Port))
+func (l *launcher) request(method, path string) bool {
+	token, err := os.ReadFile(filepath.Join(filepath.Dir(l.dir), "token"))
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d/desktop/%s", l.host.Port, path), nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+string(token))
+	client := http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
 	defer resp.Body.Close()
-	var st struct {
-		Tasks []struct {
-			Band string `json:"band"`
-		} `json:"tasks"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&st) != nil {
-		return false
-	}
-	for _, t := range st.Tasks {
-		if t.Band == "running" {
-			return false
-		}
-	}
-	return true
+	return resp.StatusCode == http.StatusOK
 }
 
-var majorRe = regexp.MustCompile(`(?m)^version:\s*(\d+)\s*$`)
+func (l *launcher) idle() bool { return l.request("GET", "idle") }
+func (l *launcher) healthy(v string) bool {
+	return l.request("GET", "ready?version="+strings.TrimPrefix(v, "v"))
+}
 
-// newest is the newest release of the runtime under the major version
-// repo.yaml on main names.
+func (l *launcher) status(v, state string) {
+	if err := managed.Save(filepath.Join(l.dir, "status"), managed.Status{Host: l.host, Version: v, State: state}); err != nil {
+		log.Print(err)
+	}
+}
+
+// newest selects only the explicitly chosen series.
 func (l *launcher) newest(ctx context.Context) (string, error) {
-	body, err := get(ctx, raw+"/"+l.host.Repo+"/main/repo.yaml")
-	if err != nil {
-		return "", err
-	}
-	m := majorRe.FindSubmatch(body)
-	if m == nil {
-		return "", fmt.Errorf("repo.yaml on main names no version")
-	}
-	major, _ := strconv.Atoi(string(m[1]))
+	major := l.host.Major
 	rels, err := l.releases(ctx)
 	if err != nil {
 		return "", err
 	}
 	best := ""
 	for _, r := range rels {
-		v, ok := strings.CutPrefix(r.Tag, "harness/")
-		if ok && parse(v) != nil && parse(v)[0] == major && (best == "" || newerThan(v, best)) {
-			best = v
+		v, ok := strings.CutPrefix(r.Tag, l.host.Project+"/")
+		if ok && !r.Draft && !r.Prerelease && parse(v) != nil && parse(v)[0] == major && (best == "" || newerThan(v, best)) {
+			for _, a := range r.Assets {
+				if a.Name == l.host.Project+"-runtime-"+runtime.GOOS+"-"+runtime.GOARCH {
+					best = v
+					break
+				}
+			}
 		}
 	}
 	if best == "" {
-		return "", fmt.Errorf("no harness/v%d release yet", major)
+		return "", fmt.Errorf("no %s/v%d release yet", l.host.Project, major)
 	}
 	return best, nil
 }
 
 type release struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
+	Tag        string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
 		Name   string `json:"name"`
 		URL    string `json:"browser_download_url"`
 		Digest string `json:"digest"`
@@ -325,9 +282,9 @@ func (l *launcher) fetch(ctx context.Context, v string) error {
 	if err != nil {
 		return err
 	}
-	name := "harness-runtime-" + runtime.GOOS + "-" + runtime.GOARCH
+	name := l.host.Project + "-runtime-" + runtime.GOOS + "-" + runtime.GOARCH
 	for _, r := range rels {
-		if r.Tag != "harness/"+v {
+		if r.Tag != l.host.Project+"/"+v {
 			continue
 		}
 		for _, a := range r.Assets {
@@ -336,7 +293,7 @@ func (l *launcher) fetch(ctx context.Context, v string) error {
 			}
 			want, ok := strings.CutPrefix(a.Digest, "sha256:")
 			if !ok {
-				return fmt.Errorf("harness/%s: %s has no SHA-256", v, name)
+				return fmt.Errorf("%s/%s: %s has no SHA-256", l.host.Project, v, name)
 			}
 			data, err := get(ctx, a.URL)
 			if err != nil {
@@ -344,7 +301,7 @@ func (l *launcher) fetch(ctx context.Context, v string) error {
 			}
 			sum := sha256.Sum256(data)
 			if got := hex.EncodeToString(sum[:]); got != want {
-				return fmt.Errorf("harness/%s: %s has SHA-256 %s, want %s", v, name, got, want)
+				return fmt.Errorf("%s/%s: %s has SHA-256 %s, want %s", l.host.Project, v, name, got, want)
 			}
 			dir := filepath.Join(l.dir, v)
 			tmp := dir + ".tmp"
@@ -352,14 +309,14 @@ func (l *launcher) fetch(ctx context.Context, v string) error {
 			if err := os.MkdirAll(tmp, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(tmp, "harness"), data, 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(tmp, l.host.Project), data, 0o755); err != nil {
 				return err
 			}
 			return os.Rename(tmp, dir)
 		}
-		return fmt.Errorf("harness/%s has no %s", v, name)
+		return fmt.Errorf("%s/%s has no %s", l.host.Project, v, name)
 	}
-	return fmt.Errorf("no release harness/%s", v)
+	return fmt.Errorf("no release %s/%s", l.host.Project, v)
 }
 
 func get(ctx context.Context, url string) ([]byte, error) {
@@ -389,7 +346,7 @@ func parse(v string) []int {
 	out := make([]int, 3)
 	for i, p := range parts {
 		n, err := strconv.Atoi(p)
-		if err != nil {
+		if err != nil || n < 0 || strconv.Itoa(n) != p {
 			return nil
 		}
 		out[i] = n
