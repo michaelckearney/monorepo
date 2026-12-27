@@ -14,18 +14,19 @@ import (
 // source that will not read keeps no manifest, and the error says why, so
 // one broken service does not stop Harbor.
 func readManifests(db *sql.DB) error {
-	rows, err := db.Query(`SELECT id, name, source FROM services WHERE manifest IS NULL`)
+	rows, err := db.Query(`SELECT id, name, source,format FROM services WHERE manifest IS NULL`)
 	if err != nil {
 		return err
 	}
 	type unread struct {
 		id           int64
 		name, source string
+		version      int
 	}
 	var todo []unread
 	for rows.Next() {
 		var u unread
-		if err := rows.Scan(&u.id, &u.name, &u.source); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &u.source, &u.version); err != nil {
 			rows.Close()
 			return err
 		}
@@ -37,7 +38,7 @@ func readManifests(db *sql.DB) error {
 	}
 
 	for _, u := range todo {
-		m, readErr := readManifest(u.source)
+		m, readErr := readManifest(u.version, u.source)
 		if readErr == nil && m.Name != u.name {
 			readErr = fmt.Errorf("the file names the service %s, but it is saved as %s", m.Name, u.name)
 		}
@@ -60,8 +61,8 @@ type manifest struct {
 	JSON string
 }
 
-func readManifest(source string) (manifest, error) {
-	m, err := service.Read(source)
+func readManifest(version int, source string) (manifest, error) {
+	m, err := service.ReadFormat(version, source)
 	if err != nil {
 		return manifest{}, err
 	}

@@ -13,7 +13,7 @@ test:
   local: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test -lint -unit
   ci: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
 build:
-  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets
 framework:
   icon: icon.svg
   name: Harbor

@@ -300,6 +300,23 @@ keeps its data for when you come back; quitting the app stops it too. A
 server that can't be reached gets a page of its own, with its address and
 why.
 
+**Managed servers.** For Harbor and Harness, Connections opens the shell's
+own server manager. It checks the SSH host key through OpenSSH, checks the
+Linux host and installs a verified launcher over SSH. The launcher runs as
+a systemd user service with lingering enabled, downloads the latest runtime
+in the chosen major series and verifies it. The desktop uses a loopback
+SSH tunnel and a per-installation token. The launcher drains work before
+updating and reverts an early failure. Selecting a new series is explicit.
+Forget removes the local entry. Uninstall removes the service and installation,
+with an option to keep the data on the host.
+
+An app registers its settings and headless startup with RegisterHost, and
+its drain and idle callbacks with OnUpgrade. The shell can manage settings
+even when the app server is down. The app's `manage` command reads a JSON
+request on stdin for scripted setup. Bundled TypeScript modules run in
+isolated VMs through the typescript package. Each app owns its formats,
+integration capabilities and host access.
+
 **The bridge.** A server's page asks the desktop app for what a browser
 can't do, through `@desktop`. In a plain browser each one fails, or does
 without, as said:

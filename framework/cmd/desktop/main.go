@@ -109,6 +109,11 @@ func main() {
 			var runtimes []artifact
 			runtimes, err = runtimeArtifacts(c.project, targets)
 			r.Artifacts = append(r.Artifacts, runtimes...)
+			if err == nil {
+				var launchers []artifact
+				launchers, err = launcherArtifacts(ctx, c.project, runtimes)
+				r.Artifacts = append(r.Artifacts, launchers...)
+			}
 		}
 		for _, path := range extra {
 			r.Artifacts = append(r.Artifacts, artifact{Path: path, Name: filepath.Base(path)})
@@ -335,6 +340,27 @@ func buildFlags(c call) (*build.One, bool, []string) {
 		one.Out = filepath.Join(c.project, one.Out)
 	}
 	return &one, false, nil
+}
+
+func launcherArtifacts(ctx context.Context, root string, runtimes []artifact) ([]artifact, error) {
+	var assets []artifact
+	for _, a := range runtimes {
+		name := strings.Replace(a.Name, "-runtime-", "-launcher-", 1)
+		if !strings.Contains(name, "-linux-") && !strings.Contains(name, "-darwin-") {
+			continue
+		}
+		platform := strings.TrimPrefix(name, filepath.Base(root)+"-launcher-")
+		osName, arch, _ := strings.Cut(platform, "-")
+		path := filepath.Join("build", "release", name)
+		cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", filepath.Join(root, path), "./cmd/launcher")
+		cmd.Env = append(os.Environ(), "GOOS="+osName, "GOARCH="+arch, "CGO_ENABLED=0")
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return nil, err
+		}
+		assets = append(assets, artifact{Path: path, Name: name})
+	}
+	return assets, nil
 }
 
 func runtimeArtifacts(root string, targets []string) ([]artifact, error) {

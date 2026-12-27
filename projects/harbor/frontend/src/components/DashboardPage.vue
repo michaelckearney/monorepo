@@ -72,6 +72,7 @@ watch(
     }
     try {
       const compiled = await Documents.CompiledDashboard(props.id);
+      if (compiled.renderer && compiled.renderer !== "vue") throw new Error("Unsupported dashboard renderer");
       style.textContent = compiled.css;
       view.value = dashboard.load(compiled.js, compiled.uses ?? []);
       problem.value = "";

@@ -24,8 +24,7 @@ import (
 // commits' subjects, choose the version: fix: and the rest a patch, feat:
 // a minor, and feat!: or any type with ! a major. It is tagged
 // <name>/v<x.y.z>, with what the project's build command made, built in
-// the image, and published by pub. The harness's major version is
-// repo.yaml's version, so a ! there is a minor. It runs on main after the
+// the image, and published by pub. It runs on main after the
 // tests pass, in the checkout at root, which has the repo's tags.
 func Release(ctx context.Context, root, image, cache string, pub Publisher, out io.Writer) error {
 	head, err := git(root, "rev-parse", "HEAD")
@@ -67,18 +66,11 @@ func releaseProject(ctx context.Context, root, image, cache string, pub Publishe
 	}
 	last := lastTag(root, name)
 	paths := []string{"projects/" + name, "framework"}
-	repoMajor := -1
-	if name == "harness" {
-		if repoMajor, err = repoVersion(root); err != nil {
-			return err
-		}
-		paths = append(paths, "repo.yaml")
-	}
-	if releaseCurrent(root, last, head, name, repoMajor, paths) {
+	if releaseCurrent(root, last, head, paths) {
 		fmt.Fprintf(out, "%s: no change since %s\n", name, last)
 		return nil
 	}
-	version := next(last, name, repoMajor, bump(strings.Split(releaseLog(root, last, head, "%s", paths), "\n")))
+	version := next(last, name, bump(strings.Split(releaseLog(root, last, head, "%s", paths), "\n")))
 	tag := name + "/" + version
 	fmt.Fprintf(out, "%s: releasing %s\n", name, tag)
 
@@ -107,8 +99,8 @@ func releaseProject(ctx context.Context, root, image, cache string, pub Publishe
 	return pub.Publish(ctx, tag, head, notes, assets)
 }
 
-func releaseCurrent(root, last, head, name string, major int, paths []string) bool {
-	if last == "" || (major >= 0 && semver(strings.TrimPrefix(last, name+"/"))[0] != major) {
+func releaseCurrent(root, last, head string, paths []string) bool {
+	if last == "" {
 		return false
 	}
 	_, err := git(root, append([]string{"diff", "--quiet", last, head, "--"}, paths...)...)
@@ -233,17 +225,13 @@ func bump(titles []string) int {
 	return b
 }
 
-// next is the version after last, by the bump. repoMajor, when not -1, is
-// the major the release must have: a new one starts at .0.0, and a major
-// bump within it is a minor.
-func next(last, name string, repoMajor, b int) string {
+// next is the version after last, by the bump.
+func next(last, name string, b int) string {
 	v := semver(strings.TrimPrefix(last, name+"/"))
 	switch {
-	case v == nil && repoMajor < 0:
+	case v == nil:
 		return "v0.1.0"
-	case v == nil || (repoMajor >= 0 && v[0] != repoMajor):
-		return fmt.Sprintf("v%d.0.0", max(repoMajor, 0))
-	case b == major && repoMajor < 0:
+	case b == major:
 		return fmt.Sprintf("v%d.0.0", v[0]+1)
 	case b == patch:
 		return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2]+1)
@@ -261,18 +249,6 @@ func semver(v string) []int {
 		out[i], _ = strconv.Atoi(m[i+1])
 	}
 	return out
-}
-
-func repoVersion(root string) (int, error) {
-	data, err := os.ReadFile(filepath.Join(root, "repo.yaml"))
-	if err != nil {
-		return 0, err
-	}
-	m := regexp.MustCompile(`(?m)^version:\s*(\d+)\s*$`).FindSubmatch(data)
-	if m == nil {
-		return 0, fmt.Errorf("repo.yaml names no version")
-	}
-	return strconv.Atoi(string(m[1]))
 }
 
 func releaseLog(root, last, head, format string, paths []string) string {

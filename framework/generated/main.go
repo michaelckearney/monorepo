@@ -77,6 +77,13 @@ func Main(a App) {
 			os.Exit(code)
 		}
 	}
+	if len(args) == 1 && args[0] == "manage" {
+		if err := shell.Manage(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "serve" {
 		os.Exit(serve(a.Name, args[1:]))
 	}
@@ -98,7 +105,21 @@ func serve(name string, args []string) int {
 	if fs.Parse(args) != nil {
 		return 2
 	}
+	if len(args) == 0 {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if handled, err := desktop.ServeHost(ctx); handled {
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			return 0
+		}
+	}
 	appstate.UseServeData()
+	if *addr == "" {
+		*addr = os.Getenv("DESKTOP_ADDRESS")
+	}
 	if *addr == "" {
 		b, err := os.ReadFile(filepath.Join(desktop.DataDir(), "address"))
 		if err != nil {
