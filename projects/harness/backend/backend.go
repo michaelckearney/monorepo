@@ -31,6 +31,7 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/client"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/artifacts"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
 
@@ -47,6 +48,9 @@ func Command(args []string) (code int, ok bool) {
 	}
 	if len(args) == 0 {
 		return 0, false
+	}
+	if code, ok := artifacts.MountCommand(args); ok {
+		return code, true
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

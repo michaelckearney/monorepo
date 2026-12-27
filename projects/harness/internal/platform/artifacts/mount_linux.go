@@ -2,8 +2,8 @@ package artifacts
 
 import (
 	"context"
+	"fmt"
 	"log"
-	"os"
 	"strings"
 	"syscall"
 
@@ -15,22 +15,20 @@ import (
 type mount struct {
 	view   *View
 	root   *fs.Inode
-	server *fuse.Server
+	helper *helper
 }
 
-func tryMount(v *View) (*mount, error) {
-	if _, err := os.Stat("/dev/fuse"); err != nil {
-		return nil, nil
-	}
-	root := &fs.Inode{}
-	server, err := fs.Mount(v.dir, root, &fs.Options{MountOptions: fuse.MountOptions{FsName: "harness-artifacts", Options: []string{"ro", "noexec", "nodev", "nosuid"}}})
-	if err != nil {
-		log.Printf("FUSE unavailable, materializing this session's artifacts: %v", err)
-		return nil, nil
-	}
-	return &mount{v, root, server}, nil
+func (m *mount) serve(fd int) error {
+	// The kernel connection stays on the host. The helper only owns the
+	// mount, and never receives the store, cache, or session credentials.
+	m.root = &fs.Inode{}
+	_, err := fs.Mount(fmt.Sprintf("/dev/fd/%d", fd), m.root, &fs.Options{
+		MountOptions: fuse.MountOptions{FsName: "harness-artifacts"},
+	})
+	return err
 }
-func (m *mount) close() error { return m.server.Unmount() }
+
+func (m *mount) close() error { return m.helper.close() }
 
 type node struct {
 	fs.Inode

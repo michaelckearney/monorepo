@@ -3,11 +3,13 @@ package artifacts
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/workspace"
 )
 
 // View is one session's read-only directory. Only the host can see the
@@ -20,27 +22,61 @@ type View struct {
 	mount      *mount
 }
 
-func NewView(store platform.Artifacts, cache, dir string) (*View, error) {
+func filesDir(session string) string {
+	return filepath.Join(session, "artifacts", "files")
+}
+
+func NewView(store platform.Artifacts, cache, session string) (*View, error) {
+	dir := filesDir(session)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
 	return &View{store: store, cache: cache, dir: dir, files: make(map[string]File)}, nil
 }
 
-func (v *View) Mount() error {
-	m, err := tryMount(v)
+// Mount runs before any grants are added. A failed probe can fall back to
+// eager files only after the helper has detached its mount.
+func (v *View) Mount(ctx context.Context, rt workspace.Runtime, label, client string) error {
+	m, err := tryMount(ctx, v, rt, label, client)
 	if err != nil {
-		return err
+		if cleanup := detach(ctx, rt, label, v.dir); cleanup != nil {
+			return fmt.Errorf("mounting artifacts: %v, cleanup: %w", err, cleanup)
+		}
+		log.Printf("harness: materializing session artifacts: %v", err)
+		return nil
 	}
 	v.mount = m
 	return nil
 }
 
-func (v *View) Close() error {
-	if v.mount != nil {
-		return v.mount.close()
+func (v *View) Dir() string { return v.dir }
+
+// Recover runs after stopping this server's containers. A helper killed
+// along with its server may have left a mount in the host namespace.
+func Recover(ctx context.Context, rt workspace.Runtime, label, sessions string) error {
+	entries, err := os.ReadDir(sessions)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filesDir(filepath.Join(sessions, entry.Name()))
+		if err := detach(ctx, rt, label, dir); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (v *View) Close() error {
+	if v.mount == nil {
+		return nil
+	}
+	m := v.mount
+	v.mount = nil
+	return m.close()
 }
 
 func (v *View) Add(ctx context.Context, f File) error {
