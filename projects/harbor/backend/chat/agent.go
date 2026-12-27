@@ -45,10 +45,11 @@ type Config struct {
 type Agent struct {
 	cfg Config
 
-	mu      sync.Mutex
-	session *mcp.ClientSession
-	tools   []provider.Tool
-	running map[string]context.CancelFunc
+	mu       sync.Mutex
+	session  *mcp.ClientSession
+	tools    []provider.Tool
+	running  map[string]context.CancelFunc
+	draining bool
 }
 
 // New returns an agent. It connects to its tools on the first turn.
@@ -171,8 +172,15 @@ func (a *Agent) Close() {
 
 // start marks the chat as working, and runs first, then the turn, in the
 // background.
+func (a *Agent) Drain()     { a.mu.Lock(); defer a.mu.Unlock(); a.draining = true }
+func (a *Agent) Idle() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.running) == 0 }
+
 func (a *Agent) start(id string, first func(context.Context) error) error {
 	a.mu.Lock()
+	if a.draining {
+		a.mu.Unlock()
+		return errors.New("Harbor is updating")
+	}
 	defer a.mu.Unlock()
 	if _, busy := a.running[id]; busy {
 		return errors.New("the agent is still on its last turn")

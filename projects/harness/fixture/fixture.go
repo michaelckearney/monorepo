@@ -1,7 +1,7 @@
 // Package fixture is the harness's dev-mode world: the built-in platform,
 // with a sample monorepo, a fake model provider and a mock agent. It runs
 // the real harness on them, in this process, from a folder with a
-// harness.yaml, as harness start would; CI is the built-in platform's own.
+// harness.yaml, as harness serve would; CI is the built-in platform's own.
 // Its one page plays the story, a chain of scenarios, step by step,
 // beside the world log of what you and the provider did. The app's pages
 // show the platform.
@@ -150,12 +150,12 @@ port: %[3]d
 		return nil, err
 	}
 	f.firstStart = f.Harness().State().Started
-	w.add("harness", "harness", "harness start: serving sample", nil, "")
+	w.add("harness", "harness", "harness serve: serving sample", nil, "")
 	log.Printf("fixture: %s, harness on %s", base, server)
 	return f, nil
 }
 
-// startHarness starts the harness in the host folder, as harness start
+// startHarness starts the harness in the host folder, as harness serve
 // would, serving its own routes on its port.
 func (f *Fixture) startHarness() error {
 	running, err := server.Start(context.Background(), filepath.Join(f.dir, "host"), f.db, server.Options{Changed: f.changed})

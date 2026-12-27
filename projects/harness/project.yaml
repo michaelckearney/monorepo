@@ -1,6 +1,6 @@
-# The harness: its launcher (launcher/), its runtime, which is the desktop
+# The harness: its launcher (in the framework), its runtime, which is the desktop
 # app's binary (backend/, frontend/), and its client and CI tool (cli/).
-# On a host, harness start runs the harness and serves the app with it. The
+# On a host, harness serve runs the harness and serves the app with it. The
 # desktop app runs a harness of its own on "This computer", on the
 # built-in platform, or shows one on a server. In dev it starts the
 # fixture (fixture/), which runs the real harness on the built-in platform
@@ -25,28 +25,15 @@ test:
     rm -f "$shot"
     HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop test
     test -s "$shot" || { echo "Missing product page screenshot $shot" >&2; exit 1; }
-# A release is the launcher (harness-launcher) and the runtime
-# (harness-runtime), for each host the harness runs on, and the desktop
-# app (harness-desktop), which harness build packs and reports for the
-# release, with its dev build's. The runtime is the desktop app's binary:
-# on Linux the app itself, on macOS the one inside the app. CI releases it when it changes, as the next minor version under
-# repo.yaml's version; the launcher on a host runs the newest one.
+# The framework publishes desktop, launcher and runtime assets together.
 build:
-  command: |
-    set -e
-    set --
-    for p in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-      asset="dist/harness-launcher-$p"
-      GOOS=${p%-*} GOARCH=${p#*-} CGO_ENABLED=0 go build -trimpath -o "$asset" ./launcher
-      set -- "$@" -asset "$asset"
-    done
-    HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets "$@"
+  command: HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop build -runtime-assets
 framework:
   icon: icon.svg
   name: Harness
   id: com.michaelckearney.harness
   # The app's data is in ~/.harness/data/<mode>, beside ~/.harness/server
-  # (harness start's) and ~/.harness/desktop (the framework tool's cache).
+  # (harness serve's) and ~/.harness/desktop (the framework tool's cache).
   data: ~/.harness
   default_mode: prod
   modes:

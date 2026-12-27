@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -71,7 +72,10 @@ type shell struct {
 	// harness run with the UI from Vite, and shows nothing else.
 	dev bool
 
-	mu sync.Mutex
+	mu                     sync.Mutex
+	management             sync.Mutex
+	tunnel                 context.CancelFunc
+	remoteURL, remoteToken string
 	// page is the page in the window, as its hello said: its secret, and
 	// whether it is the shell's own or the server's.
 	secret   string
@@ -130,6 +134,7 @@ func Run(o Options) {
 	// macOS quitting ends the process before Run returns.
 	s.app.OnShutdown(func() {
 		feature.Quit()
+		s.closeTunnel()
 		s.stopLocalServer()
 	})
 	go s.updates()
@@ -160,7 +165,18 @@ func (s *shell) first() {
 // show loads a server's page in the window, or the shell's page for it if
 // it can't be reached. Showing another server stops the one on this
 // computer; its data stays, for when you come back to it.
+func (s *shell) closeTunnel() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tunnel != nil {
+		s.tunnel()
+		s.tunnel = nil
+	}
+	s.remoteURL, s.remoteToken = "", ""
+}
+
 func (s *shell) show(sv Server) {
+	s.closeTunnel()
 	if sv.ID == Local {
 		s.showLocal()
 		return
@@ -172,7 +188,33 @@ func (s *shell) show(sv Server) {
 	s.win.SetTitle(windowTitle(s.o.Title, sv))
 	s.showPage(view{Page: "connecting", Server: &sv})
 	go func() {
-		h, err := hello(context.Background(), sv.URL)
+		var token string
+		var err error
+		address := sv.URL
+		if sv.SSH != nil {
+			var cancel context.CancelFunc
+			address, token, cancel, err = sv.SSH.tunnel(context.Background(), sv.Port)
+			if err == nil {
+				s.mu.Lock()
+				if s.shown.ID != sv.ID {
+					s.mu.Unlock()
+					cancel()
+					return
+				}
+				s.remoteURL, s.remoteToken, s.tunnel = address, token, cancel
+				s.mu.Unlock()
+			}
+		}
+		var h server.Hello
+		if err == nil {
+			for i := 0; i < 30; i++ {
+				h, err = hello(context.Background(), address)
+				if err == nil || sv.SSH == nil {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
 		if err == nil && h.Project != "" && appstate.Project != "" && h.Project != appstate.Project {
 			err = fmt.Errorf("%s is a server of %s, not %s", sv.URL, h.App, s.o.Name)
 		}
@@ -186,8 +228,12 @@ func (s *shell) show(sv Server) {
 			s.showPage(view{Page: "unreachable", Server: &sv, Error: err.Error()})
 			return
 		}
-		s.navigate(sv.URL + "/")
-		s.relayKeys(sv.URL)
+		target := address + "/"
+		if token != "" {
+			target += "?token=" + token
+		}
+		s.navigate(target)
+		s.relayKeys(address)
 	}()
 }
 

@@ -1,4 +1,4 @@
-// Package server is what harness start runs: the control plane, the command
+// Package server is what harness serve runs: the control plane, the command
 // API bots call, the provider proxy, the REST API the desktop app calls,
 // Slack's webhooks, and polling the platforms that send none.
 package server
@@ -26,6 +26,7 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/agent"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/api"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/config"
+	"github.com/michaelckearney/monorepo/projects/harness/internal/integrations"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/artifacts"
 	"github.com/michaelckearney/monorepo/projects/harness/internal/platform/builtin"
@@ -86,6 +87,17 @@ type Server struct {
 // Drain starts no new session from now on, so that once the running ones
 // end, the launcher can switch to a newer runtime. Queued tasks stay
 // queued, for the next runtime.
+func (s *Server) Idle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tasks {
+		if t.Band == "running" {
+			return false
+		}
+	}
+	return len(s.sessions) == 0
+}
+
 func (s *Server) Drain() {
 	s.mu.Lock()
 	s.draining = true
@@ -105,7 +117,7 @@ func newServer(ctx context.Context, dir string, db *sql.DB, opts Options) (_ *Se
 		change:    opts.Changed,
 		authorize: opts.Authorize,
 		rt:        workspace.Runtime{Bin: h.Containers},
-		secret:    secrets(h.Secrets),
+		secret:    hostSecrets(h),
 		sessions:  map[string]*Session{},
 		usage:     map[string]int{},
 		resets:    map[string]time.Time{},
@@ -135,6 +147,9 @@ func newServer(ctx context.Context, dir string, db *sql.DB, opts Options) (_ *Se
 	if err := importOld(db, filepath.Join(h.Storage, "state.db")); err != nil {
 		return nil, err
 	}
+	if err := importHandoff(db, dir); err != nil {
+		return nil, err
+	}
 	s.db = &store{db: db, changed: s.changed, notify: s.notify}
 	// A harness that was killed leaves its containers and clones behind.
 	s.rt.StopAll(s.label)
@@ -157,6 +172,11 @@ func newServer(ctx context.Context, dir string, db *sql.DB, opts Options) (_ *Se
 func (s *Server) configurePlatforms() error {
 	h := s.host
 	var err error
+	for role, id := range map[string]string{"messaging": h.Messaging.Platform, "git": h.Git.Platform, "issues": h.Issues.Platform, "ci": h.CI.Platform, "artifacts": h.Artifacts.Platform} {
+		if !integrations.Supports(id, role) {
+			return fmt.Errorf("%s does not support %s", id, role)
+		}
+	}
 	if h.Messaging.Platform == config.Builtin || h.Git.Platform == config.Builtin ||
 		h.Issues.Platform == config.Builtin || h.CI.Platform == config.Builtin {
 		if s.builtin, err = OpenBuiltin(h); err != nil {
@@ -411,6 +431,20 @@ func (s *Server) notify(key string) {
 // it with desktop.Watch.
 const StateKey = "harness"
 
+func hostSecrets(h *config.Host) platform.Secret {
+	legacy := secrets(h.Secrets)
+	return func(name string) (string, error) {
+		if h.Secrets[name] == "file:"+name && filepath.Base(name) == name {
+			raw, err := os.ReadFile(filepath.Join(h.Storage, "secrets", name))
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSuffix(string(raw), "\n"), nil
+		}
+		return legacy(name)
+	}
+}
+
 // secrets runs each secret's command on the host every time it is asked
 // for, so a rotated secret is used at once. Nothing is cached.
 func secrets(cmds map[string]string) platform.Secret {
@@ -451,9 +485,13 @@ func (s *Server) loadRepo(ctx context.Context) error {
 		}
 	}
 	var projects []api.Project
-	list, _ := s.mirrorGit(ctx, "ls-tree", "--name-only", "main", "projects/")
+	layout, err := r.Layout()
+	if err != nil {
+		return err
+	}
+	list, _ := s.mirrorGit(ctx, "ls-tree", "--name-only", "main", layout.Directory+"/")
 	for _, dir := range strings.Fields(list) {
-		raw, err := s.mirrorGit(ctx, "show", "main:"+dir+"/project.yaml")
+		raw, err := s.mirrorGit(ctx, "show", "main:"+dir+"/"+layout.File)
 		if err != nil {
 			continue
 		}
@@ -480,6 +518,10 @@ func (s *Server) loadRepo(ctx context.Context) error {
 // containers, and the provider proxy.
 func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		if s.authorize != nil && !s.authorize(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		writeJSON(w, s.State())
 	})
 	mux.HandleFunc("POST /webhooks/slack", s.slackWebhook)

@@ -4,6 +4,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,11 +17,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Host is harness.yaml, read from the folder harness start runs in. Only
+// Host is harness.yaml, read from the folder harness serve runs in. Only
 // whoever runs the host can change it. Secrets are commands, never values.
 //
 // Messaging, issues, Git, CI, artifacts and the environment image can be configured separately.
 type Host struct {
+	Version int `yaml:"version"`
 	// Repo is the one monorepo this server works on: owner/name on GitHub,
 	// or its name on the built-in platform, where it is you/<name>.
 	Repo      string            `yaml:"repo"`
@@ -38,7 +40,7 @@ type Host struct {
 	Containers string `yaml:"containers"`
 	Port       int    `yaml:"port"`
 	// Storage is the folder harness.yaml is in, where the harness keeps
-	// everything else: ~/.harness/server for harness start.
+	// everything else: ~/.harness/server for harness serve.
 	Storage string `yaml:"-"`
 	// Poll is how often the harness asks GitHub what changed.
 	Poll time.Duration `yaml:"poll"`
@@ -83,7 +85,7 @@ type RepoIntegration struct {
 
 // Repo is repo.yaml at the repo's root.
 type Repo struct {
-	// Version is the harness major version the repo runs on.
+	// Version selects the repository format independently of the server release.
 	Version int            `yaml:"version"`
 	Bots    map[string]Bot `yaml:"bots"`
 	// Limits are per agent.
@@ -176,7 +178,7 @@ func strict(raw []byte, v any, name string) error {
 	return nil
 }
 
-// ServerDir is where harness start keeps its harness.yaml and everything
+// ServerDir is where harness serve keeps its harness.yaml and everything
 // else: ~/.harness/server.
 func ServerDir() (string, error) {
 	home, err := os.UserHomeDir()
@@ -191,21 +193,33 @@ func ServerDir() (string, error) {
 func LoadHost(dir string) (*Host, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "harness.yaml"))
 	if err != nil {
-		return nil, fmt.Errorf("no harness.yaml in %s: harness start reads it from the folder it runs in", dir)
+		return nil, fmt.Errorf("no harness.yaml in %s: harness serve reads it from the folder it runs in", dir)
 	}
-	h := &Host{Containers: "docker", Port: 8080, Poll: 15 * time.Second}
+	return ParseHost(dir, raw)
+}
+func ParseHost(dir string, raw []byte) (*Host, error) {
+	var header struct{ Version int }
+	if err := yaml.Unmarshal(raw, &header); err != nil {
+		return nil, err
+	}
+	version := max(1, header.Version)
+	var defaults struct {
+		Containers        string
+		Port, PollSeconds int
+	}
+	if err := hosts.Version(context.Background(), version, "defaults", nil, &defaults); err != nil {
+		return nil, err
+	}
+	h := &Host{Version: version, Containers: defaults.Containers, Port: defaults.Port, Poll: time.Duration(defaults.PollSeconds) * time.Second}
 	if err := strict(raw, h, "harness.yaml"); err != nil {
 		return nil, err
 	}
-	for _, part := range []*string{&h.Messaging.Platform, &h.Git.Platform} {
-		if *part == "" {
-			*part = Builtin
-		}
+	platforms := map[string]string{"git": h.Git.Platform, "messaging": h.Messaging.Platform, "issues": h.Issues.Platform, "ci": h.CI.Platform, "artifacts": h.Artifacts.Platform}
+	if err := hosts.Version(context.Background(), h.Version, "platforms", platforms, &platforms); err != nil {
+		return nil, err
 	}
+	h.Git.Platform, h.Messaging.Platform, h.Issues.Platform, h.CI.Platform, h.Artifacts.Platform = platforms["git"], platforms["messaging"], platforms["issues"], platforms["ci"], platforms["artifacts"]
 	for _, part := range []*RepoIntegration{&h.Issues, &h.CI} {
-		if part.Platform == "" {
-			part.Platform = h.Git.Platform
-		}
 		if part.Platform == "github" && h.Git.Platform == "github" {
 			if part.Repo == "" {
 				part.Repo = h.Repo
@@ -246,9 +260,7 @@ func LoadHost(dir string) (*Host, error) {
 	} else if !strings.Contains(h.Repo, "/") {
 		return nil, fmt.Errorf("harness.yaml: repo must be owner/name, like repo: alex/monorepo")
 	}
-	if h.Artifacts.Platform == "" {
-		h.Artifacts.Platform = h.CI.Platform
-	}
+
 	if h.Artifacts.Platform != Builtin && h.Artifacts.Platform != "github" {
 		return nil, fmt.Errorf("harness.yaml: artifacts.platform must be builtin or github")
 	}
@@ -281,23 +293,16 @@ func ParseRepo(raw []byte) (*Repo, error) {
 		return nil, err
 	}
 	if r.Version == 0 {
-		return nil, fmt.Errorf("repo.yaml: version is missing; name the harness major version, like version: 1")
+		return nil, fmt.Errorf("repo.yaml: version is missing; name the repository format, like version: 1")
 	}
-	if d, ok := r.Bots["discovery"]; ok {
-		if d.Cap < 1 {
-			return nil, fmt.Errorf("repo.yaml: bots.discovery.cap must be at least 1")
-		}
-		if len(d.Tasks) == 0 {
-			return nil, fmt.Errorf("repo.yaml: bots.discovery needs at least one task")
-		}
+	var problem string
+	if err := repositories.Version(context.Background(), r.Version, "validate", map[string]any{"bots": botRules(r.Bots)}, &problem); err != nil {
+		return nil, err
 	}
-	for name, b := range r.Bots {
-		if name != "implementer" && len(b.RepoAgents) > 0 {
-			return nil, fmt.Errorf("repo.yaml: repo_agents is the implementer's only, not %s's", name)
-		}
-		if name != "discovery" && (len(b.Tasks) > 0 || b.Cap != 0) {
-			return nil, fmt.Errorf("repo.yaml: tasks and cap are discovery's only, not %s's", name)
-		}
+	if problem != "" {
+		return nil, fmt.Errorf("repo.yaml: %s", problem)
+	}
+	for name := range r.Bots {
 		known := false
 		for _, b := range Bots {
 			known = known || b == name
@@ -306,10 +311,15 @@ func ParseRepo(raw []byte) (*Repo, error) {
 			return nil, fmt.Errorf("repo.yaml: %s is not a bot; the bots are %s", name, strings.Join(Bots, ", "))
 		}
 	}
-	if i, ok := r.Bots["implementer"]; ok && len(i.RepoAgents) == 0 {
-		return nil, fmt.Errorf("repo.yaml: bots.implementer needs repo_agents, the agents for items for the whole repo, as well as agents, for items in one project")
-	}
 	return r, nil
+}
+
+func botRules(bots map[string]Bot) map[string]any {
+	out := map[string]any{}
+	for name, b := range bots {
+		out[name] = map[string]any{"repo_agents": b.RepoAgents, "tasks": b.Tasks, "cap": b.Cap}
+	}
+	return out
 }
 
 // AllAgents is every agent the bot may run on.
