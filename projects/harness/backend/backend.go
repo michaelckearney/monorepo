@@ -1,5 +1,5 @@
 // Package backend is the desktop app's Go half, which is also the harness
-// itself: the released runtime is this app's binary. harness start runs
+// itself: the released runtime is this app's binary. harness serve runs
 // the control plane and serves it, with the app, at harness.yaml's port.
 // The app shows the harness it is served by, through services that read
 // the control plane directly. On "This computer", the app runs a harness
@@ -35,10 +35,10 @@ import (
 	"github.com/michaelckearney/monorepo/projects/harness/internal/server"
 )
 
-// started is the control plane harness start made, which it serves.
+// started is the control plane harness serve made, which it serves.
 var started *server.Server
 
-// Command runs what the binary does other than the app: harness start on a
+// Command runs what the binary does other than the app: harness serve on a
 // host, harness ci in CI, and, inside a session's container, where
 // HARNESS_TOKEN is set, the client bots call. ok is false for anything
 // else, which the app handles.
@@ -57,16 +57,6 @@ func Command(args []string) (code int, ok bool) {
 	switch args[0] {
 	case "ci":
 		return ci.Run(ctx, args[1:]), true
-	case "start":
-		if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "usage: harness start\n\nharness start starts the server for the repo in ~/.harness/server/harness.yaml, and keeps everything else in that folder.")
-			return 2, true
-		}
-		if err := start(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "harness:", err)
-			return 1, true
-		}
-		return 0, true
 	}
 	return 0, false
 }
@@ -76,6 +66,9 @@ func Command(args []string) (code int, ok bool) {
 // own routes too, at its port.
 func start(ctx context.Context) error {
 	dir, err := config.ServerDir()
+	if managed := os.Getenv("DESKTOP_DATA_DIR"); managed != "" {
+		dir = managed
+	}
 	if err != nil {
 		return err
 	}
@@ -90,7 +83,7 @@ func start(ctx context.Context) error {
 		Serve: func(ctx context.Context, s *server.Server, listeners []net.Listener) error {
 			started = s
 			defer func() { started = nil }()
-			drainOnSignal(ctx, s)
+			desktop.OnUpgrade(s.Drain, s.Idle)
 			return desktop.Serve(ctx, listeners...)
 		},
 	})
@@ -104,7 +97,7 @@ func installWorker(ctx context.Context, s *server.Server) error {
 	return s.InstallClient(ctx, desktop.Version(), desktop.Releases())
 }
 
-// Routes are the harness's own routes, which harness start serves; on
+// Routes are the harness's own routes, which harness serve serves; on
 // your computer, the built-in repository's.
 func Routes(mux *http.ServeMux) {
 	if started != nil {
@@ -153,7 +146,7 @@ func (h *Harness) server() (*server.Server, error) {
 	if h.local != nil {
 		return nil, errSetup
 	}
-	return nil, fmt.Errorf("no harness runs here: harness start serves the app with one")
+	return nil, fmt.Errorf("no harness runs here: harness serve serves the app with one")
 }
 
 // errSetup is the answer while the harness on this computer has no

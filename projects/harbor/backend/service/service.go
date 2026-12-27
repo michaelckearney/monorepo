@@ -3,9 +3,12 @@
 package service
 
 import (
+	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/michaelckearney/monorepo/framework/typescript"
 	"net/url"
 	"regexp"
 	"slices"
@@ -90,7 +93,10 @@ var readTimeout = time.Second
 // the file, runs it with no page and no network, and checks the object it
 // exports. The error lists every problem found.
 func Read(source string) (Manifest, error) {
-	js, err := Compile(source)
+	return ReadFormat(1, source)
+}
+func ReadFormat(version int, source string) (Manifest, error) {
+	js, err := CompileFormat(version, source)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -119,7 +125,20 @@ const Global = "__harborService"
 
 // Compile strips the types and bundles the file into a script that sets
 // Global to the module. The only import allowed is "harbor".
+//
+//go:embed v*.ts
+var sources embed.FS
+var formats = typescript.Bundle(sources)
+
 func Compile(source string) (string, error) {
+	return CompileFormat(1, source)
+}
+func CompileFormat(version int, source string) (string, error) {
+	var spec struct{ Source, Module, Global string }
+	if err := formats.Version(context.Background(), version, "prepare", source, &spec); err != nil {
+		return "", err
+	}
+	source = spec.Source
 	result := api.Build(api.BuildOptions{
 		Stdin: &api.StdinOptions{
 			Contents:   source,
@@ -128,11 +147,11 @@ func Compile(source string) (string, error) {
 		},
 		Bundle:     true,
 		Format:     api.FormatIIFE,
-		GlobalName: Global,
+		GlobalName: spec.Global,
 		Target:     api.ES2017,
 		Write:      false,
 		LogLevel:   api.LogLevelSilent,
-		Plugins:    []api.Plugin{harborModule},
+		Plugins:    []api.Plugin{harborModule(spec.Module)},
 	})
 	if len(result.Errors) > 0 {
 		return "", errors.New(strings.Join(messages(result.Errors), "\n"))
@@ -140,20 +159,23 @@ func Compile(source string) (string, error) {
 	return string(result.OutputFiles[0].Contents), nil
 }
 
-var harborModule = api.Plugin{
-	Name: "harbor",
-	Setup: func(b api.PluginBuild) {
-		b.OnResolve(api.OnResolveOptions{Filter: `.*`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
-			if a.Path != "harbor" {
-				return api.OnResolveResult{}, fmt.Errorf(`a service can only import from "harbor", not %q`, a.Path)
-			}
-			return api.OnResolveResult{Path: "harbor", Namespace: "harbor"}, nil
-		})
-		b.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "harbor"}, func(api.OnLoadArgs) (api.OnLoadResult, error) {
-			contents := harborJS
-			return api.OnLoadResult{Contents: &contents, Loader: api.LoaderJS}, nil
-		})
-	},
+func harborModule(module string) api.Plugin {
+	return api.Plugin{
+		Name: "harbor",
+		Setup: func(b api.PluginBuild) {
+			b.OnResolve(api.OnResolveOptions{Filter: `.*`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
+				if a.Path != module {
+					return api.OnResolveResult{}, fmt.Errorf(`a service can only import from "harbor", not %q`, a.Path)
+				}
+				return api.OnResolveResult{Path: "harbor", Namespace: "harbor"}, nil
+			})
+			b.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "harbor"}, func(api.OnLoadArgs) (api.OnLoadResult, error) {
+				contents := harborJS
+				return api.OnLoadResult{Contents: &contents, Loader: api.LoaderJS}, nil
+			})
+		},
+	}
+
 }
 
 // harborJS is the "harbor" module a service imports. fill asks Harbor to
