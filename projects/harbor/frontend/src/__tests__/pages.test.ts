@@ -112,6 +112,7 @@ vi.mock("@backend", () => ({
     SaveDashboard: vi.fn(async () => 8),
     CompiledDashboard: vi.fn(async () => ({
       js: `module.exports.default = { render: () => require("vue").h("p", { class: "made" }, "made by Vue") }`,
+      renderer: "vue",
       css: ".made { color: red }",
     })),
     DeleteService: vi.fn(async () => {}),
@@ -735,6 +736,7 @@ describe("a dashboard", () => {
         module.exports.default = { setup() {
           ${setup}
         } }`,
+      renderer: "vue",
       css: "",
       uses: uses.map(([service, tool, u]) => ({ service, tool, title: tool, read: true, destructive: false, ...u })),
     };

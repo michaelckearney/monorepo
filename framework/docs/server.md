@@ -220,8 +220,12 @@ The shell updates itself with Wails' updater (`pkg/updater`):
   its code signature, puts the backup back if that fails, and relaunches.
 - **The header** says when a new version is ready, with a Restart button.
 
-The server inside the app updates with it. A headless server updates
-separately: Harness's with the launcher, as on the Spark today.
+The server inside the app updates with it. Managed servers use a shared
+launcher and an independent major version selection. The desktop shell
+installs the launcher over SSH, and the launcher downloads the runtime on
+the host. Selection, settings and uninstall live in the shell's Servers page.
+The SSH tunnel and server token protect the UI. The launcher waits for the
+app to drain active work before switching.
 
 ### Signing
 
@@ -376,7 +380,7 @@ container where it says so.
 - **Harness's state is polled**, as before, through a service the page
   calls each second, not a live query: the control plane keeps its state in
   memory, not in the app's database.
-- **Harness's runtime is the desktop app's binary**: `harness start` is the
+- **Harness's runtime is the desktop app's binary**: `harness serve` is the
   backend's own command (`Command`), which runs the control plane and
   serves it with the app at harness.yaml's port. `/api/state` stays a
   route, for the launcher, which waits for an idle moment to update.

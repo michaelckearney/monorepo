@@ -209,6 +209,9 @@ func Shutdown() {
 // routes and hello needs it, and a request whose Host is a name other than
 // localhost is refused, so a web page can't reach the server through DNS
 // rebinding. With none, the server is open to whoever reaches it.
+var Drain func()
+var Idle func() bool
+
 func (s *Server) Handler(token string) http.Handler {
 	s.mu.Lock()
 	s.token = token
@@ -244,6 +247,27 @@ func (s *Server) Handler(token string) http.Handler {
 				http.Error(w, "this server needs its token", http.StatusUnauthorized)
 				return
 			}
+		}
+		switch r.URL.Path {
+		case "/desktop/ready":
+			if r.URL.Query().Get("version") != appstate.Version {
+				http.Error(w, "wrong version", http.StatusConflict)
+			}
+			return
+		case "/desktop/drain":
+			if r.Method != http.MethodPost || token == "" || r.Header.Get("Authorization") == "" {
+				http.Error(w, "launcher only", http.StatusForbidden)
+				return
+			}
+			if Drain != nil {
+				Drain()
+			}
+			return
+		case "/desktop/idle":
+			if Idle != nil && !Idle() {
+				http.Error(w, "busy", http.StatusConflict)
+			}
+			return
 		}
 		s.own.ServeHTTP(w, r)
 	})
@@ -316,6 +340,16 @@ func NewToken() string {
 // Serve serves the app on each listener until ctx ends, then stops its
 // services. token is as for Handler.
 func Serve(ctx context.Context, token string, listeners ...net.Listener) error {
+	if file := os.Getenv("DESKTOP_TOKEN_FILE"); file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		if len(b) == 0 {
+			return errors.New("empty server token")
+		}
+		token = string(b)
+	}
 	s, err := Start()
 	if err != nil {
 		return err
