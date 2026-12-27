@@ -33,11 +33,27 @@ func (d *Documents) ServiceStarter() string { return serviceStarter }
 // DashboardStarter is the file a new dashboard starts from.
 func (d *Documents) DashboardStarter() string { return dashboardStarter }
 
+func (d *Documents) format(table string, id int64) (int, error) {
+	if id == 0 {
+		return 1, nil
+	}
+	var version int
+	err := d.db.QueryRow("SELECT format FROM "+table+" WHERE id = ?", id).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errors.New("it was deleted, so there is nothing to change")
+	}
+	return version, err
+}
+
 // SaveService checks source and saves it, as a new service when id is 0. It
 // returns the service's id. A file with problems is not saved, and the error
 // lists them.
 func (d *Documents) SaveService(id int64, source string) (int64, error) {
-	m, err := readManifest(source)
+	version, err := d.format("services", id)
+	if err != nil {
+		return 0, err
+	}
+	m, err := readManifest(version, source)
 	if err != nil {
 		return 0, err
 	}
@@ -74,7 +90,11 @@ func (d *Documents) SaveDashboard(id int64, name, source string) (int64, error) 
 	if name == "" {
 		return 0, errors.New("a dashboard needs a name")
 	}
-	c, err := d.compile(source)
+	version, err := d.format("dashboards", id)
+	if err != nil {
+		return 0, err
+	}
+	c, err := d.compile(version, source)
 	if err != nil {
 		return 0, err
 	}
@@ -100,14 +120,15 @@ func (d *Documents) SaveDashboard(id int64, name, source string) (int64, error) 
 // time, so what it shows always matches the Vue that runs it.
 func (d *Documents) CompiledDashboard(id int64) (dashboard.Compiled, error) {
 	var source string
-	err := d.db.QueryRow(`SELECT source FROM dashboards WHERE id = ?`, id).Scan(&source)
+	var version int
+	err := d.db.QueryRow(`SELECT source,format FROM dashboards WHERE id = ?`, id).Scan(&source, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return dashboard.Compiled{}, errors.New("it was deleted, so there is nothing to show")
 	}
 	if err != nil {
 		return dashboard.Compiled{}, err
 	}
-	c, err := d.compile(source)
+	c, err := d.compile(version, source)
 	if err != nil {
 		return c, err
 	}
@@ -117,8 +138,8 @@ func (d *Documents) CompiledDashboard(id int64) (dashboard.Compiled, error) {
 
 // compile compiles a dashboard, and fills in each tool it uses from its
 // service's manifest. A service or a tool that is not there is a problem.
-func (d *Documents) compile(source string) (dashboard.Compiled, error) {
-	c, err := dashboard.Compile(source)
+func (d *Documents) compile(version int, source string) (dashboard.Compiled, error) {
+	c, err := dashboard.CompileFormat(version, source)
 	if err != nil {
 		return c, err
 	}

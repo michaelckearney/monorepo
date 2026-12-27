@@ -157,8 +157,8 @@ func (t *Tools) ServiceShutdown() error {
 func (t *Tools) service(name string) (engine.Service, error) {
 	var svc engine.Service
 	var manifest, problem sql.NullString
-	err := t.db.QueryRow(`SELECT source, manifest, manifest_error FROM services WHERE name = ?`, name).
-		Scan(&svc.Source, &manifest, &problem)
+	err := t.db.QueryRow(`SELECT source, manifest, manifest_error,format FROM services WHERE name = ?`, name).
+		Scan(&svc.Source, &manifest, &problem, &svc.Format)
 	if errors.Is(err, sql.ErrNoRows) {
 		return svc, fmt.Errorf("there is no service named %s", name)
 	}

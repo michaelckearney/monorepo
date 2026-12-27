@@ -69,7 +69,7 @@ type compiled struct {
 }
 
 func compile(svc Service) (compiled, error) {
-	js, err := service.Compile(svc.Source)
+	js, err := service.CompileFormat(max(1, svc.Format), svc.Source)
 	if err != nil {
 		return compiled{}, fmt.Errorf("%s does not compile: %w", svc.Manifest.Name, err)
 	}

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -30,31 +29,9 @@ func (claude) Pin() Pin {
 	}}
 }
 
-func (claude) Command(s Session) []string {
-	model := ""
-	if s.Model != "" {
-		model = " --model " + s.Model
-	}
-	if s.Continue {
-		model += " --continue"
-	}
-	return []string{"sh", "-c", fmt.Sprintf("exec %s -p --output-format json --dangerously-skip-permissions%s < %s > /result/answer", s.Program, model, s.Prompt)}
-}
-
-func (claude) Env(s Session) []string {
-	return []string{
-		"ANTHROPIC_BASE_URL=" + s.Proxy,
-		"ANTHROPIC_API_KEY=" + s.Token,
-		// Its sessions, in the folder the harness keeps.
-		"CLAUDE_CONFIG_DIR=" + State,
-		"DISABLE_AUTOUPDATER=1",
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
-		// The container is the sandbox: this lets it skip permissions.
-		"IS_SANDBOX=1",
-	}
-}
-
-func (claude) Provider() string { return "https://api.anthropic.com" }
+func (claude) Command(s Session) []string { return plan("claude-code", s).Command }
+func (claude) Env(s Session) []string     { return plan("claude-code", s).Env }
+func (claude) Provider() string           { return plan("claude-code", Session{}).Provider }
 
 // oauthBeta is the anthropic-beta flag a subscription's token needs.
 const oauthBeta = "oauth-2025-04-20"

@@ -46,46 +46,9 @@ func (codex) Pin() Pin {
 	}}
 }
 
-func (codex) Command(s Session) []string {
-	opts := "--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message " + Output + "/answer"
-	if s.Model != "" {
-		opts += " --model " + s.Model
-	}
-	// Continuing resumes the newest session in State, by its id, which
-	// ends its file's name.
-	run := fmt.Sprintf("exec %s exec %s - < %s", s.Program, opts, s.Prompt)
-	if s.Continue {
-		run = fmt.Sprintf(`last=$(ls -t %[1]s/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 1)
-if [ -n "$last" ]; then
-  id=$(basename "$last" .jsonl | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-  exec %[2]s exec %[3]s resume "$id" - < %[4]s
-fi
-%[5]s`, State, s.Program, opts, s.Prompt, run)
-	}
-	return []string{"sh", "-c", fmt.Sprintf(`printf '%%s' "$HARNESS_CODEX_CONFIG" > %s/config.toml || exit 1
-%s`, State, run)}
-}
-
-func (codex) Env(s Session) []string {
-	// WebSockets are off: the proxy forwards HTTP.
-	config := fmt.Sprintf(`model_provider = "harness"
-check_for_update_on_startup = false
-
-[model_providers.harness]
-name = "harness"
-base_url = %q
-wire_api = "responses"
-env_key = "HARNESS_CODEX_KEY"
-supports_websockets = false
-`, s.Proxy+"/backend-api/codex")
-	return []string{
-		"CODEX_HOME=" + State,
-		"HARNESS_CODEX_CONFIG=" + config,
-		"HARNESS_CODEX_KEY=" + s.Token,
-	}
-}
-
-func (codex) Provider() string { return "https://chatgpt.com" }
+func (codex) Command(s Session) []string { return plan("codex", s).Command }
+func (codex) Env(s Session) []string     { return plan("codex", s).Env }
+func (codex) Provider() string           { return plan("codex", Session{}).Provider }
 
 // codexRefreshURL is where ChatGPT's refresh tokens are spent, and
 // codexClientID the Codex CLI's OAuth client, which made them.

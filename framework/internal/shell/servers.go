@@ -24,6 +24,8 @@ const Local = "local"
 type Server struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	SSH  *SSH   `json:"ssh,omitempty"`
+	Port int    `json:"port,omitempty"`
 	// URL is the server's address, such as https://my-host.example. It is
 	// empty for the server on this computer.
 	URL string `json:"url,omitempty"`

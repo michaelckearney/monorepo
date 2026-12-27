@@ -14,15 +14,11 @@ import (
 	"time"
 )
 
-// fakeGitHub serves repo.yaml and releases whose runtimes are shell
-// scripts.
+// fakeGitHub serves releases whose runtimes are shell scripts.
 func fakeGitHub(t *testing.T, scripts map[string]string) {
 	t.Helper()
 	mux := http.NewServeMux()
 	var srv *httptest.Server
-	mux.HandleFunc("/raw/alex/sample/main/repo.yaml", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("# the sample\nversion: 1\nbots: {}\n"))
-	})
 	mux.HandleFunc("/api/repos/alex/sample/releases", func(w http.ResponseWriter, r *http.Request) {
 		var rels []map[string]any
 		for v, script := range scripts {
@@ -41,12 +37,12 @@ func fakeGitHub(t *testing.T, scripts map[string]string) {
 	})
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	api, raw = srv.URL+"/api", srv.URL+"/raw"
+	api = srv.URL + "/api"
 }
 
 func TestPickTheNewestUnderTheMajor(t *testing.T) {
 	fakeGitHub(t, map[string]string{"v1.2.0": "#!/bin/sh\n", "v1.10.0": "#!/bin/sh\n", "v1.9.3": "#!/bin/sh\n"})
-	l := &launcher{host: host{Repo: "alex/sample"}, dir: t.TempDir()}
+	l := &launcher{host: host{Repo: "alex/sample", Project: "harness", Major: 1}, dir: t.TempDir()}
 	v, err := l.pick(context.Background())
 	if err != nil || v != "v1.10.0" {
 		t.Fatalf("pick = %q, %v; want v1.10.0", v, err)
@@ -65,7 +61,7 @@ func TestABadReleaseGoesBackToTheLastGoodOne(t *testing.T) {
 		"v1.1.0": "#!/bin/sh\nexit 3\n",
 	})
 	settle = 2 * time.Second
-	l := &launcher{host: host{Repo: "alex/sample"}, dir: t.TempDir()}
+	l := &launcher{host: host{Repo: "alex/sample", Project: "harness", Major: 1}, dir: t.TempDir()}
 	if err := l.fetch(context.Background(), "v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
