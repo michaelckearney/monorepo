@@ -32,6 +32,9 @@ func (s *shell) serversOp(raw json.RawMessage, ask bool) (any, error) {
 	var a struct{ Op, ID, Name, URL string }
 	json.Unmarshal(raw, &a)
 	switch a.Op {
+	case "manage":
+		s.openServers()
+		return s.serverList(), nil
 	case "list":
 		return s.serverList(), nil
 	case "select":

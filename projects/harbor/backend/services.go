@@ -34,6 +34,7 @@ func Services() []desktop.Service {
 		window:  func(agent bool) engine.Window { return window{db: db, agent: agent} },
 		confirm: confirmer(db),
 	})
+	desktop.OnUpgrade(h.chats.agent.Drain, h.chats.agent.Idle)
 	h.icons.start()
 	// One MCP server, for Harbor's agent and for agents outside Harbor.
 	mcpHTTP, err := startMCP(h.server)

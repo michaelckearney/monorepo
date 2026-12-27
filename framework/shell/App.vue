@@ -2,6 +2,7 @@
 // The desktop shell's own page: what it shows when no server's page is in
 // the window. It asks the shell for its state through the bridge, and the
 // shell sends it again whenever it changes.
+import ManagedServer from "./ManagedServer.vue";
 import { computed, onMounted, ref } from "vue";
 import { Server as ServerIcon } from "lucide-vue-next";
 import { Button } from "@ui/components/button";
@@ -12,6 +13,7 @@ interface Server {
   id: string;
   name: string;
   url?: string;
+  ssh?: { Host: string; User: string; Port: number; Key: string };
 }
 interface State {
   app: string;
@@ -24,6 +26,7 @@ const state = ref<State | null>(null);
 const name = ref("");
 const address = ref("");
 const busy = ref(false);
+const managed = ref<Server | null>(null);
 const problem = ref("");
 
 onShell("state", (s) => {
@@ -76,6 +79,7 @@ async function connect() {
         </div>
       </section>
 
+      <ManagedServer v-else-if="page === 'settings' && managed" :server="managed" @close="managed = null" @done="managed = null; ask('back')" />
       <section v-else-if="page === 'settings'" class="flex w-full max-w-lg flex-col gap-6">
         <div class="flex items-center gap-2">
           <h1 class="flex-1 text-title font-semibold">Servers</h1>
@@ -89,9 +93,11 @@ async function connect() {
               <span v-if="s.url" class="ml-2 text-small text-muted-foreground">{{ s.url }}</span>
             </button>
             <span v-if="s.id === state?.shown" class="text-small text-muted-foreground">Showing</span>
-            <Button v-if="s.id !== 'local'" variant="ghost" size="xs" :aria-label="`Remove ${s.name}`" @click="ask('remove', { id: s.id })">Remove</Button>
+            <Button v-if="s.ssh" variant="outline" size="xs" @click="managed = s">Manage</Button>
+            <Button v-if="s.id !== 'local'" variant="ghost" size="xs" :aria-label="`Remove ${s.name}`" @click="ask('remove', { id: s.id })">{{ s.ssh ? "Forget" : "Remove" }}</Button>
           </li>
         </ul>
+        <Button variant="outline" class="self-start" @click="managed = { id: '', name: '' }">Set up over SSH</Button>
         <form class="flex flex-col gap-2" @submit.prevent="connect">
           <h2 class="text-title font-medium">Add a server</h2>
           <Input v-model="address" aria-label="Address" placeholder="https://my-host.example" autocomplete="off" spellcheck="false" />
