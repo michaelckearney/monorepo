@@ -59,7 +59,9 @@ func menu(name string, menus []Submenu, a menuActions) (*application.Menu, *appl
 	var restart *application.MenuItem
 	own := func(m *application.Menu) {
 		m.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { a.settings() })
-		m.Add("Servers…").OnClick(func(*application.Context) { a.servers() })
+		if a.servers != nil {
+			m.Add("Servers…").OnClick(func(*application.Context) { a.servers() })
+		}
 		restart = m.Add("Restart to Update").SetHidden(true)
 		restart.OnClick(func(*application.Context) { a.restart() })
 	}
