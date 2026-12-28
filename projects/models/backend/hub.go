@@ -36,6 +36,43 @@ type file struct {
 
 var digest = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
+type Reference struct {
+	Name        string `json:"name"`
+	Commit      string `json:"commit"`
+	Description string `json:"description"`
+}
+
+func (m *Library) References(ctx context.Context, id string) ([]Reference, error) {
+	if m.hub == nil || !validID(id) {
+		return nil, errors.New("Enter a Hugging Face model ID")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	type ref struct {
+		Name         string
+		TargetCommit string
+	}
+	var metadata struct{ Branches, Tags []ref }
+	base := "/api/models/" + id
+	if err := m.hub.json(ctx, base+"/refs", &metadata); err != nil {
+		return nil, err
+	}
+	var refs []Reference
+	for _, branch := range metadata.Branches {
+		refs = append(refs, Reference{branch.Name, branch.TargetCommit, "Branch"})
+	}
+	for _, tag := range metadata.Tags {
+		refs = append(refs, Reference{tag.TargetCommit, tag.TargetCommit, "Tag " + tag.Name})
+	}
+	var history []struct{ ID, Title, Date string }
+	if err := m.hub.json(ctx, base+"/commits/main", &history); err == nil {
+		for _, c := range history {
+			refs = append(refs, Reference{c.ID, c.ID, strings.Split(c.Date, "T")[0] + " · " + c.Title})
+		}
+	}
+	return refs, nil
+}
+
 func (m *Library) Search(ctx context.Context, query string) ([]result, error) {
 	if m.hub == nil {
 		return nil, errors.New("Connect to a Models server")
@@ -92,15 +129,9 @@ func (h *hub) repo(id string) string {
 }
 
 func (h *hub) download(ctx context.Context, c Config, progress func(int64, int64)) (string, int64, error) {
-	var metadata struct {
-		Commit string `json:"sha"`
-		Files  []file `json:"siblings"`
-	}
-	if err := h.json(ctx, "/api/models/"+c.ID+"/revision/"+c.Revision+"?blobs=true", &metadata); err != nil {
+	metadata, err := h.metadata(ctx, c.ID, c.Revision)
+	if err != nil {
 		return "", 0, err
-	}
-	if len(metadata.Commit) != 40 || !digest.MatchString(metadata.Commit) || len(metadata.Files) == 0 {
-		return "", 0, errors.New("Missing revision or files")
 	}
 	repo := h.repo(c.ID)
 	snapshot := filepath.Join(repo, "snapshots", metadata.Commit)
@@ -120,7 +151,7 @@ func (h *hub) download(ctx context.Context, c Config, progress func(int64, int64
 		if f.LFS != nil {
 			key = f.LFS.Hash
 		}
-		if !digest.MatchString(key) {
+		if !digest.MatchString(key) || f.LFS == nil && len(key) != 40 || f.LFS != nil && len(key) != 64 {
 			return "", 0, fmt.Errorf("Missing checksum for %s", f.Name)
 		}
 		blob := filepath.Join(repo, "blobs", key)
@@ -153,6 +184,9 @@ func (h *hub) download(ctx context.Context, c Config, progress func(int64, int64
 		}
 		done += f.Size
 		progress(done, total)
+	}
+	if err := h.saveManifest(c.ID, metadata); err != nil {
+		return "", 0, err
 	}
 	return metadata.Commit, total, nil
 }
@@ -236,7 +270,7 @@ func copyVerified(ctx context.Context, source io.Reader, tmp *os.File, sum hash.
 // A blob may belong to several revisions. Only remove links in the chosen
 // snapshot, then reclaim blobs that no remaining snapshot references.
 func (h *hub) remove(v Model) error {
-	if v.Commit == "" || !digest.MatchString(v.Commit) || !repoID.MatchString(v.ID) {
+	if len(v.Commit) != 40 || !digest.MatchString(v.Commit) || !validID(v.ID) {
 		return errors.New("No cached revision")
 	}
 	repo := h.repo(v.ID)
@@ -255,7 +289,7 @@ func (h *hub) remove(v Model) error {
 			return err
 		}
 		target := filepath.Join(filepath.Dir(path), link)
-		if filepath.Dir(target) != filepath.Join(repo, "blobs") {
+		if !strings.HasPrefix(target, filepath.Join(repo, "blobs")+"/") || !digest.MatchString(filepath.Base(target)) {
 			return nil
 		}
 		if !strings.HasPrefix(path, selected+"/") {
@@ -269,6 +303,9 @@ func (h *hub) remove(v Model) error {
 		return err
 	}
 	if err := os.RemoveAll(selected); err != nil {
+		return err
+	}
+	if err := os.Remove(h.manifestPath(v.ID, v.Commit)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	for path, unused := range files {
