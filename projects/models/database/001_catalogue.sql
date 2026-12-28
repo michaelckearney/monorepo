@@ -1,0 +1,15 @@
+CREATE TABLE models (
+    id TEXT PRIMARY KEY,
+    settings TEXT NOT NULL,
+    commit_hash TEXT NOT NULL DEFAULT '',
+    bytes INTEGER NOT NULL DEFAULT 0,
+    prepared INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE activity (
+    id INTEGER PRIMARY KEY,
+    time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    model TEXT NOT NULL,
+    message TEXT NOT NULL
+);
