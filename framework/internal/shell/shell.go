@@ -31,6 +31,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework/browser/securitykey"
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
 	"github.com/michaelckearney/monorepo/framework/internal/feature"
+	"github.com/michaelckearney/monorepo/framework/internal/managed"
 	"github.com/michaelckearney/monorepo/framework/internal/server"
 )
 
@@ -116,7 +117,11 @@ func Run(o Options) {
 			ApplicationID: o.ID,
 		},
 	})
-	s.menu, s.restartItem = menu(o.Name, o.Menus, menuActions{event: s.menuEvent, settings: s.openSettings, servers: s.openServers, restart: func() {
+	servers := s.openServers
+	if managed.Application.ConnectionsOnly {
+		servers = nil
+	}
+	s.menu, s.restartItem = menu(o.Name, o.Menus, menuActions{event: s.menuEvent, settings: s.openSettings, servers: servers, restart: func() {
 		if err := s.restart(); err != nil {
 			log.Printf("%s: restarting to update: %v", o.Name, err)
 		}
