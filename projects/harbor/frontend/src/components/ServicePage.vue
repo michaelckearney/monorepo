@@ -10,7 +10,7 @@ import DeleteButton from "@ui/components/DeleteButton.vue";
 import EffectBadge from "./EffectBadge.vue";
 import SignInStatus from "./SignInStatus.vue";
 import ToolRunner from "./ToolRunner.vue";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 import IconButton from "@ui/components/IconButton.vue";
 import ServiceIcon from "./ServiceIcon.vue";
 
