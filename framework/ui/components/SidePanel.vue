@@ -43,7 +43,7 @@ const windowWidth = ref(window.innerWidth);
 const dragged = ref<Panel | null>(null);
 const dragging = ref(false);
 const panel = computed(() => dragged.value ?? savedPanel.value);
-const shown = computed(() => (panel.value.collapsed ? strip : panel.value.width));
+const shown = computed(() => panel.value.collapsed ? strip : Math.min(panel.value.width, maximum.value));
 const maximum = computed(() => {
   const other = otherPanel(props.other);
   return Math.max(props.minimum, windowWidth.value - middle - (other.collapsed ? strip : other.width));
@@ -67,6 +67,11 @@ function save(next: Panel) {
     savePanel(props.name, { width: Math.round(next.width), collapsed: next.collapsed }).catch(console.error);
   }
 }
+
+function reveal() {
+  if (panel.value.collapsed) save(open(panel.value.width));
+}
+defineExpose({ reveal });
 
 function toggle() {
   save(panel.value.collapsed ? open(panel.value.width) : { ...panel.value, collapsed: true });
@@ -162,7 +167,8 @@ onBeforeUnmount(() => {
           <div class="flex shrink-0 items-center gap-1"><slot name="actions" /></div>
         </template>
       </header>
-      <div v-if="panel.collapsed" class="flex flex-1 flex-col items-center justify-end p-2">
+      <div v-if="panel.collapsed" class="flex min-h-0 flex-1 flex-col items-center justify-end p-2">
+        <div v-if="$slots.collapsed" class="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto"><slot name="collapsed" /></div>
         <Tip :label="`Show ${label}`" :side="side === 'left' ? 'right' : 'left'">
           <button
             type="button"
@@ -175,7 +181,7 @@ onBeforeUnmount(() => {
         </Tip>
       </div>
       <!-- Hidden rather than removed when collapsed, so a chat's unsent message is still there. -->
-      <div v-show="!panel.collapsed" class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${panel.width}px` }">
+      <div v-show="!panel.collapsed" class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${shown}px` }">
         <slot />
       </div>
     </div>

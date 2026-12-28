@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, onUnmounted } from "vue";
 import { Check, Copy } from "lucide-vue-next";
-import IconButton from "@ui/components/IconButton.vue";
+import IconButton from "./IconButton.vue";
 
 // Copies text, and shows a check for a moment after.
 const props = defineProps<{ text: string; label?: string }>();
 const copied = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+onUnmounted(() => clearTimeout(timer));
 async function copy() {
   await navigator.clipboard.writeText(props.text);
   copied.value = true;

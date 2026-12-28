@@ -11,7 +11,7 @@ import { askAgent, close, open } from "../navigation";
 import { signIn as signInTo, signingIn, signInProblem } from "../services";
 import DeleteButton from "@ui/components/DeleteButton.vue";
 import IconButton from "@ui/components/IconButton.vue";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 
 const props = defineProps<{ id: number }>();
 

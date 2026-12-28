@@ -1,19 +1,15 @@
 package shell
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,91 +18,7 @@ import (
 	"github.com/michaelckearney/monorepo/framework/internal/managed"
 )
 
-type SSH struct {
-	Host, User, Key string
-	Port            int
-}
-
-var hostName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`)
-var login = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]*$`)
-
-func (h SSH) args() ([]string, error) {
-	if !hostName.MatchString(h.Host) || !login.MatchString(h.User) || h.Port < 1 || h.Port > 65535 {
-		return nil, errors.New("invalid SSH host, user or port")
-	}
-	args := []string{"-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-p", strconv.Itoa(h.Port), "-l", h.User}
-	if h.Key != "" {
-		args = append(args, "-i", h.Key)
-	}
-	return args, nil
-}
-
-func (h SSH) run(ctx context.Context, cmd string, input io.Reader) ([]byte, error) {
-	args, err := h.args()
-	if err != nil {
-		return nil, err
-	}
-	c := exec.CommandContext(ctx, "ssh", append(args, h.Host, cmd)...)
-	c.Stdin = input
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
-	out, err := c.Output()
-	if err != nil {
-		return nil, fmt.Errorf("SSH: %s: %w", strings.TrimSpace(stderr.String()), err)
-	}
-	return out, nil
-}
-
-func (h SSH) platform(ctx context.Context) (string, error) {
-	command := `set -e
-test "$(uname -s)" = Linux || { echo "Linux required" >&2; exit 1; }
-systemctl --user show-environment >/dev/null
-test "$(loginctl show-user "$(id -u)" -p Linger --value)" = yes || { echo "Enable lingering for this user" >&2; exit 1; }
-test "$(df -Pk "$HOME" | awk 'END {print $4}')" -ge 1048576 || { echo "At least 1 GB of free disk space required" >&2; exit 1; }
-`
-	if managed.Application.Docker {
-		command += "docker info >/dev/null\ncommand -v git >/dev/null\n"
-	}
-	out, err := h.run(ctx, command+"uname -m", nil)
-	if err != nil {
-		return "", err
-	}
-	switch strings.TrimSpace(string(out)) {
-	case "x86_64":
-		return "linux-amd64", nil
-	case "aarch64":
-		return "linux-arm64", nil
-	}
-	return "", errors.New("unsupported CPU architecture")
-}
-
-func (h SSH) tunnel(ctx context.Context, port int) (string, string, context.CancelFunc, error) {
-	args, err := h.args()
-	if err != nil {
-		return "", "", nil, err
-	}
-	token, err := h.run(ctx, "cat ~/."+appstate.Project+"/managed/token", nil)
-	if err != nil {
-		return "", "", nil, err
-	}
-	if len(token) != 64 {
-		return "", "", nil, errors.New("invalid installation token")
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", "", nil, err
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	ctx, cancel := context.WithCancel(ctx)
-	c := exec.CommandContext(ctx, "ssh", append(args, "-N", "-o", "ExitOnForwardFailure=yes", "-L", fmt.Sprintf("%s:127.0.0.1:%d", addr, port), h.Host)...)
-	if err := c.Start(); err != nil {
-		cancel()
-		return "", "", nil, err
-	}
-	go func() { c.Wait(); cancel() }()
-	return "http://" + addr, string(token), cancel, nil
-}
+type SSH = managed.SSH
 
 type manageArgs struct {
 	Op, ID, Name      string
@@ -182,12 +94,12 @@ func releasesFor(ctx context.Context, platform string) ([]int, map[int]available
 	return majors, latest, nil
 }
 
-func (h SSH) installLauncher(ctx context.Context, platform string, major int) error {
+func installLauncher(ctx context.Context, ssh SSH, host managed.Host, platform string) error {
 	_, versions, err := releasesFor(ctx, platform)
 	if err != nil {
 		return err
 	}
-	selected, ok := versions[major]
+	selected, ok := versions[host.Major]
 	if !ok {
 		return errors.New("no launcher for selected version")
 	}
@@ -196,42 +108,7 @@ func (h SSH) installLauncher(ctx context.Context, platform string, major int) er
 	if err != nil {
 		return err
 	}
-	asset, err := r.get(ctx, selected.launcher)
-	if err != nil {
-		return err
-	}
-	defer asset.Body.Close()
-	cmd := fmt.Sprintf(`set -eu
-umask 077
-mkdir -p ~/.%[1]s
-cd ~/.%[1]s
-test ! -e managed || { echo "Already installed" >&2; exit 1; }
-file=$(mktemp ./launcher.XXXXXX)
-trap 'rm -f "$file"' EXIT
-cat > "$file"
-echo "%[2]x  $file" | sha256sum -c - >/dev/null
-chmod 700 "$file"
-mv "$file" launcher`, r.project, checksum)
-	_, err = h.run(ctx, cmd, asset.Body)
-	return err
-}
-
-func (h SSH) manage(ctx context.Context, req managed.Request) (managed.Status, error) {
-	var status managed.Status
-	data, err := json.Marshal(req)
-	if err != nil {
-		return status, err
-	}
-	path := "~/." + req.Project + "/managed/launcher"
-	if req.Op == "install" {
-		path = "~/." + req.Project + "/launcher"
-	}
-	command := path + " manage " + req.Project
-	out, err := h.run(ctx, command, bytes.NewReader(data))
-	if err != nil {
-		return status, err
-	}
-	return status, json.Unmarshal(out, &status)
+	return ssh.InstallLauncher(ctx, host, selected.launcher, checksum)
 }
 
 // Manage runs the same provisioning path without opening a window, for
@@ -266,7 +143,7 @@ func (s *shell) manageServer(a manageArgs) (setup, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	result := setup{Fields: managed.Application.Fields}
-	if !login.MatchString(appstate.Project) {
+	if !regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]*$`).MatchString(appstate.Project) {
 		return result, errors.New("invalid project")
 	}
 	var sv Server
@@ -289,26 +166,26 @@ func (s *shell) manageServer(a manageArgs) (setup, error) {
 		if !s.confirm("Uninstall "+sv.Name+"?", "This removes the server, service and credentials from "+a.SSH.Host+".", "Uninstall") {
 			return result, errCancelled
 		}
-		if _, err := a.SSH.manage(ctx, req); err != nil {
+		if _, err := a.SSH.Manage(ctx, req); err != nil {
 			return result, err
 		}
 		_, err := s.removeServer(a.ID, false)
 		return result, err
 	}
 	if a.Op == "refresh" {
-		status, err := a.SSH.manage(ctx, managed.Request{Op: "status", Host: req.Host})
+		status, err := a.SSH.Manage(ctx, managed.Request{Op: "status", Host: req.Host})
 		result.Status = status
 		return result, err
 	}
 	if a.Op == "status" || a.Op == "configure" {
-		status, err := a.SSH.manage(ctx, managed.Request{Op: "status", Host: req.Host})
+		status, err := a.SSH.Manage(ctx, managed.Request{Op: "status", Host: req.Host})
 		if err != nil {
 			return result, err
 		}
 		result.Status = status
 	}
 	if a.Op == "status" || a.Op == "inspect" {
-		platform, err := a.SSH.platform(ctx)
+		platform, err := a.SSH.Platform(ctx, managed.Application.Docker)
 		if err != nil {
 			return result, err
 		}
@@ -367,15 +244,15 @@ func (s *shell) manageServer(a manageArgs) (setup, error) {
 			}
 			req.Handoff = string(b)
 		}
-		platform, err := a.SSH.platform(ctx)
+		platform, err := a.SSH.Platform(ctx, managed.Application.Docker)
 		if err != nil {
 			return result, err
 		}
-		if err := a.SSH.installLauncher(ctx, platform, a.Major); err != nil {
+		if err := installLauncher(ctx, a.SSH, req.Host, platform); err != nil {
 			return result, err
 		}
 	}
-	status, err := a.SSH.manage(ctx, req)
+	status, err := a.SSH.Manage(ctx, req)
 	if err != nil {
 		return result, err
 	}

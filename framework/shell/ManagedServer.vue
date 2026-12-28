@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { Button } from "@ui/components/button";
+import SSHFields from "@ui/components/SSHFields.vue";
 import { Input } from "@ui/components/input";
 import { bridge } from "../runtime";
 
@@ -81,10 +82,7 @@ onUnmounted(() => clearInterval(timer));
     <p v-if="error" role="alert" class="text-small text-destructive">{{ error }}</p>
     <p v-if="pending" role="status">{{ pending === "install" ? "Installing server…" : "Connecting…" }}</p>
     <form v-if="!setup && !existing" class="grid gap-3" @submit.prevent="run('inspect')">
-      <label>Host<Input v-model="ssh.Host" required /></label>
-      <label>Username<Input v-model="ssh.User" required /></label>
-      <label>Port<Input v-model.number="ssh.Port" type="number" required min="1" max="65535" /></label>
-      <label>Identity file<Input v-model="ssh.Key" placeholder="Use SSH agent" /></label>
+      <SSHFields v-model="ssh" />
       <label>Name<Input v-model="name" placeholder="Optional" /></label>
       <Button type="submit" :disabled="!!pending">Check connection</Button>
     </form>

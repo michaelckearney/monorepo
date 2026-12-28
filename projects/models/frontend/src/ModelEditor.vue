@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { Library, type Config, type Device, type Recipe, type Snapshot } from "@backend";
+import { library } from "./node";
+import { type Config, type Device, type Recipe, type Snapshot } from "@backend";
+import Select from "@ui/components/Select.vue";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { Textarea } from "@ui/components/textarea";
 import { Checkbox } from "@ui/components/checkbox";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@ui/components/dialog";
 
-const props = defineProps<{ revision: Snapshot; devices: Device[]; initial?: Config; copy: boolean }>();
+const props = defineProps<{ node: string; revision: Snapshot; devices: Device[]; initial?: Config; copy: boolean }>();
+const Library = library(props.node);
 const emit = defineEmits<{ close: []; saved: [key: string] }>();
 const draft = ref<Config>({
   key: "", name: "Default", engine: "vLLM", image: "", memory: 90, context: 0, quantization: "",
@@ -31,12 +34,18 @@ const preview = ref("");
 const engine = computed(() => draft.value.engine);
 const publisher = computed(() => engine.value === "vLLM" ? "vLLM Recipes" : "SGLang Cookbook");
 
+function rocmImage() {
+  if (vendor.value !== "AMD" || engine.value !== "SGLang") return "";
+  const name = props.devices.find(d => d.id === chosen.value[0])?.name.toLowerCase() ?? "";
+  const family = /mi3[02]/.test(name) ? "mi30x" : /mi35/.test(name) ? "mi35x" : "";
+  return family ? "lmsysorg/sglang-rocm:v1.0.1-rocm724-" + family : "";
+}
 function defaults() {
   const images: Record<string, string> = engine.value === "vLLM"
     ? { NVIDIA: "vllm/vllm-openai:v0.28.0", AMD: "vllm/vllm-openai-rocm:latest", Intel: "vllm/vllm-openai-xpu:latest" }
-    : { NVIDIA: "lmsysorg/sglang:v1.0.1-cu130", AMD: "lmsysorg/sglang-rocm:latest" };
+    : { NVIDIA: "lmsysorg/sglang:v1.0.1" };
   Object.assign(draft.value, {
-    image: images[vendor.value ?? ""] ?? "", arguments: "", environment: "",
+    image: images[vendor.value ?? ""] ?? rocmImage(), arguments: "", environment: "",
     source: "", context: 0, quantization: "", hostIPC: false, unconfined: false,
   });
 }
@@ -101,9 +110,9 @@ async function save() {
           <div class="grid grid-cols-2 gap-3">
             <label class="grid gap-1">Name<Input v-model="draft.name" required maxlength="90" /></label>
             <label class="grid gap-1">Engine
-              <select v-model="draft.engine" class="h-control rounded-md border bg-background px-3" @change="defaults">
+              <Select v-model="draft.engine" @change="defaults">
                 <option>vLLM</option><option>SGLang</option>
-              </select>
+              </Select>
             </label>
           </div>
           <fieldset class="grid gap-2">
@@ -121,25 +130,25 @@ async function save() {
             <p v-else-if="suggestionError" role="alert">{{ suggestionError }}</p>
             <p v-else-if="!suggestions.length" class="text-muted-foreground">No matching {{ publisher }} settings for this hardware.</p>
             <div v-else class="flex items-center gap-2">
-              <select v-model="selected" aria-label="Recommendation" class="h-control min-w-0 flex-1 rounded-md border bg-background px-3">
+              <Select v-model="selected" aria-label="Recommendation" class="flex-1">
                 <option v-for="(s, i) in suggestions" :key="i" :value="i">{{ publisher }} · {{ s.hardware }} · {{ s.label }}</option>
-              </select>
+              </Select>
               <Button type="button" variant="outline" @click="apply">Apply</Button>
             </div>
             <p v-if="draft.source" class="break-all text-muted-foreground">{{ draft.source }}</p>
           </div>
           <label class="grid gap-1">Container image
             <Input v-model="draft.image" placeholder="Registry image with tag or digest" required />
-            <span class="text-small text-muted-foreground">Saving resolves the image to a digest and pulls it if needed.</span>
+            <span class="text-small text-muted-foreground">{{ vendor === "AMD" && engine === "SGLang" ? "Choose a ROCm build matching your GPU and driver." : "Saving resolves the image to a digest and pulls it if needed." }}</span>
           </label>
           <div class="grid grid-cols-2 gap-3">
             <label class="grid gap-1">Context length<Input v-model="draft.context" type="number" min="0" required /></label>
             <label class="grid gap-1">Memory target (%)<Input v-model="draft.memory" type="number" min="1" max="100" required /></label>
             <label class="grid gap-1">Quantization<Input v-model="draft.quantization" placeholder="Automatic" /></label>
             <label class="grid gap-1">Serving policy
-              <select v-model="draft.policy" class="h-control rounded-md border bg-background px-3">
+              <Select v-model="draft.policy">
                 <option>On demand</option><option>Keep loaded</option><option>Shared</option>
-              </select>
+              </Select>
             </label>
           </div>
           <p class="text-small text-muted-foreground">A context length of 0 uses the engine default.</p>
