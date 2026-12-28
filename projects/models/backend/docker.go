@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -188,7 +189,7 @@ func (d docker) arguments(v Model, devices []Device) ([]string, error) {
 	if binary == "sglang" {
 		args = append(args, "--enable-metrics", "--model-path")
 	}
-	args = append(args, v.ID, "--revision", v.Commit, "--host", "0.0.0.0", "--port", "8000", memoryFlag, strconv.FormatFloat(float64(v.Memory)/100, 'f', 2, 64))
+	args = append(args, v.ID, "--served-model-name", v.ID, "--revision", v.Commit, "--host", "0.0.0.0", "--port", "8000", memoryFlag, strconv.FormatFloat(float64(v.Memory)/100, 'f', 2, 64))
 	if v.Context > 0 {
 		args = append(args, contextFlag, strconv.Itoa(v.Context))
 	}
@@ -213,8 +214,22 @@ func (d docker) arguments(v Model, devices []Device) ([]string, error) {
 func (m *Library) clearGenerated(v *Model) error {
 	d, ok := m.engine.(docker)
 	if ok {
-		if err := os.RemoveAll(d.generated(v.Key)); err != nil {
-			return err
+		path := d.generated(v.Key)
+		if err := os.RemoveAll(path); err != nil {
+			if !os.IsPermission(err) {
+				return err
+			}
+			// Root in an engine image may own nested cache directories. Give
+			// ownership back only inside this configuration's managed directory.
+			ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
+			defer cancel()
+			owner := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+			if _, e := command(ctx, "docker", "run", "--rm", "--pull=never", "--network=none", "--entrypoint", "/bin/chown", "-v", path+":/generated", v.Image, "-R", owner, "/generated"); e != nil {
+				return errors.Join(err, e)
+			}
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
 		}
 	}
 	v.Tested = false
@@ -224,7 +239,19 @@ func (m *Library) clearGenerated(v *Model) error {
 
 func (d docker) alive(ctx context.Context, id string) bool {
 	_, err := d.address(ctx, id)
-	return err == nil || !strings.Contains(err.Error(), "No such container") || !strings.Contains(err.Error(), "No such container")
+	return err == nil || !strings.Contains(err.Error(), "No such container")
+}
+
+// Keep the tail while Docker is running. With --rm the daemon removes
+// the logs along with a container that exits before becoming healthy.
+type logTail struct{ bytes.Buffer }
+
+func (t *logTail) Write(p []byte) (int, error) {
+	n, err := t.Buffer.Write(p)
+	if t.Len() > 8192 {
+		t.Next(t.Len() - 8192)
+	}
+	return n, err
 }
 func (d docker) start(ctx context.Context, v Model) (addr string, err error) {
 	devices := detect(ctx)
@@ -247,13 +274,21 @@ func (d docker) start(ctx context.Context, v Model) (addr string, err error) {
 		}
 		return "", err
 	}
+	logCtx, endLogs := context.WithCancel(ctx)
+	logs := &logTail{}
+	follow := exec.CommandContext(logCtx, "docker", "logs", "--follow", "--tail", "40", d.name(v.Key))
+	follow.Stdout, follow.Stderr = logs, logs
+	started := follow.Start() == nil
 	defer func() {
+		endLogs()
+		if started {
+			follow.Wait()
+		}
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
-			logs, _ := command(cleanup, "docker", "logs", "--tail", "12", d.name(v.Key))
-			if logs != "" {
-				err = fmt.Errorf("%w\n%s", err, logs)
+			if logs.Len() > 0 {
+				err = fmt.Errorf("%w\n%s", err, logs.String())
 			}
 			if stopErr := d.stop(cleanup, v.Key); stopErr != nil {
 				err = errors.Join(err, stopErr)

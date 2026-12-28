@@ -77,6 +77,7 @@ func (l *launcher) serve(ctx context.Context) int {
 func (l *launcher) run(ctx context.Context, v string) (code int, next bool) {
 	cmd := exec.Command(l.bin(v), "serve")
 	cmd.Env = append(os.Environ(), "DESKTOP_DATA_DIR="+filepath.Join(filepath.Dir(l.dir), "data"), "DESKTOP_TOKEN_FILE="+filepath.Join(filepath.Dir(l.dir), "token"), "DESKTOP_ADDRESS="+fmt.Sprintf("127.0.0.1:%d", l.host.Port))
+	cmd.Env = append(cmd.Env, "DESKTOP_INSTANCE="+l.host.Instance)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		log.Printf("starting %s: %v", v, err)

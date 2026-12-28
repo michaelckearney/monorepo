@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NavRow from "./NavRow.vue";
 import { provide, type Component } from "vue";
 import { DialogContent, DialogOverlay, DialogRoot, DialogTitle } from "reka-ui";
 import { closeSettingsKey } from "../settings";
@@ -25,13 +26,10 @@ provide(closeSettingsKey, () => emit("update:open", null));
     >
       <nav aria-label="Settings" class="flex w-48 shrink-0 flex-col gap-0.5 border-r bg-sidebar p-2">
         <DialogTitle class="px-2 pb-2 pt-1.5 text-title font-semibold">Settings</DialogTitle>
-        <button
+        <NavRow
           v-for="s in sections"
           :key="s.value"
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sidebar-foreground hover:bg-sidebar-accent"
-          :class="props.open === s.value && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'"
-          :aria-current="props.open === s.value ? 'page' : undefined"
+          :selected="props.open === s.value"
           @click="emit('update:open', s.value)"
         >
           <component :is="s.icon" class="size-4 text-muted-foreground" />{{ s.label }}
@@ -39,7 +37,7 @@ provide(closeSettingsKey, () => emit("update:open", null));
             <span class="ml-auto size-1.5 shrink-0 rounded-full bg-warning" :title="s.alert"></span>
             <span class="sr-only">({{ s.alert }})</span>
           </template>
-        </button>
+        </NavRow>
       </nav>
       <div class="flex min-w-0 flex-1 flex-col">
         <slot v-if="props.open" :name="props.open" />

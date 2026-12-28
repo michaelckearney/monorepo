@@ -22,18 +22,25 @@ import (
 var namePattern = regexp.MustCompile("^[a-z][a-z0-9_-]*$")
 
 func command(ctx context.Context, args []string) error {
-	if len(args) != 2 || !namePattern.MatchString(args[1]) {
+	if len(args) < 2 || len(args) > 3 || !namePattern.MatchString(args[1]) || len(args) == 3 && !namePattern.MatchString(args[2]) {
 		return errors.New("usage: launcher serve|manage <project>")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	root := filepath.Join(home, "."+args[1], "managed")
+	target := managed.Host{Project: args[1]}
+	if len(args) == 3 {
+		target.Instance = args[2]
+	}
+	root := filepath.Join(home, "."+target.Installation(), "managed")
 	l := &launcher{dir: filepath.Join(root, "runtimes")}
 	if args[0] == "serve" {
 		if err := managed.Load(filepath.Join(root, "host"), &l.host); err != nil {
 			return err
+		}
+		if l.host.Project != target.Project || l.host.Instance != target.Instance {
+			return errors.New("wrong installation")
 		}
 		if l.serve(ctx) != 0 {
 			return errors.New("server stopped")
@@ -47,7 +54,7 @@ func command(ctx context.Context, args []string) error {
 	if err := json.NewDecoder(io.LimitReader(os.Stdin, 4<<20)).Decode(&req); err != nil {
 		return err
 	}
-	if req.Project != args[1] {
+	if req.Project != args[1] || req.Instance != target.Instance {
 		return errors.New("wrong project")
 	}
 	result, err := l.manage(ctx, root, req)
@@ -59,7 +66,7 @@ func command(ctx context.Context, args []string) error {
 
 func (l *launcher) manage(ctx context.Context, root string, r managed.Request) (result managed.Status, failure error) {
 	var status managed.Status
-	unit := "desktop-" + r.Project + ".service"
+	unit := "desktop-" + r.Installation() + ".service"
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return status, err
@@ -110,7 +117,7 @@ func (l *launcher) manage(ctx context.Context, root string, r managed.Request) (
 		if err := managed.Load(hostFile, &l.host); err != nil {
 			return status, err
 		}
-		if l.host.Project != r.Project {
+		if l.host.Project != r.Project || l.host.Instance != r.Instance {
 			return status, errors.New("wrong installation")
 		}
 	}
@@ -234,7 +241,11 @@ func (l *launcher) manage(ctx context.Context, root string, r managed.Request) (
 		if err := os.MkdirAll(filepath.Dir(unitFile), 0700); err != nil {
 			return status, err
 		}
-		service := fmt.Sprintf("[Unit]\nDescription=%s server\n[Service]\nExecStart=%%h/.%s/managed/launcher serve %s\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=90\nUMask=0077\n[Install]\nWantedBy=default.target\n", r.Project, r.Project, r.Project)
+		args := r.Project
+		if r.Instance != "" {
+			args += " " + r.Instance
+		}
+		service := fmt.Sprintf("[Unit]\nDescription=%s server\n[Service]\nExecStart=%%h/.%s/managed/launcher serve %s\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=90\nUMask=0077\n[Install]\nWantedBy=default.target\n", r.Installation(), r.Installation(), args)
 		if err := managed.Write(unitFile, []byte(service)); err != nil {
 			return status, err
 		}
