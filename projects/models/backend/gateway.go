@@ -19,7 +19,7 @@ type engine interface {
 	start(context.Context, Model) (string, error)
 	stop(context.Context, string) error
 	recover(context.Context, map[string]*Model) (map[string]string, error)
-	gpu(context.Context) string
+
 	alive(context.Context, string) bool
 }
 
@@ -45,8 +45,8 @@ func (m *Library) restorePinned() {
 	defer m.mu.Unlock()
 	for id, v := range m.models {
 		if v.Enabled && v.Policy == "Keep loaded" && m.running[id] == "" {
-			m.job(id, "Warm up", func(ctx context.Context) error {
-				_, release, err := m.acquire(ctx, id, "Warm up")
+			m.job(id, "Start", func(ctx context.Context) error {
+				_, release, err := m.acquire(ctx, id, "Start")
 				if err == nil {
 					release()
 				}
@@ -77,7 +77,7 @@ func (m *Library) acquire(ctx context.Context, id, action string) (string, func(
 			return "", nil, err
 		}
 		v := m.models[id]
-		if v == nil || action == "" && !v.Enabled {
+		if v == nil || action == "" && !v.Enabled || action != "Unload" && !m.cached(v.ID, v.Commit) {
 			return "", nil, errors.New("Model is unavailable")
 		}
 		if !m.switching && m.queue[0] == q {
@@ -111,7 +111,7 @@ func (m *Library) acquire(ctx context.Context, id, action string) (string, func(
 				m.switching = false
 				if err != nil {
 					v.Problem = err.Error()
-					m.record(id, err.Error())
+					m.record(v.ID, err.Error())
 					for _, r := range m.queue {
 						if r.id == id && r.action == "" {
 							r.action = "Failed"
@@ -140,7 +140,7 @@ func (m *Library) acquire(ctx context.Context, id, action string) (string, func(
 
 func (m *Library) evict(v *Model, action string) ([]string, error) {
 	if action == "Unload" {
-		return []string{v.ID}, nil
+		return []string{v.Key}, nil
 	}
 	var victims []string
 	memory := v.Memory
@@ -151,11 +151,14 @@ func (m *Library) evict(v *Model, action string) ([]string, error) {
 	slices.Sort(ids)
 	for _, id := range ids {
 		other := m.models[id]
+		if !overlaps(v.Devices, other.Devices) {
+			continue
+		}
 		if v.Policy == "Shared" && other.Policy == "Shared" && memory+other.Memory <= 100 {
 			memory += other.Memory
 			continue
 		}
-		if other.Policy == "Keep loaded" && action == "" {
+		if other.Policy == "Keep loaded" && other.Enabled && action == "" {
 			return nil, fmt.Errorf("%s is pinned. Unload it or change its policy", id)
 		}
 		victims = append(victims, id)
@@ -180,17 +183,17 @@ func (m *Library) transition(ctx context.Context, v *Model, action string, victi
 		delete(m.running, id)
 		old.Started = ""
 		old.Status = "Unloaded"
-		m.record(id, "Unloaded")
+		m.record(old.ID, "Unloaded "+old.Name)
 	}
 	if action == "Unload" {
 		return nil
 	}
 	v.Status = "Starting"
 	v.Problem = ""
-	m.record(v.ID, "Starting vLLM")
+	m.record(v.ID, "Starting "+v.Engine+" · "+v.Name)
 	started := time.Now()
 	timeout := 570 * time.Second
-	if action == "Prepare" {
+	if action == "Start" {
 		timeout = time.Hour
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -200,19 +203,19 @@ func (m *Library) transition(ctx context.Context, v *Model, action string, victi
 	addr, err := m.engine.start(ctx, model)
 	m.mu.Lock()
 	if err == nil && addr == "" {
-		err = errors.New("vLLM did not provide an endpoint")
+		err = errors.New("Engine did not provide an endpoint")
 	}
 	if err != nil {
 		v.Status = "Unloaded"
 		return err
 	}
-	m.running[v.ID] = addr
+	m.running[v.Key] = addr
 	v.Status = "Running"
 	v.Started = time.Now().UTC().Format(time.RFC3339)
-	if !v.Prepared {
-		v.Prepared = true
+	if !v.Tested {
+		v.Tested = true
 		if err := m.store(v); err != nil {
-			v.Prepared = false
+			v.Tested = false
 			return err
 		}
 	}
@@ -240,7 +243,7 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer m.mu.Unlock()
 		items := []map[string]string{}
 		for _, v := range m.models {
-			if v.Enabled {
+			if v.Enabled && m.cached(v.ID, v.Commit) {
 				items = append(items, map[string]string{"id": v.ID, "object": "model", "owned_by": "models"})
 			}
 		}
@@ -267,8 +270,12 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	v := m.models[req.Model]
-	available := v != nil && v.Enabled
+	v := m.route(req.Model)
+	available := v != nil && m.cached(v.ID, v.Commit)
+	var key string
+	if available {
+		key = v.Key
+	}
 	draining := m.draining
 	m.mu.Unlock()
 	if !available {
@@ -281,7 +288,7 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 570*time.Second)
 	defer cancel()
-	addr, release, err := m.acquire(ctx, req.Model, "")
+	addr, release, err := m.acquire(ctx, key, "")
 	if err != nil {
 		apiError(w, 503, err.Error())
 		return
@@ -295,7 +302,8 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if client == "" {
 		client = "Unknown client"
 	}
-	m.models[req.Model].Client = client
+	m.models[key].Client = client
+	started := time.Now()
 	m.notify()
 	m.mu.Unlock()
 	target, err := url.Parse(addr)
@@ -314,11 +322,15 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if r.Context().Err() != nil {
 				return
 			}
-			apiError(w, 502, "vLLM connection failed")
+			apiError(w, 502, "Model connection failed")
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.record(req.Model, "Connection failed: "+strings.TrimSpace(err.Error()))
 		},
 	}
 	proxy.ServeHTTP(w, r)
+	m.mu.Lock()
+	m.models[key].Latency = time.Since(started).Milliseconds()
+	m.notify()
+	m.mu.Unlock()
 }
