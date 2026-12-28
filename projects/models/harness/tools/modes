@@ -1,0 +1,4 @@
+#!/bin/sh
+# harness tool modes: the desktop framework's modes, on this project: the project's modes, as JSON, the default first.
+# The framework's README says what each takes.
+cd "$(dirname "$0")/../.." && HARNESS_PROJECT="$PWD" exec go -C ../../framework run ./cmd/desktop modes "$@"
