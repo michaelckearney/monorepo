@@ -5,6 +5,7 @@ import { Harness } from "@backend";
 import { useLive } from "@desktop";
 import { feature, hasFeature } from "@desktop";
 import type { Item, Project, Task } from "@/types";
+import Select from "@ui/components/Select.vue";
 import IconButton from "@ui/components/IconButton.vue";
 import IssueTab from "@/components/IssueTab.vue";
 import PrTab from "@/components/PrTab.vue";
@@ -146,12 +147,12 @@ const history = computed(() => historyDays(props.task.hist ?? []));
     <template v-if="isItem && task.band !== 'done' && task.branch && runnable.length">
       <p v-if="!canRun" class="quiet">Open this in the Harness desktop app, at its latest version, to run the branch here.</p>
       <div v-else class="runbar">
-        <select v-model="project" class="sel">
+        <Select v-model="project" aria-label="Project">
           <option v-for="p in runnable" :key="p.name" :value="p.name">{{ p.name }}</option>
-        </select>
-        <select v-model="mode" class="sel">
+        </Select>
+        <Select v-model="mode" aria-label="Mode">
           <option v-for="m in modes" :key="m" :value="m">{{ m }}</option>
-        </select>
+        </Select>
         <Button size="sm" :disabled="starting || (!!run && !run.done)" @click="start"><Play :size="13" /> Run</Button>
         <Button v-if="run && !run.done" size="sm" variant="outline" @click="stop"><Square :size="13" /> Stop</Button>
         <span v-if="starting" class="rs">getting the branch ready…</span>

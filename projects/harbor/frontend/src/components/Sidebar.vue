@@ -4,6 +4,7 @@ import { useLive } from "@desktop";
 import { Views } from "@backend";
 import { useServices } from "../services";
 import { chat, defaultPanels, open, openChat, openServices, openSettings, place, settings } from "../navigation";
+import NavRow from "@ui/components/NavRow.vue";
 import SidePanel from "@ui/components/SidePanel.vue";
 import Tip from "@ui/components/Tip.vue";
 
@@ -17,9 +18,6 @@ const { needYou } = useServices();
 const isOpen = (kind: string, id?: number) =>
   place.value?.kind === kind && (id === undefined || ("id" in place.value && place.value.id === id));
 
-const item =
-  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sidebar-foreground hover:bg-sidebar-accent";
-const selected = "bg-sidebar-accent font-medium text-sidebar-accent-foreground";
 const heading = "flex items-center justify-between px-2 py-1 text-small font-medium text-muted-foreground";
 const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
 </script>
@@ -51,19 +49,14 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
         </header>
         <ul>
           <li v-for="d in dashboards" :key="d.id">
-            <button
-              type="button"
-              :class="[item, isOpen('dashboard', d.id) && selected]"
-              :aria-current="isOpen('dashboard', d.id) ? 'page' : undefined"
-              @click="open('dashboard', d.id)"
-            >
+            <NavRow :selected="isOpen('dashboard', d.id)" @click="open('dashboard', d.id)">
               <LayoutGrid class="size-4 shrink-0 text-muted-foreground" />
               <span class="min-w-0 flex-1 truncate">{{ d.name }}</span>
               <template v-if="d.needs">
                 <span class="size-1.5 shrink-0 rounded-full bg-warning" title="A service it uses needs you to sign in"></span>
                 <span class="sr-only">(a service it uses needs you to sign in)</span>
               </template>
-            </button>
+            </NavRow>
           </li>
         </ul>
         <p v-if="dashboards.length === 0" class="px-2 py-1 text-muted-foreground">No dashboards yet.</p>
@@ -80,14 +73,12 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
         </header>
         <ul>
           <li v-for="c in chats" :key="c.id">
-            <button
-              type="button"
-              :class="[item, chat === c.id && selected]"
+            <NavRow :selected="chat === c.id"
               @click="openChat(c.id)"
             >
               <MessageSquare class="size-4 shrink-0 text-muted-foreground" />
               <span class="min-w-0 flex-1 truncate">{{ c.title || "New chat" }}</span>
-            </button>
+            </NavRow>
           </li>
         </ul>
         <p v-if="chats.length === 0" class="px-2 py-1 text-muted-foreground">No chats yet</p>
@@ -95,18 +86,16 @@ const add = "grid size-5 place-items-center rounded hover:bg-sidebar-accent";
     </div>
 
     <footer class="grid gap-0.5 border-t p-2">
-      <button
-        type="button"
-        :class="[item, isOpen('services') && selected]"
+      <NavRow :selected="isOpen('services')"
         :aria-description="needYou.length ? 'A service needs you to sign in' : undefined"
         @click="openServices()"
       >
         <Plug class="size-4 text-muted-foreground" /><span class="flex-1">Services</span>
         <span v-if="needYou.length" class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
-      </button>
-      <button type="button" :class="[item, settings && selected]" @click="openSettings()">
+      </NavRow>
+      <NavRow :selected="!!settings" @click="openSettings()">
         <Settings class="size-4 text-muted-foreground" />Settings
-      </button>
+      </NavRow>
     </footer>
   </SidePanel>
 </template>

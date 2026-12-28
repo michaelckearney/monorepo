@@ -318,6 +318,15 @@ request on stdin for scripted setup. Bundled TypeScript modules run in
 isolated VMs through the typescript package. Each app owns its formats,
 integration capabilities and host access.
 
+**Additional services.** An app server can use `desktop.SSH` and
+`desktop.Provision` to install another instance of its runtime on a
+Linux host. Give `Installation.Instance` a short name and a separate
+loopback port. The launcher uses a separate systemd unit, data directory
+and token, and sets `DESKTOP_INSTANCE` when running the app. The server's
+SSH credentials and known hosts are used for setup and tunneling. See
+Models' node service for an example. `SSHFields` shares the connection
+form with the desktop shell.
+
 **The bridge.** A server's page asks the desktop app for what a browser
 can't do, through `@desktop`. In a plain browser each one fails, or does
 without, as said:
@@ -507,6 +516,18 @@ has, the same in each:
   Restart to Update stays in the app menu.
 - **The developer bar**, in dev mode: the app's links and views (`dev`, a
   list of `DevItem`).
+
+**Workspace controls.** Use `SidePanel` on either side of the workspace.
+The optional `collapsed` slot supplies shortcuts in its narrow strip.
+A parent can call `panel.value?.reveal()` on a template ref when the user
+selects something to inspect. `NavRow` takes a selected state and accepts
+icons, text and status in its slot. `Tip` accepts a `content` slot for a
+multiline summary. See Models' NodeList for both patterns.
+
+Use `PageHeader`, `SearchInput`, `Select` and `CopyButton` for app controls.
+`UsageMeter` takes a label and value, with a maximum of 100 by default.
+`Sparkline` uses a fixed range and draws gaps for null readings.
+These controls belong to the apps' own UI.
 
 **Remembered layout.** `SidePanel` keeps its width and whether it is
 collapsed, by its `name`, and the desktop app keeps the window's size and

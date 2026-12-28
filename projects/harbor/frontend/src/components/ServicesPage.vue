@@ -6,7 +6,7 @@ import { Views } from "@backend";
 import { Button } from "@ui/components/button";
 import { open } from "../navigation";
 import { signIn, signingIn, signInProblem, useServices } from "../services";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 import ServiceIcon from "./ServiceIcon.vue";
 
 // Every service: the sites Harbor works with for you.
