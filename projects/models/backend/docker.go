@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,71 +33,209 @@ func (d docker) name(id string) string {
 }
 func (d docker) owner() string { return fmt.Sprintf("models.owner=%x", sha256.Sum256([]byte(d.data))) }
 
-func (d docker) gpu(ctx context.Context) string {
-	out, err := command(ctx, "nvidia-smi", "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader")
-	if err != nil {
-		return "GPU metrics unavailable"
-	}
-	// GB10 reports no separate VRAM counters. Its CUDA allocations share
-	// system RAM with the OS and every other process on the Spark.
-	if strings.Contains(out, "[N/A]") {
-		data, err := os.ReadFile("/proc/meminfo")
-		if err == nil {
-			var total, available int64
-			for _, line := range strings.Split(string(data), "\n") {
-				fmt.Sscanf(line, "MemTotal: %d", &total)
-				fmt.Sscanf(line, "MemAvailable: %d", &available)
-			}
-			if total > 0 {
-				return strings.Split(out, ",")[0] + fmt.Sprintf(" · %.1f of %.1f GiB unified memory available", float64(available)/1048576, float64(total)/1048576)
-			}
+func overlaps(a, b string) bool {
+	for _, id := range strings.Split(a, ",") {
+		if slices.Contains(strings.Split(b, ","), id) {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
-func (d docker) alive(ctx context.Context, id string) bool {
-	_, err := d.address(ctx, id)
-	return err == nil || !strings.Contains(err.Error(), "No such container")
-}
-func (d docker) arguments(v Model) ([]string, error) {
-	args := []string{"run", "--detach", "--rm", "--init", "--name", d.name(v.ID), "--label", d.owner(), "--label", "models.id=" + v.ID, "--label", "models.revision=" + v.Commit,
-		"--gpus", "all", "--ipc=host", "--ulimit", "memlock=-1", "--ulimit", "stack=67108864", "-p", "127.0.0.1::8000",
-		"-v", d.cache + ":/root/.cache/huggingface/hub:ro",
-		"-e", "HF_HUB_OFFLINE=1", "-e", "TRANSFORMERS_OFFLINE=1", "-e", "VLLM_ENGINE_READY_TIMEOUT_S=3600"}
-	var flags []string
-	switch v.Profile {
-	case "Spark 35B":
-		flags = []string{"--trust-remote-code", "--kv-cache-dtype=fp8", "--attention-backend=flashinfer", "--moe-backend=marlin", "--max-num-seqs=8", "--max-num-batched-tokens=8192", "--enable-chunked-prefill", "--async-scheduling", "--enable-prefix-caching", "--load-format=fastsafetensors", "--enable-auto-tool-choice", "--tool-call-parser=qwen3_xml", "--reasoning-parser=qwen3", "--language-model-only"}
-	case "Spark Flash":
-		args = append(args, "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined")
-		for _, env := range []string{"PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True", "VLLM_PLE_TABLE_MEMORY=disk", "B12X_DISK_BACKEND=io_uring", "CUTE_DSL_ARCH=sm_121a", "SAFETENSORS_FAST_GPU=1", "VLLM_WORKER_MULTIPROC_METHOD=spawn", "VLLM_SSM_CONV_STATE_LAYOUT=DS", "VLLM_USE_AOT_COMPILE=1", "VLLM_USE_MEGA_AOT_ARTIFACT=1", "VLLM_USE_V2_MODEL_RUNNER=1", "B12X_POLICY_MODE=auto", "VLLM_MXFP8_LM_HEAD=1", "VLLM_B12X_MOE_FP4_LAYER_MAX_INPUT_SCALE=w13", "VLLM_B12X_MOE_FP4_FORCE_A16=1", "B12X_W4A16_A4_PREFILL=1"} {
-			args = append(args, "-e", env)
+func (d docker) pin(ctx context.Context, image string) (string, error) {
+	if strings.Contains(image, "@sha256:") {
+		if _, err := command(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image); err != nil {
+			if _, err := command(ctx, "docker", "pull", image); err != nil {
+				return "", err
+			}
 		}
-		flags = []string{"--tensor-parallel-size=1", "--pipeline-parallel-size=1", "--dtype=bfloat16", "--kv-cache-dtype=fp8", "--block-size=16", "--load-format=b12x", "--max-num-seqs=8", "--max-num-batched-tokens=4096", "--enable-chunked-prefill", "--enable-prefix-caching", "--mamba-cache-mode=align", `--speculative-config={"method":"mtp","num_speculative_tokens":4}`, "--gdn-decode-kernel=b12x", "--linear-backend=b12x", "--moe-backend=b12x", "--no-enable-flashinfer-autotune", "--mm-encoder-tp-mode=data", "--reasoning-parser=qwen3", "--tool-call-parser=qwen3_xml", "--enable-auto-tool-choice", `--compilation-config={"pass_config":{"fuse_act_quant":true}}`}
+		return image, nil
 	}
-	for _, dir := range []string{"vllm", "flashinfer", "triton", "b12x"} {
-		path := filepath.Join(d.data, "compile", d.name(v.ID), dir)
-		if err := os.MkdirAll(path, 0700); err != nil {
-			return nil, err
+	inspect := func() (string, error) {
+		out, err := command(ctx, "docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image)
+		if err != nil {
+			return "", err
 		}
+		var digests []string
+		if err := json.Unmarshal([]byte(out), &digests); err != nil {
+			return "", err
+		}
+		repo := strings.Split(image, ":")[0]
+		for _, digest := range digests {
+			if strings.HasPrefix(digest, repo+"@sha256:") {
+				return digest, nil
+			}
+		}
+		return "", errors.New("Image has no registry digest")
+	}
+	if pinned, err := inspect(); err == nil {
+		return pinned, nil
+	}
+	if _, err := command(ctx, "docker", "pull", image); err != nil {
+		return "", err
+	}
+	return inspect()
+}
+
+func (d docker) generated(key string) string {
+	return filepath.Join(d.data, "compile", d.name(key))
+}
+
+var flagName = regexp.MustCompile(`^--[a-zA-Z][a-zA-Z0-9_-]*$`)
+var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+func (m *Library) Preview(c Config) (string, error) {
+	if err := c.validate(); err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	devices := slices.Clone(m.devices)
+	m.mu.Unlock()
+	d := docker{cache: m.cache, data: m.data}
+	args, err := d.arguments(Model{Config: c, Commit: c.Revision}, devices)
+	if err != nil {
+		return "", err
+	}
+	for i, arg := range args {
+		if strings.ContainsAny(arg, " \t'\"{}[],$<>;|&*()") {
+			args[i] = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
+		}
+	}
+	return "docker " + strings.Join(args, " "), nil
+}
+
+func (d docker) arguments(v Model, devices []Device) ([]string, error) {
+	args := []string{"run", "--detach", "--rm", "--init", "--name", d.name(v.Key), "--label", d.owner(), "--label", "models.id=" + v.Key, "--label", "models.revision=" + v.Commit,
+		"-p", "127.0.0.1::8000", "--ulimit", "memlock=-1", "--ulimit", "stack=67108864",
+		"-v", d.cache + ":/root/.cache/huggingface/hub:ro",
+		"-e", "HF_HUB_OFFLINE=1", "-e", "TRANSFORMERS_OFFLINE=1"}
+	if v.HostIPC {
+		args = append(args, "--ipc=host")
+	} else {
+		args = append(args, "--shm-size=8g")
+	}
+	if v.Unconfined {
+		args = append(args, "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined")
+	}
+	ids := strings.Split(v.Devices, ",")
+	seen := map[string]bool{}
+	vendor := ""
+	var indices []string
+	for _, id := range ids {
+		if seen[id] {
+			return nil, errors.New("Select each device only once")
+		}
+		seen[id] = true
+		index := slices.IndexFunc(devices, func(dev Device) bool { return dev.ID == id })
+		if index < 0 {
+			return nil, fmt.Errorf("Device %q is unavailable", id)
+		}
+		dev := devices[index]
+		if vendor != "" && vendor != dev.Vendor {
+			return nil, errors.New("Choose devices from one vendor")
+		}
+		vendor = dev.Vendor
+		indices = append(indices, dev.Index)
+		if dev.Path != "" {
+			args = append(args, "--device", dev.Path)
+		}
+	}
+	switch vendor {
+	case "NVIDIA":
+		selection := "device=" + strings.Join(indices, ",")
+		if len(indices) > 1 {
+			selection = "\"" + selection + "\""
+		}
+		args = append(args, "--gpus", selection)
+	case "AMD":
+		args = append(args, "--device", "/dev/kfd", "--group-add", "video", "-e", "ROCR_VISIBLE_DEVICES="+strings.Join(indices, ","))
+	case "Intel":
+		args = append(args, "-e", "ZE_AFFINITY_MASK="+strings.Join(indices, ","))
+	case "CPU":
+		if v.Engine == "SGLang" && !strings.Contains(v.Arguments, "--device=") {
+			v.Arguments += "\n--device=cpu"
+		}
+	default:
+		return nil, errors.New("Select a supported device")
+	}
+	for _, line := range strings.Split(v.Environment, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || !envName.MatchString(name) || slices.Contains([]string{"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HOME", "HF_HUB_CACHE", "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "ZE_AFFINITY_MASK"}, name) {
+			return nil, fmt.Errorf("Invalid or managed variable %q", name)
+		}
+		args = append(args, "-e", line)
+	}
+	for _, dir := range []string{"vllm", "sglang", "flashinfer", "triton", "b12x", "torch"} {
+		path := filepath.Join(d.generated(v.Key), dir)
 		target := "/root/.cache/" + dir
 		if dir == "triton" {
 			target = "/root/.triton"
 		}
 		args = append(args, "-v", path+":"+target)
 	}
-	args = append(args, "--entrypoint", "vllm", v.Image, "serve", v.ID, "--revision", v.Commit,
-		"--host", "0.0.0.0", "--port", "8000", "--max-model-len", strconv.Itoa(v.Context),
-		"--gpu-memory-utilization", strconv.FormatFloat(float64(v.Memory)/100, 'f', 2, 64))
+	binary, contextFlag, memoryFlag := "vllm", "--max-model-len", "--gpu-memory-utilization"
+	if v.Engine == "SGLang" {
+		binary, contextFlag, memoryFlag = "sglang", "--context-length", "--mem-fraction-static"
+	}
+	if binary == "vllm" && !strings.Contains(v.Environment, "VLLM_ENGINE_READY_TIMEOUT_S=") {
+		args = append(args, "-e", "VLLM_ENGINE_READY_TIMEOUT_S=3600")
+	}
+	args = append(args, "--entrypoint", binary, v.Image, "serve")
+	if binary == "sglang" {
+		args = append(args, "--enable-metrics", "--model-path")
+	}
+	args = append(args, v.ID, "--revision", v.Commit, "--host", "0.0.0.0", "--port", "8000", memoryFlag, strconv.FormatFloat(float64(v.Memory)/100, 'f', 2, 64))
+	if v.Context > 0 {
+		args = append(args, contextFlag, strconv.Itoa(v.Context))
+	}
 	if v.Quantization != "" {
 		args = append(args, "--quantization", v.Quantization)
 	}
-	return append(args, flags...), nil
+	reserved := []string{"--host", "--port", "--model", "--model-path", "--enable-metrics", "--served-model-name", "--revision", "--config", "--quantization", "--max-model-len", "--context-length", "--gpu-memory-utilization", "--mem-fraction-static"}
+	for _, line := range strings.Split(v.Arguments, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		flag, _, _ := strings.Cut(line, "=")
+		if !flagName.MatchString(flag) || slices.Contains(reserved, flag) {
+			return nil, fmt.Errorf("Invalid or managed flag %q. Use one --flag=value per line", flag)
+		}
+		args = append(args, line)
+	}
+	return args, nil
 }
 
+func (m *Library) clearGenerated(v *Model) error {
+	d, ok := m.engine.(docker)
+	if ok {
+		if err := os.RemoveAll(d.generated(v.Key)); err != nil {
+			return err
+		}
+	}
+	v.Tested = false
+	v.Generated = 0
+	return m.store(v)
+}
+
+func (d docker) alive(ctx context.Context, id string) bool {
+	_, err := d.address(ctx, id)
+	return err == nil || !strings.Contains(err.Error(), "No such container") || !strings.Contains(err.Error(), "No such container")
+}
 func (d docker) start(ctx context.Context, v Model) (addr string, err error) {
-	args, err := d.arguments(v)
+	devices := detect(ctx)
+	args, err := d.arguments(v, devices)
+	if err == nil {
+		for _, dir := range []string{"vllm", "sglang", "flashinfer", "triton", "b12x", "torch"} {
+			if err = os.MkdirAll(filepath.Join(d.generated(v.Key), dir), 0700); err != nil {
+				return "", err
+			}
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +243,7 @@ func (d docker) start(ctx context.Context, v Model) (addr string, err error) {
 		if ctx.Err() != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
-			err = errors.Join(err, d.stop(cleanup, v.ID))
+			err = errors.Join(err, d.stop(cleanup, v.Key))
 		}
 		return "", err
 	}
@@ -111,16 +251,16 @@ func (d docker) start(ctx context.Context, v Model) (addr string, err error) {
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
-			logs, _ := command(cleanup, "docker", "logs", "--tail", "12", d.name(v.ID))
+			logs, _ := command(cleanup, "docker", "logs", "--tail", "12", d.name(v.Key))
 			if logs != "" {
 				err = fmt.Errorf("%w\n%s", err, logs)
 			}
-			if stopErr := d.stop(cleanup, v.ID); stopErr != nil {
+			if stopErr := d.stop(cleanup, v.Key); stopErr != nil {
 				err = errors.Join(err, stopErr)
 			}
 		}
 	}()
-	addr, err = d.address(ctx, v.ID)
+	addr, err = d.address(ctx, v.Key)
 	if err != nil {
 		return "", err
 	}
@@ -135,8 +275,8 @@ func (d docker) start(ctx context.Context, v Model) (addr string, err error) {
 			return "", ctx.Err()
 		case <-ticker.C:
 		}
-		if _, err := d.address(ctx, v.ID); err != nil {
-			return "", fmt.Errorf("vLLM exited: %w", err)
+		if _, err := d.address(ctx, v.Key); err != nil {
+			return "", fmt.Errorf("Engine exited: %w", err)
 		}
 	}
 }
@@ -163,7 +303,7 @@ func (d docker) address(ctx context.Context, id string) (string, error) {
 	}
 	port, err := strconv.Atoi(strings.TrimPrefix(out, "127.0.0.1:"))
 	if err != nil || port <= 0 || port > 65535 {
-		return "", errors.New("Expected a loopback vLLM port")
+		return "", errors.New("Expected a loopback engine port")
 	}
 	return "http://127.0.0.1:" + strconv.Itoa(port), nil
 }

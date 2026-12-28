@@ -78,11 +78,11 @@ func Services() []desktop.Service {
 
 func (m *Library) initHost() {
 	if runtime.GOOS != "linux" {
-		m.problem = "Connect to a Linux server with an NVIDIA GPU."
+		m.problem = "Connect to a Linux server with Docker."
 		return
 	}
 	if os.Getenv("DESKTOP_TOKEN_FILE") == "" && os.Getenv("DESKTOP_ADDRESS") == "" {
-		m.problem = "Connect to a Linux server with an NVIDIA GPU."
+		m.problem = "Connect to a Linux server with Docker."
 		return
 	}
 	h := host{Cache: "~/.cache/huggingface/hub", Port: "8000"}
@@ -117,8 +117,10 @@ func (m *Library) initHost() {
 	m.hub = &hub{cache: h.Cache, token: filepath.Join(data, "secrets", "hf_token"), base: "https://huggingface.co"}
 	ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
 	defer cancel()
-	if _, err := command(ctx, "nvidia-smi", "-L"); err != nil {
-		m.problem = "Check NVIDIA GPU access: " + err.Error()
+	m.data = data
+	m.devices = detect(ctx)
+	if err := m.refresh(); err != nil {
+		m.problem = err.Error()
 		return
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:"+h.Port)
@@ -133,8 +135,9 @@ func (m *Library) initHost() {
 	}
 	m.listen(ln)
 	m.restorePinned()
-	m.work.Add(1)
+	m.work.Add(2)
 	go m.monitor()
+	go m.watchStorage()
 }
 
 func (m *Library) listen(ln net.Listener) {
