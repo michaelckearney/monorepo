@@ -10,7 +10,7 @@ defineProps<{ label: string; side?: "top" | "right" | "bottom" | "left" }>();
   <TooltipProvider :delay-duration="300">
     <Tooltip>
       <TooltipTrigger as-child><slot /></TooltipTrigger>
-      <TooltipContent :side="side">{{ label }}</TooltipContent>
+      <TooltipContent :side="side" class="max-w-sm"><slot name="content">{{ label }}</slot></TooltipContent>
     </Tooltip>
   </TooltipProvider>
 </template>

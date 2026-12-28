@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,7 +22,7 @@ type host struct {
 
 func init() {
 	desktop.RegisterHost(desktop.Host{
-		ConnectionsOnly: true, Docker: true, Port: 7430, Serve: serve,
+		ConnectionsOnly: true, Docker: false, Port: 7430, Serve: serve,
 		Fields: []desktop.HostField{
 			{Group: "Models", Key: "cache", Label: "Hugging Face cache", Default: "~/.cache/huggingface/hub", Required: true},
 			{Group: "Models", Key: "port", Label: "Inference port", Default: "8000", Required: true},
@@ -43,8 +41,8 @@ func init() {
 
 func (h host) validate() error {
 	p, err := strconv.Atoi(h.Port)
-	if err != nil || p < 1024 || p > 65535 || p == 7430 {
-		return errors.New("Choose an inference port between 1024 and 65535 other than 7430")
+	if err != nil || p < 1024 || p > 65535 || p == 7430 || p == 7431 {
+		return errors.New("Choose an inference port between 1024 and 65535 other than 7430 or 7431")
 	}
 	if !(filepath.IsAbs(h.Cache) || strings.HasPrefix(h.Cache, "~/")) || strings.ContainsAny(h.Cache, ":,\n\r") {
 		return errors.New("Use an absolute cache path or a path starting with ~/")
@@ -66,14 +64,22 @@ func serve(ctx context.Context) error {
 }
 
 func Services() []desktop.Service {
-	m := newManager(desktop.DB())
-	if desktop.Mode() == "dev" {
-		m.fixture()
-	} else {
+	if os.Getenv("DESKTOP_INSTANCE") == "node" {
+		if os.Getenv("DESKTOP_TOKEN_FILE") == "" {
+			panic("Node agent requires a token")
+		}
+		m := newManager(desktop.DB())
 		m.initHost()
+		if m.problem != "" {
+			panic(m.problem)
+		}
+		agent = m
+		desktop.OnUpgrade(m.drain, m.idle)
+		return []desktop.Service{desktop.NewService(m)}
 	}
-	desktop.OnUpgrade(m.drain, m.idle)
-	return []desktop.Service{desktop.NewService(m)}
+	c := newControl(desktop.DB())
+	desktop.OnUpgrade(c.drain, c.idle)
+	return []desktop.Service{desktop.NewService(c)}
 }
 
 func (m *Library) initHost() {
@@ -81,8 +87,10 @@ func (m *Library) initHost() {
 		m.problem = "Connect to a Linux server with Docker."
 		return
 	}
-	if os.Getenv("DESKTOP_TOKEN_FILE") == "" && os.Getenv("DESKTOP_ADDRESS") == "" {
-		m.problem = "Connect to a Linux server with Docker."
+	check, cancelCheck := context.WithTimeout(m.ctx, 10*time.Second)
+	defer cancelCheck()
+	if _, err := command(check, "docker", "info", "--format", "{{.ServerVersion}}"); err != nil {
+		m.problem = "Docker is unavailable on this machine."
 		return
 	}
 	h := host{Cache: "~/.cache/huggingface/hub", Port: "8000"}
@@ -123,35 +131,21 @@ func (m *Library) initHost() {
 		m.problem = err.Error()
 		return
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+h.Port)
-	if err != nil {
-		m.problem = fmt.Sprintf("Inference endpoint unavailable: %v", err)
-		return
-	}
+
 	if err := m.recover(ctx); err != nil {
-		ln.Close()
 		m.problem = err.Error()
 		return
 	}
-	m.listen(ln)
+	m.endpoint = "node"
 	m.restorePinned()
 	m.work.Add(2)
 	go m.monitor()
 	go m.watchStorage()
 }
 
-func (m *Library) listen(ln net.Listener) {
-	m.endpoint = "http://" + ln.Addr().String() + "/v1"
-	m.gateway = &http.Server{Handler: m, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
-	go m.gateway.Serve(ln)
-}
-
 func (m *Library) ServiceShutdown() error {
 	m.drain()
 	m.cancel()
-	if m.gateway != nil {
-		m.gateway.Close()
-	}
 	if m.fixtureServer != nil {
 		m.fixtureServer.Close()
 	}

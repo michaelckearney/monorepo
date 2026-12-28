@@ -28,7 +28,9 @@ var Application App
 
 type Host struct {
 	Repo, Project string
-	Major, Port   int
+	// Instance isolates a second service of the same runtime on the host.
+	Instance    string `json:",omitempty"`
+	Major, Port int
 }
 
 type Request struct {

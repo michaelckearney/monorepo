@@ -4,7 +4,7 @@ import { AgentTools } from "@backend";
 import { Button } from "@ui/components/button";
 import AgentToolRunner, { type AgentTool } from "./AgentToolRunner.vue";
 import EffectBadge from "./EffectBadge.vue";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 
 // The tools Harbor's agent has, from Harbor's MCP server, to try one at a time.
 const tools = ref<AgentTool[]>([]);

@@ -7,7 +7,7 @@ import { Button } from "@ui/components/button";
 import type { Run } from "../benchmarks";
 import BenchmarkNewRun from "./BenchmarkNewRun.vue";
 import BenchmarkRun from "./BenchmarkRun.vue";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 
 // The developer bar's Benchmarks page: each run on the left, newest first,
 // and the one chosen, or a new run's form.
