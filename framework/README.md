@@ -310,7 +310,8 @@ updating and reverts an early failure. Selecting a new series is explicit.
 Forget removes the local entry. Uninstall removes the service and installation,
 with an option to keep the data on the host.
 
-An app registers its settings and headless startup with RegisterHost, and
+An app can set ConnectionsOnly on its Host to keep server management in
+Settings ▸ Connections and omit the Servers… shortcut. An app registers its settings and headless startup with RegisterHost, and
 its drain and idle callbacks with OnUpgrade. The shell can manage settings
 even when the app server is down. The app's `manage` command reads a JSON
 request on stdin for scripted setup. Bundled TypeScript modules run in
