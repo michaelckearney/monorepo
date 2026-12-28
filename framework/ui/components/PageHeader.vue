@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft } from "lucide-vue-next";
-import IconButton from "@ui/components/IconButton.vue";
+import IconButton from "./IconButton.vue";
 
 // The top of every page, always one line: its name, which gives way first,
 // and what you can do there. `back` puts a button before the name.

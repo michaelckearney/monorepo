@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { Eye, EyeOff, RefreshCw } from "lucide-vue-next";
 import { MCP } from "@backend";
 import { Button } from "@ui/components/button";
-import CopyButton from "./CopyButton.vue";
+import CopyButton from "@ui/components/CopyButton.vue";
 import IconButton from "@ui/components/IconButton.vue";
 import SettingsPane from "@ui/components/SettingsPane.vue";
 

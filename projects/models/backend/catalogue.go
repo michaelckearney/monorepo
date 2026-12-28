@@ -69,12 +69,15 @@ type Update struct {
 	Problem string `json:"problem"`
 }
 type Event struct {
+	Node    string `json:"node"`
+	NodeID  string `json:"nodeID"`
 	Time    string `json:"time"`
 	ID      string `json:"id"`
 	Message string `json:"message"`
 }
 
 type State struct {
+	NodeID     string     `json:"nodeID"`
 	Models     []Model    `json:"models"`
 	Activity   []Event    `json:"activity"`
 	Revisions  []Snapshot `json:"revisions"`
@@ -104,7 +107,6 @@ type Library struct {
 	switching, draining      bool
 	engine                   engine
 	hub                      *hub
-	gateway                  *http.Server
 	fixtureServer            *http.Server
 	endpoint, cache, problem string
 	devices                  []Device

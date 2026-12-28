@@ -6,7 +6,7 @@ import { Documents, Views } from "@backend";
 import { close, open, type Kind } from "../navigation";
 import CodeEditor from "./CodeEditor.vue";
 import { Input } from "@ui/components/input";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 
 // The whole file in one editor. id 0 is a new document, which starts from the
 // starter file.
