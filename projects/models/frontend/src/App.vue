@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { Box, Plus, Settings2 } from "lucide-vue-next";
-import { Library, type Model, type Snapshot, type State } from "@backend";
+import { computed, ref, watch, nextTick } from "vue";
+import { Box, Plus, Settings2, Activity as ActivityIcon, Radio, X, Server } from "lucide-vue-next";
+import { Control, type Model, type Snapshot, type State, type Directory } from "@backend";
+import { library } from "./node";
+import NodeList from "./NodeList.vue";
+import NodeDialog from "./NodeDialog.vue";
+import APISettings from "./APISettings.vue";
+import Activity from "./Activity.vue";
+import SearchInput from "@ui/components/SearchInput.vue";
+import Select from "@ui/components/Select.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 import { useLive } from "@desktop";
 import Frame from "@ui/components/Frame.vue";
 import SidePanel from "@ui/components/SidePanel.vue";
@@ -16,8 +24,21 @@ import { bytes, percent } from "./format";
 
 const error = ref("");
 const connectionError = ref("");
-const state = useLive<State | null>(() => Library.Snapshot(), null, connectionError);
-const page = ref("Library");
+const directory = useLive<Directory | null>(() => Control.Directory(), null, connectionError);
+const nodes = computed(() => directory.value?.nodes ?? []);
+const nodeID = ref("");
+const node = computed(() => nodes.value.find(n => n.id === nodeID.value) ?? nodes.value[0]);
+const snapshot = useLive<State | null>(() => node.value ? Control.Snapshot(node.value.id) : null, null, connectionError);
+const state = computed(() => snapshot.value?.nodeID === node.value?.id ? snapshot.value : null);
+const Library = library(() => node.value.id);
+const adding = ref(false);
+const activity = ref(false);
+const panel = ref<InstanceType<typeof SidePanel>>();
+const sections = [{ value: "api", label: "Inference API", icon: Radio }];
+const results = computed(() => nodes.value.flatMap(n => (n.models ?? [])
+  .filter(id => id.toLowerCase().includes(query.value.trim().toLowerCase()))
+  .map(id => ({ node: n, id }))));
+
 const query = ref("");
 const selected = ref("");
 const selectedKey = ref("");
@@ -25,7 +46,7 @@ const downloading = ref<string>();
 const editor = ref<{ revision: Snapshot; initial?: Model; copy: boolean }>();
 const confirm = ref<{ title: string; message: string; execute: () => PromiseLike<void> }>();
 const busy = ref(false);
-const disabled = computed(() => busy.value || state.value?.draining || !state.value?.endpoint);
+const disabled = computed(() => busy.value || state.value?.draining || !!node.value?.problem);
 const models = computed(() => state.value?.models ?? []);
 const key = (s: Snapshot) => s.id + "@" + s.commit;
 const revisions = computed(() => {
@@ -35,14 +56,21 @@ const revisions = computed(() => {
       list.push({ id: m.id, commit: m.commit, bytes: 0, reclaim: 0, offline: false, complete: false, verified: false });
     }
   }
-  return list.filter(s => key(s).toLowerCase().includes(query.value.toLowerCase().trim()));
+  return list;
 });
-const revision = computed(() => revisions.value.find(s => key(s) === selected.value) ?? revisions.value[0]);
+const revision = computed(() => revisions.value.find(s => key(s) === selected.value) ??
+  revisions.value.find(s => s.id === selected.value));
+const rows = computed(() => [...new Set(revisions.value.map(s => s.id))].map(id => {
+  const matches = revisions.value.filter(s => s.id === id);
+  return matches.find(s => configs(s).some(m => m.enabled)) ?? matches.find(s => s.verified) ?? matches[0];
+}));
+const selection = computed(() => directory.value?.routes?.find(r => r.id === revision.value?.id));
+const servingNode = computed(() => nodes.value.find(n => n.id === selection.value?.node));
 const configs = (s: Snapshot) => models.value.filter(m => m.id === s.id && m.commit === s.commit);
 const current = computed(() => revision.value ? configs(revision.value) : []);
 const model = computed(() => current.value.find(m => m.key === selectedKey.value) ?? current.value.find(m => m.enabled) ?? current.value[0]);
 const copies = computed(() => models.value.filter(m => m.id === revision.value?.id && m.commit !== revision.value.commit));
-const active = computed(() => models.value.find(m => m.id === revision.value?.id && m.enabled));
+
 const updates = computed(() => state.value?.updates?.filter(u => u.problem || u.current !== u.latest) ?? []);
 const pending = (m: Model) => !["Running", "Unloaded"].includes(m.status);
 const status = (s: Snapshot) => s.verified ? "Verified" : s.complete ? "External cache" : s.bytes ? "Incomplete" : "Missing";
@@ -57,7 +85,8 @@ const conflicts = computed(() => {
       return false;
     });
 });
-watch(() => state.value?.endpoint, () => {
+watch(() => node.value?.id, () => {
+  activity.value = false;
   query.value = "";
   selected.value = "";
   selectedKey.value = "";
@@ -74,12 +103,15 @@ async function run(action: () => PromiseLike<void>) {
   finally { busy.value = false; }
 }
 function select(s: Snapshot) {
+  activity.value = false;
+  void nextTick(() => panel.value?.reveal());
   selected.value = key(s);
   selectedKey.value = "";
   error.value = "";
 }
 function inspect(m: Model) {
-  page.value = "Library";
+  activity.value = false;
+  void nextTick(() => panel.value?.reveal());
   query.value = "";
   selected.value = m.id + "@" + m.commit;
   selectedKey.value = m.key;
@@ -94,8 +126,8 @@ function request(m: Model, action: string) {
 }
 function enable(m: Model) {
   const execute = () => Library.Enable(m.key, !m.enabled);
-  if (!m.enabled && active.value) {
-    confirm.value = { title: "Switch gateway configuration?", message: active.value.name + " → " + m.name + " · " + m.commit.slice(0, 8), execute };
+  if (!m.enabled && selection.value) {
+    confirm.value = { title: "Switch API configuration?", message: servingNode.value?.name + " → " + node.value.name + " · " + m.name + " · " + m.commit.slice(0, 8), execute };
   } else run(execute);
 }
 function remove(s: Snapshot) {
@@ -108,33 +140,40 @@ function remove(s: Snapshot) {
 </script>
 
 <template>
-  <Frame>
-    <header class="flex h-14 shrink-0 items-center gap-4 border-b px-page">
-      <nav v-if="state?.endpoint" class="flex min-w-0 flex-1 items-center gap-1" aria-label="Workspace">
-        <Button v-for="name in ['Library', 'Runtime', 'Activity']" :key="name" size="sm"
-          :variant="page === name ? 'secondary' : 'ghost'" :aria-current="page === name ? 'page' : undefined"
-          @click="page = name">{{ name }}</Button>
-      </nav>
-      <span v-else class="flex-1 font-semibold">Models</span>
-      <Button v-if="page === 'Library' && state?.endpoint" size="sm" :disabled="disabled" @click="downloading = ''"><Plus />Add model</Button>
-      <IconButton label="Settings" @click="openSettings('connections')"><Settings2 /></IconButton>
-    </header>
-    <div v-if="connectionError || error || state?.draining" role="alert" class="border-b px-page py-2 text-destructive">
-      {{ connectionError || error || "Waiting for active work before updating…" }}
+  <Frame :sections="sections">
+    <template #api><APISettings /></template>
+    <div v-if="connectionError || error || directory?.problem || directory?.draining" role="alert" class="border-b px-page py-2 text-destructive">
+      {{ connectionError || error || directory?.problem || "Waiting for active work before updating…" }}
     </div>
-    <main v-if="state" class="flex min-h-0 flex-1">
-      <div v-if="!state.endpoint" class="m-auto grid justify-items-center gap-3 p-page text-center">
-        <Box class="size-8 text-muted-foreground" />
-        <h1 class="text-title font-semibold">Connect to a server</h1>
-        <p class="text-muted-foreground">{{ state.problem }}</p>
-        <Button @click="openSettings('connections')">Connections</Button>
-      </div>
-      <template v-else-if="page === 'Library'">
-        <section class="min-w-0 flex-1 overflow-auto p-page" aria-label="Model library">
+    <main v-if="directory" class="flex min-h-0 flex-1 overflow-hidden">
+      <NodeList v-if="nodes.length" :nodes="nodes" :current="node.id" @select="id => { nodeID = id; query = ''; selected = ''; activity = false }" @add="adding = true" />
+      <div class="flex min-w-0 flex-1 flex-col">
+        <PageHeader :title="node?.name ?? 'Models'" :note="node?.host">
+          <SearchInput v-if="node" v-model="query" label="Search all nodes" class="w-48" />
+          <IconButton v-if="node" label="Activity" :aria-pressed="activity" @click="activity = !activity; panel?.reveal()"><ActivityIcon /></IconButton>
+          <IconButton label="Settings" @click="openSettings()"><Settings2 /></IconButton>
+        </PageHeader>
+        <div v-if="!node" class="m-auto grid justify-items-center gap-3 p-page text-center">
+          <Server class="size-8 text-muted-foreground" />
+          <h1 class="text-heading font-semibold">Add a node</h1>
+          <p class="text-muted-foreground">Choose a Linux machine with Docker to download and run models.</p>
+          <Button @click="adding = true">Add node</Button>
+          <Button variant="ghost" @click="openSettings('connections')">Connections</Button>
+        </div>
+        <section v-else-if="query.trim()" class="overflow-auto p-page">
+          <p v-if="!results.length">No matching models.</p>
+          <button v-for="item in results" :key="item.node.id + item.id" class="flex w-full gap-3 border-b py-3 text-left hover:bg-accent"
+            @click="nodeID = item.node.id; query = ''; nextTick(() => { selected = item.id; selectedKey = ''; panel?.reveal() })">
+            <span class="flex-1 break-all font-medium">{{ item.id }}</span><span>{{ item.node.name }}</span>
+          </button>
+        </section>
+        <section v-else-if="state" class="min-w-0 flex-1 overflow-auto p-page" aria-label="Node details">
+          <p v-if="node.problem" class="mb-4 text-destructive" role="alert">{{ node.problem }}</p>
           <div class="mb-4 flex flex-wrap items-center gap-2">
-            <h1 class="flex-1 text-title font-semibold">Library</h1>
+            <h2 class="flex-1 font-semibold">Models</h2>
             <Button size="sm" variant="ghost" :disabled="disabled" @click="run(Library.Refresh)">Rescan cache</Button>
             <Button size="sm" variant="outline" :disabled="disabled" @click="run(Library.CheckUpdates)">Check for updates</Button>
+            <Button size="sm" :disabled="disabled" @click="downloading = ''"><Plus />Download model</Button>
           </div>
           <div v-for="d in state.downloads" :key="d.id" class="mb-4 grid gap-2 border-b pb-3">
             <div class="flex items-center gap-3">
@@ -156,42 +195,42 @@ function remove(s: Snapshot) {
               <details v-if="u.changes"><summary class="cursor-pointer text-small">Changed files</summary><p class="break-words text-small">{{ u.changes }}</p></details>
             </template>
           </div>
-          <input v-if="models.length || state.revisions?.length" v-model="query" class="mb-3 h-control w-full rounded-md border bg-background px-3" type="search" aria-label="Filter library" placeholder="Filter by model or revision" />
-          <p v-if="!revisions.length" class="text-muted-foreground">{{ query ? "No matching revisions." : "Download a model or rescan the Hugging Face cache." }}</p>
-          <table v-else class="w-full text-left">
-            <thead class="border-b text-small text-muted-foreground">
-              <tr><th class="px-3 py-2 font-medium">Model</th><th class="px-2 font-medium">Revision</th><th class="px-2 font-medium">Disk</th><th class="px-2 font-medium">Gateway</th><th class="px-2 font-medium">Running</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in revisions" :key="key(s)" class="cursor-pointer border-b hover:bg-accent"
-                :class="revision === s && 'bg-accent'" @click="select(s)">
-                <td class="px-3 py-3">
-                  <button class="block text-left font-medium break-all" :aria-pressed="revision === s" @click.stop="select(s)">
-                    {{ s.id.split('/').at(-1) }}<span v-if="s.id.includes('/')" class="block text-small font-normal text-muted-foreground">{{ s.id.split('/')[0] }}</span>
-                  </button>
-                </td>
-                <td class="px-2"><span class="font-mono">{{ s.commit.slice(0,8) || "Pending" }}</span>
-                  <span class="block text-small text-muted-foreground">{{ state.updates?.find(u => u.id === s.id && u.current === s.commit)?.branch }}</span>
-                </td>
-                <td class="px-2">{{ bytes(s.bytes) }}<span class="block text-small text-muted-foreground">{{ s.offline ? "Keep offline" : status(s) }}</span></td>
-                <td class="px-2 break-all">{{ configs(s).find(m => m.enabled)?.name ?? "—" }}</td>
-                <td class="px-2">{{ configs(s).filter(m => m.status === "Running").length || "—" }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <p v-if="!rows.length" class="text-muted-foreground">No downloaded models.</p>
+          <div v-for="s in rows" :key="s.id" class="border-b">
+            <button class="flex w-full items-center gap-3 rounded-md px-3 py-3 text-left hover:bg-accent"
+              :class="revision?.id === s.id && 'bg-accent'" :aria-pressed="revision?.id === s.id" @click="select(s)">
+              <Box class="size-4 shrink-0 text-muted-foreground" />
+              <span class="min-w-0 flex-1 break-words font-medium">{{ s.id }}
+                <span class="block text-small font-normal text-muted-foreground">{{ revisions.filter(r => r.id === s.id).length }} {{ revisions.filter(r => r.id === s.id).length === 1 ? "revision" : "revisions" }} · {{ bytes(s.bytes) }}</span>
+              </span>
+              <span class="text-small">{{ models.some(m => m.id === s.id && m.status === 'Running') ? "Running" : status(s) }}</span>
+              <span v-if="models.some(m => m.id === s.id && m.enabled)" class="text-small">API enabled</span>
+            </button>
+          </div>
+          <div class="mt-6 border-t pt-4">
+            <Runtime :state="state" :disabled="!!disabled" @inspect="inspect" @unload="m => request(m,'Unload')" />
+          </div>
         </section>
-        <SidePanel v-if="revision" side="right" name="model" :initial="{width: 380, collapsed: false}" element="aside"
-          landmark="Model details" label="model details" :icon="Box" :minimum="280" shortcut="i">
-          <template #title>Model details</template>
+      </div>
+      <SidePanel v-if="activity || revision && !query" ref="panel" side="right" name="model" other="nodes" :initial="{width: 380, collapsed: false}" element="aside"
+        :landmark="activity ? 'Activity' : 'Model details'" label="details" :icon="activity ? ActivityIcon : Box" :minimum="300" shortcut="i">
+        <template #title>{{ activity ? "Activity" : "Model details" }}</template>
+        <template #actions><IconButton label="Close panel" @click="activity ? activity = false : selected = ''"><X /></IconButton></template>
+        <Activity v-if="activity" :node="node.id" :model="revision?.id" />
+        <template v-else-if="revision">
           <div class="grid gap-4 overflow-auto p-4">
             <div>
               <h2 class="break-all font-semibold">{{ revision.id }}</h2>
-              <p class="break-all font-mono text-small text-muted-foreground">{{ revision.commit }}</p>
+              <label class="mt-2 grid gap-1 text-small">Revision
+                <Select :model-value="key(revision)" @update:model-value="value => { selected = String(value); selectedKey = '' }">
+                  <option v-for="s in revisions.filter(r => r.id === revision!.id)" :key="key(s)" :value="key(s)">{{ s.commit.slice(0, 12) || "Pending" }} · {{ status(s) }}</option>
+                </Select>
+              </label>
             </div>
             <div class="grid gap-2">
               <p class="text-small">{{ status(revision) }} · {{ bytes(revision.bytes) }} · {{ bytes(revision.reclaim) }} reclaimable</p>
               <div class="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" @click="downloading = revision.id">Other revision</Button>
+                <Button size="sm" variant="outline" @click="downloading = revision.id">Download revision</Button>
                 <Button v-if="!revision.verified" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Download(revision!.id,revision!.commit || model?.revision || 'main'))">{{ revision.complete ? "Verify" : "Download" }}</Button>
                 <Button v-if="revision.complete" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.KeepOffline(revision!.id,revision!.commit,!revision!.offline))">{{ revision.offline ? "Allow removal" : "Keep offline" }}</Button>
                 <Button v-if="revision.bytes || revision.complete" size="sm" variant="ghost" :disabled="disabled || revision.offline || current.some(m => m.enabled || m.status !== 'Unloaded')" @click="remove(revision)">Delete revision</Button>
@@ -202,10 +241,9 @@ function remove(s: Snapshot) {
                 <h3 class="flex-1 font-semibold">Configurations</h3>
                 <Button size="sm" :disabled="disabled || !revision.complete" @click="editor = { revision, copy: false }">New configuration</Button>
               </div>
-              <select v-if="model" :value="model.key" aria-label="Configuration" class="h-control w-full rounded-md border bg-background px-3"
-                @change="selectedKey = ($event.target as HTMLSelectElement).value">
+              <Select v-if="model" :model-value="model.key" aria-label="Configuration" class="w-full" @update:model-value="value => selectedKey = String(value)">
                 <option v-for="m in current" :key="m.key" :value="m.key">{{ m.name }} · {{ m.engine }} · {{ m.status }}</option>
-              </select>
+              </Select>
               <details v-if="revision.complete && copies.length" class="text-small">
                 <summary class="cursor-pointer">Copy from another revision</summary>
                 <button v-for="m in copies" :key="m.key" class="block w-full py-2 text-left hover:bg-accent" @click="editor = { revision, initial: m, copy: true }">{{ m.name }} · {{ m.commit.slice(0,8) }}</button>
@@ -213,23 +251,26 @@ function remove(s: Snapshot) {
               <template v-if="model">
                 <div class="flex items-center gap-2">
                   <span class="flex-1 font-medium">{{ model.status }}</span>
-                  <span>{{ model.enabled ? "Enabled" : "Private" }}</span>
+                  <span>{{ model.enabled ? "API enabled" : "API disabled" }}</span>
                 </div>
+                <p v-if="!model.enabled && servingNode" class="text-small text-muted-foreground">The API currently serves this model from {{ servingNode.name }}.</p>
                 <p v-if="model.problem" class="break-words whitespace-pre-wrap text-small text-destructive">{{ model.problem }}</p>
                 <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-small">
+                  <dt>Engine</dt><dd>{{ model.engine }}</dd>
                   <dt>Image</dt><dd class="break-all">{{ model.image }}</dd>
                   <dt>Storage</dt><dd>{{ model.imageLocal ? bytes(model.imageBytes) + " image" : "Image missing" }} · {{ bytes(model.generated) }} generated</dd>
-                  <dt>Devices</dt><dd>{{ model.devices }} · {{ percent(model.memory) }} target</dd>
+                  <dt>Devices</dt><dd>{{ model.devices.split(",").map(id => state?.devices?.find(d => d.id === id)?.name ?? id).join(", ") }} · {{ percent(model.memory) }} target</dd>
                   <dt>Context</dt><dd>{{ model.context ? model.context.toLocaleString() : "Automatic" }} · {{ model.quantization || "Automatic" }} quantization</dd>
                   <dt>Policy</dt><dd>{{ model.policy }}</dd>
                   <dt>Offline</dt><dd>{{ revision.verified && model.imageLocal && model.tested ? "Launch tested" : "Check weights, image and launch" }}</dd>
                 </dl>
+                <p v-if="model.status === 'Running'" class="text-small">{{ model.requests }} active · {{ model.tokens < 0 ? "—" : model.tokens.toFixed(1) }} tokens/s · KV cache {{ percent(model.kv * 100) }}</p>
                 <div class="flex flex-wrap gap-2">
                   <Button v-if="pending(model)" size="sm" variant="outline" @click="Library.Cancel(model!.key)">Cancel</Button>
                   <template v-else>
-                    <Button size="sm" :disabled="disabled || (!revision.complete && model.status !== 'Running')" @click="request(model!,model!.status === 'Running' ? 'Unload' : 'Start')">{{ model.status === "Running" ? "Unload" : "Start" }}</Button>
-                    <Button size="sm" variant="outline" :disabled="disabled || (!revision.complete && !model.enabled)" @click="enable(model!)">{{ model.enabled ? "Disable" : "Enable" }}</Button>
-                    <Button size="sm" variant="outline" :disabled="disabled || !revision.complete || model.enabled || model.status === 'Running'" @click="editor = { revision, initial: model, copy: false }">Edit</Button>
+                    <Button size="sm" :disabled="disabled || (!revision.complete && model.status !== 'Running')" @click="request(model!,model!.status === 'Running' ? 'Unload' : 'Start')">{{ model.status === "Running" ? "Unload" : "Load model" }}</Button>
+                    <Button size="sm" variant="outline" :disabled="disabled || (!revision.complete && !model.enabled)" @click="enable(model!)">{{ model.enabled ? "Remove from API" : selection ? "Switch API configuration" : "Serve via API" }}</Button>
+                    <Button size="sm" variant="outline" :disabled="disabled || !revision.complete || model.enabled || model.status === 'Running'" @click="editor = { revision, initial: model, copy: false }">Edit configuration</Button>
                     <Button size="sm" variant="ghost" :disabled="disabled || !revision.complete" @click="editor = { revision, initial: model, copy: true }">Duplicate</Button>
                     <Button size="sm" variant="ghost" :disabled="disabled || model.enabled || model.status === 'Running' || !model.generated" @click="request(model!, 'Clear generated files')">Clear generated files</Button>
                     <Button size="sm" variant="ghost" :disabled="disabled || model.enabled || model.status === 'Running'" @click="confirm = { title: 'Delete configuration?', message: model!.name + ' and its generated files', execute: () => Library.Delete(model!.key) }">Delete configuration</Button>
@@ -238,22 +279,12 @@ function remove(s: Snapshot) {
               </template>
             </div>
           </div>
-        </SidePanel>
-      </template>
-      <Runtime v-else-if="page === 'Runtime'" :state="state" :disabled="!!disabled" @inspect="inspect" @unload="m => request(m,'Unload')" />
-      <section v-else class="min-w-0 flex-1 overflow-auto p-page">
-        <h1 class="mb-4 text-title font-semibold">Activity</h1>
-        <p v-if="!state.activity?.length" class="text-muted-foreground">No activity yet.</p>
-        <ol>
-          <li v-for="(e, i) in state.activity" :key="i" class="grid gap-1 border-b py-3">
-            <div class="flex flex-wrap items-center gap-3 text-small"><time class="text-muted-foreground">{{ e.time }} UTC</time><strong>{{ e.id }}</strong></div>
-            <p class="whitespace-pre-wrap break-words">{{ e.message }}</p>
-          </li>
-        </ol>
-      </section>
+        </template>
+      </SidePanel>
     </main>
-    <DownloadDialog v-if="downloading !== undefined" :initial="downloading" @close="downloading = undefined" />
-    <ModelEditor v-if="editor" v-bind="editor" :devices="state?.devices ?? []" @close="editor = undefined" @saved="key => { selectedKey = key; editor = undefined }" />
+    <NodeDialog v-if="adding" :local="!!directory?.local" @close="adding = false" @added="id => { nodeID = id; adding = false }" />
+    <DownloadDialog v-if="downloading !== undefined" :node="node.id" :initial="downloading" @close="downloading = undefined" />
+    <ModelEditor v-if="editor" :node="node.id" v-bind="editor" :devices="state?.devices ?? []" @close="editor = undefined" @saved="key => { selectedKey = key; editor = undefined }" />
     <Dialog :open="!!confirm" @update:open="open => !open && (confirm = undefined)">
       <DialogContent v-if="confirm" :aria-describedby="undefined">
         <DialogTitle>{{ confirm.title }}</DialogTitle>

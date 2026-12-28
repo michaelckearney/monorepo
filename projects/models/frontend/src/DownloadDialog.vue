@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { Library, type Reference } from "@backend";
+import { library } from "./node";
+import { type Reference } from "@backend";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@ui/components/dialog";
 
-const props = defineProps<{ initial: string }>();
+const props = defineProps<{ node: string; initial: string }>();
+const Library = library(props.node);
 const emit = defineEmits<{ close: [] }>();
 const id = ref(props.initial);
 const revision = ref("main");

@@ -229,6 +229,31 @@ func apiError(w http.ResponseWriter, status int, message string) {
 	json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": message, "type": "server_error"}})
 }
 
+func inferencePath(path string) bool {
+	switch path {
+	case "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/messages", "/v1/rerank", "/v1/score":
+		return true
+	}
+	return false
+}
+func readModel(r *http.Request) (string, error) {
+	if r.Method != "POST" {
+		return "", errors.New("Expected a POST request")
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<20+1))
+	if err != nil || len(body) > 64<<20 {
+		return "", errors.New("Invalid or oversized request")
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(body, &req) != nil || req.Model == "" {
+		return "", errors.New("Expected a JSON body with a model ID")
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return req.Model, nil
+}
+
 func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		http.Error(w, "Browser requests are disabled", 403)
@@ -251,9 +276,7 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": items})
 		return
 	}
-	switch r.URL.Path {
-	case "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/messages", "/v1/rerank", "/v1/score":
-	default:
+	if !inferencePath(r.URL.Path) {
 		http.NotFound(w, r)
 		return
 	}
@@ -261,16 +284,16 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(405)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
-	var req struct {
-		Model string `json:"model"`
-	}
-	if err != nil || json.Unmarshal(body, &req) != nil || req.Model == "" {
-		apiError(w, 400, "Expected a JSON body with a model ID")
+	id, err := readModel(r)
+	if err != nil {
+		apiError(w, 400, err.Error())
 		return
 	}
 	m.mu.Lock()
-	v := m.route(req.Model)
+	v := m.route(id)
+	if key := r.Header.Get("X-Models-Configuration"); key != "" && v != nil && key != v.Key {
+		v = nil
+	}
 	available := v != nil && m.cached(v.ID, v.Commit)
 	var key string
 	if available {
@@ -311,7 +334,7 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 502, err.Error())
 		return
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.Header.Del("X-Models-Configuration")
 	r.Header.Del("Cookie")
 	r.Header.Del("Authorization")
 	r.Header.Del("Proxy-Authorization")
@@ -325,7 +348,7 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 502, "Model connection failed")
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			m.record(req.Model, "Connection failed: "+strings.TrimSpace(err.Error()))
+			m.record(id, "Connection failed: "+strings.TrimSpace(err.Error()))
 		},
 	}
 	proxy.ServeHTTP(w, r)

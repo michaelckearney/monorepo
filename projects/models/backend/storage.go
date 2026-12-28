@@ -10,8 +10,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -87,6 +89,66 @@ func (h *hub) saveManifest(id string, value manifest) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+var shardName = regexp.MustCompile(`^(.+-)([0-9]+)-of-([0-9]+)(\.(safetensors|bin|pt))$`)
+
+// External snapshots can be partial downloads. Check the files named by
+// the weight index and numbered shard sets even when the index is missing.
+func completeWeights(root string, weights []string) bool {
+	if len(weights) == 0 {
+		return false
+	}
+	checkedSets := map[string]bool{}
+	for _, file := range weights {
+		parts := shardName.FindStringSubmatch(filepath.Base(file))
+		if parts == nil {
+			continue
+		}
+		set := filepath.Join(filepath.Dir(file), parts[1]+"of-"+parts[3]+parts[4])
+		if checkedSets[set] {
+			continue
+		}
+		checkedSets[set] = true
+		total, err := strconv.Atoi(parts[3])
+		if err != nil || total < 1 || total > len(weights) {
+			return false
+		}
+		for i := 1; i <= total; i++ {
+			name := fmt.Sprintf("%s%0*d-of-%s%s", parts[1], len(parts[2]), i, parts[3], parts[4])
+			info, err := os.Stat(filepath.Join(filepath.Dir(file), name))
+			if err != nil || info.Size() == 0 {
+				return false
+			}
+		}
+	}
+	for _, name := range []string{"model.safetensors.index.json", "pytorch_model.bin.index.json"} {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		var index struct {
+			Weights map[string]string `json:"weight_map"`
+		}
+		if err != nil || json.Unmarshal(data, &index) != nil || len(index.Weights) == 0 {
+			return false
+		}
+		checked := map[string]bool{}
+		for _, file := range index.Weights {
+			if checked[file] {
+				continue
+			}
+			if !filepath.IsLocal(file) {
+				return false
+			}
+			info, err := os.Stat(filepath.Join(root, file))
+			if err != nil || info.Size() == 0 {
+				return false
+			}
+			checked[file] = true
+		}
+	}
+	return true
+}
+
 func (h *hub) scan() ([]Snapshot, error) {
 	repos, err := os.ReadDir(h.cache)
 	if err != nil {
@@ -125,7 +187,7 @@ func (h *hub) scan() ([]Snapshot, error) {
 			root := filepath.Join(dir, hash)
 			s := Snapshot{ID: id, Commit: hash, Complete: true}
 			paths[hash] = map[string]bool{}
-			weights := false
+			var weights []string
 			err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 				if err != nil {
 					return err
@@ -140,7 +202,7 @@ func (h *hub) scan() ([]Snapshot, error) {
 				}
 				s.Bytes += info.Size()
 				if info.Size() > 0 && (strings.HasSuffix(path, ".safetensors") || strings.HasSuffix(path, ".bin") || strings.HasSuffix(path, ".pt")) {
-					weights = true
+					weights = append(weights, path)
 				}
 				target, err := filepath.EvalSymlinks(path)
 				if err != nil {
@@ -176,7 +238,7 @@ func (h *hub) scan() ([]Snapshot, error) {
 				// External caches have no manifest. Require a model definition and
 				// weights before offering a launch and expose verification separately.
 				_, err := os.Stat(filepath.Join(root, "config.json"))
-				s.Complete = s.Complete && err == nil && weights
+				s.Complete = s.Complete && err == nil && completeWeights(root, weights)
 			}
 			s.Verified = s.Verified && s.Complete
 			all = append(all, s)
