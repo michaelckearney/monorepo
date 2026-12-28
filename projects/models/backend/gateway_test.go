@@ -50,7 +50,7 @@ func library(t *testing.T) (*Library, *testEngine) {
 	m.engine = e
 	m.endpoint = "http://127.0.0.1:8000/v1"
 	for _, id := range []string{"test/A", "test/B"} {
-		v := &Model{Config: Config{ID: id, Revision: "main", Image: "vllm/test:1", Context: 8192, Memory: 40, Policy: "On demand"}, Commit: strings.Repeat("a", 40), Enabled: true, Prepared: true, Status: "Unloaded"}
+		v := &Model{Config: Config{ID: id, Name: "Default", Engine: "vLLM", Devices: "0", Revision: "main", Image: "vllm/test:1", Context: 8192, Memory: 40, Policy: "On demand"}, Commit: strings.Repeat("a", 40), Enabled: true, Tested: true, Status: "Unloaded"}
 		if err := m.store(v); err != nil {
 			t.Fatal(err)
 		}
@@ -175,6 +175,9 @@ func TestCatalogueAndSharedCapacity(t *testing.T) {
 	m, e := library(t)
 	for _, v := range m.models {
 		v.Policy = "Shared"
+		if err := m.store(v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := m.Enable("test/B", false); err != nil {
 		t.Fatal(err)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { Box, Plus, Settings2 } from "lucide-vue-next";
-import { Library, type Model, type State } from "@backend";
+import { Library, type Model, type Snapshot, type State } from "@backend";
 import { useLive } from "@desktop";
 import Frame from "@ui/components/Frame.vue";
 import SidePanel from "@ui/components/SidePanel.vue";
@@ -9,36 +9,61 @@ import IconButton from "@ui/components/IconButton.vue";
 import { Button } from "@ui/components/button";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@ui/components/dialog";
 import { openSettings } from "@ui/settings";
+import DownloadDialog from "./DownloadDialog.vue";
 import ModelEditor from "./ModelEditor.vue";
+import Runtime from "./Runtime.vue";
+import { bytes, percent } from "./format";
 
 const error = ref("");
 const connectionError = ref("");
 const state = useLive<State | null>(() => Library.Snapshot(), null, connectionError);
-const models = computed(() => state.value?.models ?? []);
 const page = ref("Library");
+const query = ref("");
 const selected = ref("");
-const model = computed(() => models.value.find(m => m.id === selected.value) ?? models.value[0]);
-const running = computed(() => models.value.filter(m => m.status === "Running"));
-const editing = ref<"add" | "edit">();
+const selectedKey = ref("");
+const downloading = ref<string>();
+const editor = ref<{ revision: Snapshot; initial?: Model; copy: boolean }>();
 const confirm = ref<{ title: string; message: string; execute: () => PromiseLike<void> }>();
 const busy = ref(false);
 const disabled = computed(() => busy.value || state.value?.draining || !state.value?.endpoint);
-const bytes = (n: number) => n < 1e6 ? n + " B" : (n / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 }) + " GB";
-const status = (m: Model) => m.problem && m.status !== "Running" ? "Failed" : m.status;
+const models = computed(() => state.value?.models ?? []);
+const key = (s: Snapshot) => s.id + "@" + s.commit;
+const revisions = computed(() => {
+  const list = [...state.value?.revisions ?? []];
+  for (const m of models.value) {
+    if (!list.some(s => s.id === m.id && s.commit === m.commit)) {
+      list.push({ id: m.id, commit: m.commit, bytes: 0, reclaim: 0, offline: false, complete: false, verified: false });
+    }
+  }
+  return list.filter(s => key(s).toLowerCase().includes(query.value.toLowerCase().trim()));
+});
+const revision = computed(() => revisions.value.find(s => key(s) === selected.value) ?? revisions.value[0]);
+const configs = (s: Snapshot) => models.value.filter(m => m.id === s.id && m.commit === s.commit);
+const current = computed(() => revision.value ? configs(revision.value) : []);
+const model = computed(() => current.value.find(m => m.key === selectedKey.value) ?? current.value.find(m => m.enabled) ?? current.value[0]);
+const copies = computed(() => models.value.filter(m => m.id === revision.value?.id && m.commit !== revision.value.commit));
+const active = computed(() => models.value.find(m => m.id === revision.value?.id && m.enabled));
+const updates = computed(() => state.value?.updates?.filter(u => u.problem || u.current !== u.latest) ?? []);
 const pending = (m: Model) => !["Running", "Unloaded"].includes(m.status);
-const cache = (m: Model) => m.total ? Math.floor(m.progress / m.total * 100) + "%" : m.commit ? bytes(m.bytes) : "Not cached";
+const status = (s: Snapshot) => s.verified ? "Verified" : s.complete ? "External cache" : s.bytes ? "Incomplete" : "Missing";
 const conflicts = computed(() => {
   const v = model.value;
   if (!v || v.status === "Running") return [];
-  const shared = v.policy === "Shared" && running.value.every(m => m.policy === "Shared") &&
-    running.value.reduce((total, m) => total + m.memory, v.memory) <= 100;
-  if (shared) return [];
   let total = v.memory;
-  return running.value.filter(m => {
-    if (v.policy !== "Shared" || m.policy !== "Shared" || total + m.memory > 100) return true;
-    total += m.memory;
-    return false;
-  });
+  return models.value.filter(m => m.status === "Running" && m.devices.split(",").some(id => v.devices.split(",").includes(id)))
+    .sort((a,b) => a.key.localeCompare(b.key)).filter(m => {
+      if (v.policy !== "Shared" || m.policy !== "Shared" || total + m.memory > 100) return true;
+      total += m.memory;
+      return false;
+    });
+});
+watch(() => state.value?.endpoint, () => {
+  query.value = "";
+  selected.value = "";
+  selectedKey.value = "";
+  editor.value = undefined;
+  downloading.value = undefined;
+  confirm.value = undefined;
 });
 async function run(action: () => PromiseLike<void>) {
   busy.value = true;
@@ -48,23 +73,37 @@ async function run(action: () => PromiseLike<void>) {
   catch (e) { error.value = String(e); }
   finally { busy.value = false; }
 }
-function request(m: Model, action: string) {
-  const execute = () => Library.Run(m.id, action);
-  if (action === "Remove cache") {
-    confirm.value = { title: "Remove cached weights?", message: m.id + " · " + bytes(m.bytes), execute };
-  } else if (["Prepare", "Warm up"].includes(action) && conflicts.value.length) {
-    confirm.value = { title: action + " " + m.id + "?", message: "This will unload " + conflicts.value.map(v => v.id).join(", ") + ".", execute };
-  } else void run(execute);
-}
-function saved(id: string) {
-  selected.value = id;
-  editing.value = undefined;
+function select(s: Snapshot) {
+  selected.value = key(s);
+  selectedKey.value = "";
   error.value = "";
 }
-function select(id: string) {
-  selected.value = id;
+function inspect(m: Model) {
   page.value = "Library";
-  error.value = "";
+  query.value = "";
+  selected.value = m.id + "@" + m.commit;
+  selectedKey.value = m.key;
+}
+function request(m: Model, action: string) {
+  const execute = () => Library.Run(m.key, action);
+  if (action === "Clear generated files") {
+    confirm.value = { title: "Clear generated files?", message: "The next launch will rebuild these files. The downloaded revision stays on disk.", execute };
+  } else if (action === "Start" && conflicts.value.length) {
+    confirm.value = { title: "Unload running configurations?", message: conflicts.value.map(c => c.id + " · " + c.name).join(", "), execute };
+  } else run(execute);
+}
+function enable(m: Model) {
+  const execute = () => Library.Enable(m.key, !m.enabled);
+  if (!m.enabled && active.value) {
+    confirm.value = { title: "Switch gateway configuration?", message: active.value.name + " → " + m.name + " · " + m.commit.slice(0, 8), execute };
+  } else run(execute);
+}
+function remove(s: Snapshot) {
+  confirm.value = {
+    title: "Delete revision?",
+    message: s.id + " · " + s.commit.slice(0, 8) + " · " + bytes(s.reclaim) + " reclaimable. Saved configurations will need this revision to run again.",
+    execute: () => Library.RemoveRevision(s.id, s.commit),
+  };
 }
 </script>
 
@@ -77,7 +116,7 @@ function select(id: string) {
           @click="page = name">{{ name }}</Button>
       </nav>
       <span v-else class="flex-1 font-semibold">Models</span>
-      <Button v-if="page === 'Library' && state?.endpoint" size="sm" :disabled="disabled" @click="editing = 'add'"><Plus />Add model</Button>
+      <Button v-if="page === 'Library' && state?.endpoint" size="sm" :disabled="disabled" @click="downloading = ''"><Plus />Add model</Button>
       <IconButton label="Settings" @click="openSettings('connections')"><Settings2 /></IconButton>
     </header>
     <div v-if="connectionError || error || state?.draining" role="alert" class="border-b px-page py-2 text-destructive">
@@ -92,87 +131,116 @@ function select(id: string) {
       </div>
       <template v-else-if="page === 'Library'">
         <section class="min-w-0 flex-1 overflow-auto p-page" aria-label="Model library">
-          <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h1 class="text-title font-semibold">Library</h1>
-            <span class="font-mono text-small text-muted-foreground">{{ state.endpoint }}</span>
+          <div class="mb-4 flex flex-wrap items-center gap-2">
+            <h1 class="flex-1 text-title font-semibold">Library</h1>
+            <Button size="sm" variant="ghost" :disabled="disabled" @click="run(Library.Refresh)">Rescan cache</Button>
+            <Button size="sm" variant="outline" :disabled="disabled" @click="run(Library.CheckUpdates)">Check for updates</Button>
           </div>
-          <p v-if="!models.length" class="text-muted-foreground">No models yet.</p>
+          <div v-for="d in state.downloads" :key="d.id" class="mb-4 grid gap-2 border-b pb-3">
+            <div class="flex items-center gap-3">
+              <strong class="flex-1 break-all">{{ d.id }} · {{ d.revision.slice(0, 12) }}</strong>
+              <span v-if="!d.problem">{{ d.total ? bytes(d.progress) + " / " + bytes(d.total) : "Resolving…" }}</span>
+              <Button variant="outline" size="sm" @click="Library.Cancel(d.id)">{{ d.problem ? "Dismiss" : "Cancel download" }}</Button>
+              <Button v-if="d.problem" size="sm" @click="run(() => Library.Download(d.id,d.revision))">Retry</Button>
+            </div>
+            <progress v-if="!d.problem && d.total" class="w-full" :value="d.progress" :max="d.total" :aria-label="d.id" />
+            <p v-if="d.problem" role="alert" class="break-words text-destructive">{{ d.problem }}</p>
+          </div>
+          <div v-for="u in updates" :key="u.id+u.branch" class="mb-4 grid gap-2 border-b pb-3">
+            <p v-if="u.problem" class="text-destructive">{{ u.id }} · {{ u.problem }}</p>
+            <template v-else>
+              <div class="flex items-center gap-2">
+                <span class="flex-1">{{ u.id }} · {{ u.branch }} · {{ u.current.slice(0,8) }} → {{ u.latest.slice(0,8) }}</span>
+                <Button size="sm" :disabled="disabled" @click="run(() => Library.Download(u.id,u.latest))">Download update</Button>
+              </div>
+              <details v-if="u.changes"><summary class="cursor-pointer text-small">Changed files</summary><p class="break-words text-small">{{ u.changes }}</p></details>
+            </template>
+          </div>
+          <input v-if="models.length || state.revisions?.length" v-model="query" class="mb-3 h-control w-full rounded-md border bg-background px-3" type="search" aria-label="Filter library" placeholder="Filter by model or revision" />
+          <p v-if="!revisions.length" class="text-muted-foreground">{{ query ? "No matching revisions." : "Download a model or rescan the Hugging Face cache." }}</p>
           <table v-else class="w-full text-left">
             <thead class="border-b text-small text-muted-foreground">
-              <tr><th class="px-3 py-2 font-medium">Model</th><th class="px-2 font-medium">Cache</th><th class="px-2 font-medium">Availability</th><th class="px-2 font-medium">Runtime</th></tr>
+              <tr><th class="px-3 py-2 font-medium">Model</th><th class="px-2 font-medium">Revision</th><th class="px-2 font-medium">Disk</th><th class="px-2 font-medium">Gateway</th><th class="px-2 font-medium">Running</th></tr>
             </thead>
             <tbody>
-              <tr v-for="m in models" :key="m.id" class="border-b hover:bg-accent"
-                :class="model?.id === m.id && 'bg-accent'" @click="select(m.id)">
+              <tr v-for="s in revisions" :key="key(s)" class="cursor-pointer border-b hover:bg-accent"
+                :class="revision === s && 'bg-accent'" @click="select(s)">
                 <td class="px-3 py-3">
-                  <button class="block text-left font-medium break-all" :aria-pressed="model?.id === m.id" @click="select(m.id)">
-                    {{ m.id.split('/')[1] }}<span class="block text-small font-normal text-muted-foreground">{{ m.id.split('/')[0] }}</span>
+                  <button class="block text-left font-medium break-all" :aria-pressed="revision === s" @click.stop="select(s)">
+                    {{ s.id.split('/').at(-1) }}<span v-if="s.id.includes('/')" class="block text-small font-normal text-muted-foreground">{{ s.id.split('/')[0] }}</span>
                   </button>
                 </td>
-                <td class="px-2 tabular-nums">{{ cache(m) }}</td>
-                <td class="px-2">{{ m.enabled ? "Enabled" : "Disabled" }}</td>
-                <td class="px-2" :class="m.problem && 'text-destructive'">{{ status(m) }}</td>
+                <td class="px-2"><span class="font-mono">{{ s.commit.slice(0,8) || "Pending" }}</span>
+                  <span class="block text-small text-muted-foreground">{{ state.updates?.find(u => u.id === s.id && u.current === s.commit)?.branch }}</span>
+                </td>
+                <td class="px-2">{{ bytes(s.bytes) }}<span class="block text-small text-muted-foreground">{{ s.offline ? "Keep offline" : status(s) }}</span></td>
+                <td class="px-2 break-all">{{ configs(s).find(m => m.enabled)?.name ?? "—" }}</td>
+                <td class="px-2">{{ configs(s).filter(m => m.status === "Running").length || "—" }}</td>
               </tr>
             </tbody>
           </table>
         </section>
-        <SidePanel v-if="model" side="right" name="model" :initial="{width: 360, collapsed: false}" element="aside"
+        <SidePanel v-if="revision" side="right" name="model" :initial="{width: 380, collapsed: false}" element="aside"
           landmark="Model details" label="model details" :icon="Box" :minimum="280" shortcut="i">
           <template #title>Model details</template>
-          <div class="grid gap-5 overflow-auto p-4">
-            <h2 class="font-semibold break-all">{{ model.id }}</h2>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-small">
-              <dt>Revision</dt><dd>{{ model.revision }} <span v-if="model.commit" class="font-mono">{{ model.commit.slice(0, 8) }}</span></dd>
-              <dt>Image</dt><dd class="break-all">{{ model.image }}</dd>
-              <dt>Quantization</dt><dd>{{ model.quantization || "Automatic" }}</dd>
-              <dt>Context</dt><dd>{{ model.context.toLocaleString() }} tokens</dd>
-              <dt>GPU limit</dt><dd>{{ model.memory }}%</dd>
-              <dt>Policy</dt><dd>{{ model.policy }}</dd>
-              <template v-if="model.client"><dt>Last client</dt><dd class="break-all">{{ model.client }}</dd></template>
-              <dt>Preparation</dt><dd>{{ model.prepared ? "Ready" : "Required" }}</dd>
-            </dl>
-            <div v-if="model.total" class="grid gap-1">
-              <progress class="w-full" :value="model.progress" :max="model.total" aria-label="Download progress" />
-              <span>{{ bytes(model.progress) }} of {{ bytes(model.total) }}</span>
+          <div class="grid gap-4 overflow-auto p-4">
+            <div>
+              <h2 class="break-all font-semibold">{{ revision.id }}</h2>
+              <p class="break-all font-mono text-small text-muted-foreground">{{ revision.commit }}</p>
             </div>
-            <p v-if="model.problem" class="whitespace-pre-wrap break-words text-destructive" role="alert">{{ model.problem }}</p>
-            <p v-if="conflicts.length && model.commit" class="text-warning">
-              {{ conflicts.some(m => m.policy === "Keep loaded" && m.enabled) ? "Unload first" : "Loading will unload" }}
-              {{ conflicts.map(m => m.id + (m.client ? " · " + m.client : "")).join(", ") }}
-            </p>
-            <div class="flex flex-wrap gap-2">
-              <Button v-if="pending(model)" variant="outline" @click="Library.Cancel(model.id)">Cancel</Button>
-              <template v-else>
-                <Button v-if="!model.commit" :disabled="disabled" @click="request(model, 'Download')">Download</Button>
-                <Button v-else-if="!model.prepared" :disabled="disabled" @click="request(model, 'Prepare')">Prepare</Button>
-                <Button v-else :disabled="disabled || !!model.requests" @click="run(() => Library.Enable(model.id, !model.enabled))">{{ model.enabled ? "Disable" : "Enable" }}</Button>
-                <Button v-if="model.prepared" variant="outline" :disabled="disabled" @click="request(model, model.status === 'Running' ? 'Unload' : 'Warm up')">{{ model.status === "Running" ? "Unload" : "Warm up" }}</Button>
-                <template v-if="!model.enabled && model.status !== 'Running'">
-                  <Button variant="outline" :disabled="disabled" @click="editing = 'edit'">Configure</Button>
-                  <Button v-if="model.commit" variant="ghost" :disabled="disabled" @click="request(model, 'Remove cache')">Remove cache</Button>
-                  <Button v-else variant="ghost" :disabled="disabled" @click="confirm = {title: 'Remove model?', message: model.id, execute: () => Library.Delete(model.id)}">Remove</Button>
-                </template>
+            <div class="grid gap-2">
+              <p class="text-small">{{ status(revision) }} · {{ bytes(revision.bytes) }} · {{ bytes(revision.reclaim) }} reclaimable</p>
+              <div class="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" @click="downloading = revision.id">Other revision</Button>
+                <Button v-if="!revision.verified" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Download(revision!.id,revision!.commit || model?.revision || 'main'))">{{ revision.complete ? "Verify" : "Download" }}</Button>
+                <Button v-if="revision.complete" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.KeepOffline(revision!.id,revision!.commit,!revision!.offline))">{{ revision.offline ? "Allow removal" : "Keep offline" }}</Button>
+                <Button v-if="revision.bytes || revision.complete" size="sm" variant="ghost" :disabled="disabled || revision.offline || current.some(m => m.enabled || m.status !== 'Unloaded')" @click="remove(revision)">Delete revision</Button>
+              </div>
+            </div>
+            <div class="grid gap-2 border-t pt-4">
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="flex-1 font-semibold">Configurations</h3>
+                <Button size="sm" :disabled="disabled || !revision.complete" @click="editor = { revision, copy: false }">New configuration</Button>
+              </div>
+              <select v-if="model" :value="model.key" aria-label="Configuration" class="h-control w-full rounded-md border bg-background px-3"
+                @change="selectedKey = ($event.target as HTMLSelectElement).value">
+                <option v-for="m in current" :key="m.key" :value="m.key">{{ m.name }} · {{ m.engine }} · {{ m.status }}</option>
+              </select>
+              <details v-if="revision.complete && copies.length" class="text-small">
+                <summary class="cursor-pointer">Copy from another revision</summary>
+                <button v-for="m in copies" :key="m.key" class="block w-full py-2 text-left hover:bg-accent" @click="editor = { revision, initial: m, copy: true }">{{ m.name }} · {{ m.commit.slice(0,8) }}</button>
+              </details>
+              <template v-if="model">
+                <div class="flex items-center gap-2">
+                  <span class="flex-1 font-medium">{{ model.status }}</span>
+                  <span>{{ model.enabled ? "Enabled" : "Private" }}</span>
+                </div>
+                <p v-if="model.problem" class="break-words whitespace-pre-wrap text-small text-destructive">{{ model.problem }}</p>
+                <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-small">
+                  <dt>Image</dt><dd class="break-all">{{ model.image }}</dd>
+                  <dt>Storage</dt><dd>{{ model.imageLocal ? bytes(model.imageBytes) + " image" : "Image missing" }} · {{ bytes(model.generated) }} generated</dd>
+                  <dt>Devices</dt><dd>{{ model.devices }} · {{ percent(model.memory) }} target</dd>
+                  <dt>Context</dt><dd>{{ model.context ? model.context.toLocaleString() : "Automatic" }} · {{ model.quantization || "Automatic" }} quantization</dd>
+                  <dt>Policy</dt><dd>{{ model.policy }}</dd>
+                  <dt>Offline</dt><dd>{{ revision.verified && model.imageLocal && model.tested ? "Launch tested" : "Check weights, image and launch" }}</dd>
+                </dl>
+                <div class="flex flex-wrap gap-2">
+                  <Button v-if="pending(model)" size="sm" variant="outline" @click="Library.Cancel(model!.key)">Cancel</Button>
+                  <template v-else>
+                    <Button size="sm" :disabled="disabled || (!revision.complete && model.status !== 'Running')" @click="request(model!,model!.status === 'Running' ? 'Unload' : 'Start')">{{ model.status === "Running" ? "Unload" : "Start" }}</Button>
+                    <Button size="sm" variant="outline" :disabled="disabled || (!revision.complete && !model.enabled)" @click="enable(model!)">{{ model.enabled ? "Disable" : "Enable" }}</Button>
+                    <Button size="sm" variant="outline" :disabled="disabled || !revision.complete || model.enabled || model.status === 'Running'" @click="editor = { revision, initial: model, copy: false }">Edit</Button>
+                    <Button size="sm" variant="ghost" :disabled="disabled || !revision.complete" @click="editor = { revision, initial: model, copy: true }">Duplicate</Button>
+                    <Button size="sm" variant="ghost" :disabled="disabled || model.enabled || model.status === 'Running' || !model.generated" @click="request(model!, 'Clear generated files')">Clear generated files</Button>
+                    <Button size="sm" variant="ghost" :disabled="disabled || model.enabled || model.status === 'Running'" @click="confirm = { title: 'Delete configuration?', message: model!.name + ' and its generated files', execute: () => Library.Delete(model!.key) }">Delete configuration</Button>
+                  </template>
+                </div>
               </template>
             </div>
           </div>
         </SidePanel>
       </template>
-      <section v-else-if="page === 'Runtime'" class="min-w-0 flex-1 overflow-auto p-page">
-        <h1 class="mb-4 text-title font-semibold">Runtime</h1>
-        <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3">
-          <dt>Inference endpoint</dt><dd class="font-mono">{{ state.endpoint }}</dd>
-          <dt>GPU</dt><dd class="whitespace-pre-line">{{ state.gpu || "Checking…" }}</dd>
-          <dt>Cache</dt><dd class="break-all">{{ state.cache }} · {{ bytes(models.reduce((sum, m) => sum + m.bytes, 0)) }}</dd>
-          <dt>Queued</dt><dd>{{ state.queue }}</dd>
-        </dl>
-        <h2 class="mt-6 mb-2 font-semibold">Running models</h2>
-        <p v-if="!running.length" class="text-muted-foreground">GPU idle</p>
-        <div v-for="m in running" :key="m.id" class="flex items-center gap-4 border-b py-3">
-          <button class="flex-1 text-left font-medium" @click="select(m.id)">{{ m.id }}<span v-if="m.client" class="block text-small text-muted-foreground">{{ m.client }}</span></button>
-          <span>{{ m.requests }} active</span>
-          <Button variant="outline" size="sm" :disabled="disabled" @click="request(m, 'Unload')">Unload</Button>
-        </div>
-      </section>
+      <Runtime v-else-if="page === 'Runtime'" :state="state" :disabled="!!disabled" @inspect="inspect" @unload="m => request(m,'Unload')" />
       <section v-else class="min-w-0 flex-1 overflow-auto p-page">
         <h1 class="mb-4 text-title font-semibold">Activity</h1>
         <p v-if="!state.activity?.length" class="text-muted-foreground">No activity yet.</p>
@@ -184,11 +252,12 @@ function select(id: string) {
         </ol>
       </section>
     </main>
-    <ModelEditor v-if="editing" :model="editing === 'edit' ? model : undefined" :ids="models.map(m => m.id)" @close="editing = undefined" @saved="saved" />
+    <DownloadDialog v-if="downloading !== undefined" :initial="downloading" @close="downloading = undefined" />
+    <ModelEditor v-if="editor" v-bind="editor" :devices="state?.devices ?? []" @close="editor = undefined" @saved="key => { selectedKey = key; editor = undefined }" />
     <Dialog :open="!!confirm" @update:open="open => !open && (confirm = undefined)">
       <DialogContent v-if="confirm" :aria-describedby="undefined">
         <DialogTitle>{{ confirm.title }}</DialogTitle>
-        <p>{{ confirm.message }}</p>
+        <p class="break-words">{{ confirm.message }}</p>
         <DialogFooter>
           <Button variant="outline" @click="confirm = undefined">Cancel</Button>
           <Button @click="run(confirm.execute)">Confirm</Button>
