@@ -1,19 +1,24 @@
 # Models
 
-Models manages vLLM on Linux GPU hosts. The desktop shows one server at a
-time. That server serves the Vue UI, keeps its catalogue in SQLite and
-runs the OpenAI-compatible gateway. Closing the desktop leaves the remote
-service running.
+Models manages vLLM and SGLang on Linux hosts. The desktop shows one
+connection at a time. The host serves the Vue UI, runs the OpenAI-compatible
+gateway, and keeps named configurations in SQLite. Closing the desktop
+leaves the remote service running.
 
 ## Connections
 
 In the released desktop app, open **Settings → Connections → Manage
 servers → Set up over SSH**. Use a verified SSH host with a Linux user
-that has systemd user services, lingering, Git, Docker access, an NVIDIA
-GPU, nvidia-smi and the NVIDIA container toolkit. The shared launcher
-installs the server as a user service and tunnels the management UI on
-port 7430. Set the Hugging Face cache directory, an unused loopback
-inference port and, for gated repositories, a read token.
+that has systemd user services, lingering, Git and Docker access. Install
+the host drivers and Docker device support for the accelerator. NVIDIA
+hosts need the NVIDIA container toolkit and nvidia-smi. AMD and Intel
+devices use Linux render nodes. CPU and other builds may need a custom
+image. Match the image to the machine architecture and driver version.
+
+The shared launcher installs the server as a user service and tunnels
+the management UI on port 7430. Set the Hugging Face cache directory,
+an unused loopback inference port and, for gated repositories, a read
+token. Use a separate port while another gateway is serving clients.
 
 The inference endpoint defaults to http://127.0.0.1:8000/v1 **on the
 server**. Clients on other machines need a tunnel. The endpoint accepts
@@ -23,51 +28,84 @@ as access to Docker on the host. Only use trusted images and models.
 
 ## Library
 
-Use a Hugging Face ID or search by name. **Download** resolves the
-revision to a commit, validates file sizes and hashes and reuses matching
-files in the standard Hub cache. The server keeps the resolved commit
-until you remove the cache. **Prepare** starts vLLM offline, allowing
-up to an hour for the first launch. **Enable** publishes the model in
-/v1/models. Unloading leaves it available. Disable and unload before
-changing its configuration or removing its snapshot. Removal reclaims
-blobs unused by other snapshots of that repository.
+1. **Add model** searches Hugging Face or accepts a repository ID.
+   Browse branches, tags and recent commits, or enter a revision.
+   **Download** resolves the revision, checks Git or LFS hashes and
+   reuses matching blobs in the standard Hub cache. Files are verified
+   before saving a manifest in the repository's `.models` directory.
+2. **Rescan cache** discovers snapshots added or removed outside Models.
+   A scan checks the manifest and file sizes. External snapshots with
+   a model definition and weights appear as external caches. **Verify**
+   downloads missing files and checks the full contents with the Hub.
+   Scans run every minute. A branch download also follows that branch.
+   The server checks for changes every six hours and on demand.
+3. **Download update** adds a revision alongside the old one. Review
+   changed files, copy settings from another revision, and choose
+   **Enable** to switch the gateway. Re-enable the earlier configuration
+   to roll back. Model IDs stay stable on the gateway.
+4. **Keep offline** protects a snapshot against deletion in Models.
+   For offline use, verify the snapshot, save the image and test the
+   launch while connected. External tools can still remove local files.
+   **Delete revision** removes its snapshot and unshared blobs. Saved
+   configurations can be reused after downloading that commit again.
 
-The standard profile uses a tagged vLLM image. The two Spark profiles
-supply model-specific settings. Spark 35B trusts repository code and
-Spark Flash relaxes the container's seccomp and AppArmor profiles. Change
-the revision or image only after checking compatibility.
+## Configurations
 
-On the Spark, first retire the existing gateway through its deployment
-configuration before using the same port. Add the two models through
-the library. Models uses the same model IDs, cache format and inference
-endpoint. It has no migration process.
+Create multiple named configurations for a downloaded revision. Select
+the engine and devices, then review the context length, memory target,
+quantization and serving policy. Context 0 uses the engine default.
+Advanced flags take one `--flag` or `--flag=value` per line. The editor
+shows the launch command before saving. Saving resolves image tags to
+registry digests and pulls missing images. Use a different tag or digest
+to change builds.
+
+The editor checks vLLM Recipes for the repository and selected hardware.
+SGLang uses a bundled single-node Cookbook catalogue. **Apply** copies
+the options into the draft for review. Recommendations target model IDs
+and accelerator families. Check compatibility with the actual commit,
+driver, device count and image. Unsupported combinations can use manual
+settings. Only trusted models should use remote code or relaxed isolation.
+
+To refresh the Cookbook, review the SGLang checkout and update the pinned
+revision in `recipes/export.mjs`. Run `node recipes/export.mjs /path/to/sglang`
+with Node and Python 3. The exporter reads the upstream deployment selectors
+and emits argument arrays. The service never runs upstream JavaScript or
+shell commands. See `recipes/LICENSE` for the upstream license.
 
 ## Runtime
 
-On demand loads a model when requested. Keep loaded reserves the GPU
-until you explicitly unload the model. Shared allows concurrent models
-when their configured GPU fractions fit. These fractions are vLLM
-settings, not hard memory limits. The runtime shows GPU memory or,
-on unified-memory hosts, available system memory.
+**Start** runs the selected configuration privately. The first start can
+take up to an hour. The engine builds its caches during launch. **Enable**
+publishes the model in /v1/models. **Disable** removes the route.
+**Unload** stops the engine while retaining the gateway selection.
+Disable and unload before editing or clearing a configuration. **Clear
+generated files** deletes its managed compilation directories, retaining
+weights and images. Deleting a configuration also removes these directories.
 
-The gateway queues switches in arrival order and waits for active
-streams to finish before stopping a container. Requests for a loading
-model share one startup. It forwards chat, completions, embeddings,
-responses, messages, rerank and score requests to the running model.
-Supported routes depend on the image. The gateway never retries a
-partially served request.
+On demand loads a model when requested. Keep loaded reserves its devices
+while enabled. Shared allows concurrent models when the configured memory
+fractions fit. These engine settings are targets. The gateway queues
+switches and waits for active streams before stopping a container.
+Requests for a loading model share one startup. The gateway forwards chat,
+completions, embeddings, responses, messages, rerank and score requests
+when the selected engine supports them.
 
-The server identifies its containers by installation and model, and
-reconnects to healthy ones on restart. Its Activity view records
+Runtime samples host resources every five seconds and retains ten minutes
+of history. CPU percentages use the whole host. Docker reports container
+memory and cumulative block I/O. Linux process memory can overlap.
+GPU allocation depends on driver and PID visibility. Unified memory
+shares system RAM. Engine metrics depend on the selected build. Image
+sizes can include shared layers. Library shows reclaimable snapshot bytes.
+
+The server reconnects to healthy containers on restart. Activity records
 transitions and failures. Unload models before uninstalling the server.
-The shared launcher manages the application, while Docker manages the
-detached model containers.
+The shared launcher manages the application and Docker manages detached
+model containers.
 
 ## Development
 
-Use the framework commands from this folder. The dev mode uses a
-simulated GPU, local Hub and fake vLLM. Production on this Mac opens
-Connections for a remote Linux host.
+Dev mode uses a simulated GPU, local Hub and fake engines. Production
+on this Mac opens Connections for a remote Linux host.
 
 ```sh
 HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode=dev

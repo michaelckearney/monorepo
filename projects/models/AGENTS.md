@@ -1,7 +1,7 @@
 # Models
 
 The desktop shell manages hosts through Settings → Connections. Each host
-serves its own UI and owns its catalogue, cache and vLLM containers.
+serves its own UI and owns its cache, configurations and vLLM or SGLang containers.
 
 Read ../../framework/DESIGN.md before changing the UI. Use the shared
 components and tokens. Keep user-facing text short. Never edit an applied
