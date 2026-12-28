@@ -15,11 +15,13 @@ type Field struct {
 	Secret, Required, Multiline bool
 }
 type App struct {
-	Fields []Field
-	Docker bool
-	Port   int
-	Config func(map[string]string, map[string]bool) (string, error)
-	Serve  func(context.Context) error
+	// ConnectionsOnly leaves server management in Settings without a separate menu shortcut.
+	ConnectionsOnly bool
+	Fields          []Field
+	Docker          bool
+	Port            int
+	Config          func(map[string]string, map[string]bool) (string, error)
+	Serve           func(context.Context) error
 }
 
 var Application App
