@@ -1,32 +1,57 @@
 # Models
 
-Models manages vLLM and SGLang on Linux hosts. The desktop shows one
-connection at a time. The host serves the Vue UI, runs the OpenAI-compatible
-gateway, and keeps named configurations in SQLite. Closing the desktop
-leaves the remote service running.
+The Models server serves the desktop UI and provides one OpenAI-compatible
+API for all its nodes. Nodes own their Hugging Face cache, configurations
+and vLLM or SGLang containers. The server owns the node list and the
+choice of which configuration serves each model ID.
 
 ## Connections
 
-In the released desktop app, open **Settings → Connections → Manage
-servers → Set up over SSH**. Use a verified SSH host with a Linux user
-that has systemd user services, lingering, Git and Docker access. Install
-the host drivers and Docker device support for the accelerator. NVIDIA
-hosts need the NVIDIA container toolkit and nvidia-smi. AMD and Intel
-devices use Linux render nodes. CPU and other builds may need a custom
-image. Match the image to the machine architecture and driver version.
+Use **Settings → Connections** to select the server. The desktop starts
+the local server on demand and stops it when you switch servers or quit.
+For continuous API access, use **Manage servers → Set up over SSH** to
+install a server on a Linux machine with systemd user services and
+lingering enabled. It can run without a GPU. The desktop connects over
+a loopback SSH tunnel on port 7430.
 
-The shared launcher installs the server as a user service and tunnels
-the management UI on port 7430. Set the Hugging Face cache directory,
-an unused loopback inference port and, for gated repositories, a read
-token. Use a separate port while another gateway is serving clients.
+## Nodes
 
-The inference endpoint defaults to http://127.0.0.1:8000/v1 **on the
-server**. Clients on other machines need a tunnel. The endpoint accepts
-requests from local processes without an API key. The management UI uses
-the framework's separate authentication token. Treat access to the UI
-as access to Docker on the host. Only use trusted images and models.
+Use **Add node** to register a Linux host with Docker. **This machine**
+runs the node inside the Models server. For a remote node, enter the SSH
+details as seen by the Models server. It uses OpenSSH with a known host
+key, a noninteractive identity or an SSH agent, and no agent forwarding.
+The host needs Git, Docker access and lingering. Check the connection,
+select the cache directory, and optionally supply a Hugging Face read
+token for gated repositories.
 
-## Library
+The server installs the app's verified launcher as
+`desktop-models-node.service` under `~/.models-node/managed`. The agent
+uses the Models runtime in node mode, with an independent data directory
+and token. The launcher follows the release series, drains active work
+and upgrades the runtime. Both control and inference travel through the
+server's SSH tunnel to port 7431 on the node's loopback interface.
+Downloads and loaded models survive a lost tunnel. Models refreshes
+the node on reconnect. A disconnected node cannot serve requests.
+
+Install the host drivers and Docker device support for the accelerator.
+NVIDIA hosts need the NVIDIA container toolkit and nvidia-smi. AMD and
+Intel devices use Linux render nodes. Match the image to the machine
+architecture and driver. Use a trusted model and image. Treat management
+access as Docker access on each registered node.
+
+An upgrade from 0.2 carries existing configurations and enabled routes
+into a local node, retaining its cache path and container ownership.
+Use a separate API port while another gateway is serving clients.
+
+## Inference API
+
+The endpoint defaults to http://127.0.0.1:8000/v1 on the Models server.
+**Settings → Inference API** changes the port and enables authenticated
+network access. Network mode listens on all IPv4 interfaces and requires
+a bearer key. Use a trusted network or an encrypted tunnel. Management
+uses its own token.
+
+## Models on a node
 
 1. **Add model** searches Hugging Face or accepts a repository ID.
    Browse branches, tags and recent commits, or enter a revision.
@@ -41,7 +66,7 @@ as access to Docker on the host. Only use trusted images and models.
    The server checks for changes every six hours and on demand.
 3. **Download update** adds a revision alongside the old one. Review
    changed files, copy settings from another revision, and choose
-   **Enable** to switch the gateway. Re-enable the earlier configuration
+   **Serve via API** to select a configuration across nodes. Re-enable the earlier configuration
    to roll back. Model IDs stay stable on the gateway.
 4. **Keep offline** protects a snapshot against deletion in Models.
    For offline use, verify the snapshot, save the image and test the
@@ -74,9 +99,9 @@ shell commands. See `recipes/LICENSE` for the upstream license.
 
 ## Runtime
 
-**Start** runs the selected configuration privately. The first start can
-take up to an hour. The engine builds its caches during launch. **Enable**
-publishes the model in /v1/models. **Disable** removes the route.
+**Load model** starts the engine without publishing it. The first start can
+take up to an hour. The engine builds its caches during launch. **Serve via API**
+publishes the model in /v1/models. **Remove from API** removes the route.
 **Unload** stops the engine while retaining the gateway selection.
 Disable and unload before editing or clearing a configuration. **Clear
 generated files** deletes its managed compilation directories, retaining
@@ -97,7 +122,7 @@ GPU allocation depends on driver and PID visibility. Unified memory
 shares system RAM. Engine metrics depend on the selected build. Image
 sizes can include shared layers. Library shows reclaimable snapshot bytes.
 
-The server reconnects to healthy containers on restart. Activity records
+The node reconnects to healthy containers on restart. Activity records
 transitions and failures. Unload models before uninstalling the server.
 The shared launcher manages the application and Docker manages detached
 model containers.
@@ -105,7 +130,7 @@ model containers.
 ## Development
 
 Dev mode uses a simulated GPU, local Hub and fake engines. Production
-on this Mac opens Connections for a remote Linux host.
+on this Mac opens the node workspace.
 
 ```sh
 HARNESS_PROJECT="$PWD" go -C ../../framework run ./cmd/desktop run -mode=dev

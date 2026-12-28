@@ -2,7 +2,7 @@
 import { LayoutGrid, Plus } from "lucide-vue-next";
 import { Button } from "@ui/components/button";
 import { open, openChat, sidePanel } from "../navigation";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 
 // What the window shows before you have a dashboard.
 </script>

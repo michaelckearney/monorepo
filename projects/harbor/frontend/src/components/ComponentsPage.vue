@@ -5,7 +5,7 @@ import type { KitComponent } from "@backend";
 import { Badge } from "@ui/components/badge";
 import { Input } from "@ui/components/input";
 import { harbor } from "../dashboards";
-import PageHeader from "./PageHeader.vue";
+import PageHeader from "@ui/components/PageHeader.vue";
 
 // The Components page, in dev mode: every component a dashboard can import from
 // "harbor", with what it says of itself and its examples, shown as a

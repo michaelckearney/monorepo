@@ -4,6 +4,7 @@
 // of the one you pick on the right.
 import { computed, ref } from "vue";
 import { Cpu, GitPullRequest, ListChecks, MessagesSquare, SquareKanban } from "lucide-vue-next";
+import UsageMeter from "@ui/components/UsageMeter.vue";
 import SidePanel from "@ui/components/SidePanel.vue";
 import type { State, Task } from "@/types";
 import TaskRow from "@/components/TaskRow.vue";
@@ -77,7 +78,7 @@ const tab = ref<"issue" | "pr" | "prompt" | "history" | "logs">("issue");
             <span class="n">{{ a.running.length }} of {{ a.max }} running</span>
           </div>
           <div v-if="a.left >= 0" :class="['usage', { low: a.minLeft > 0 && a.left < a.minLeft }]">
-            <span class="bar"><span :style="{ width: a.left + '%' }" /></span>
+            <UsageMeter class="bar" :label="a.name + ' remaining capacity'" :value="a.left" />
             {{ a.left }}% left<template v-if="a.minLeft">, starts work above {{ a.minLeft }}%</template>
           </div>
         </div>
@@ -222,11 +223,6 @@ main {
   border-radius: 3px;
   background: var(--secondary);
   overflow: hidden;
-}
-.usage .bar span {
-  display: block;
-  height: 100%;
-  background: var(--ci);
 }
 .usage.low {
   color: var(--destructive);

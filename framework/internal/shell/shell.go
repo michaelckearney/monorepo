@@ -198,7 +198,7 @@ func (s *shell) show(sv Server) {
 		address := sv.URL
 		if sv.SSH != nil {
 			var cancel context.CancelFunc
-			address, token, cancel, err = sv.SSH.tunnel(context.Background(), sv.Port)
+			address, token, cancel, err = sv.SSH.Tunnel(context.Background(), managed.Host{Project: appstate.Project, Port: sv.Port})
 			if err == nil {
 				s.mu.Lock()
 				if s.shown.ID != sv.ID {
