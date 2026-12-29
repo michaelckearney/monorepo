@@ -32,7 +32,7 @@ const remove = (id: number) => Todos.Remove(id);
       <p v-if="items.length" class="count">· {{ left }} left</p>
     </div>
     <form class="add" @submit.prevent="add">
-      <Input v-model="text" aria-label="New item" placeholder="Something to do" />
+      <Input v-model="text" aria-label="New item" placeholder="Add a task" />
       <Button type="submit" :disabled="!text.trim()">Add</Button>
     </form>
     <p v-if="!items.length" class="empty">Nothing to do yet. Add something above.</p>
