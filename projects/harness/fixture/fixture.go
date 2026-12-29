@@ -111,6 +111,9 @@ func Start(dir string, db *sql.DB, logs io.Writer, changed func(...string)) (*Fi
 		return nil, err
 	}
 	err = p.Create(context.Background(), files)
+	if err == nil {
+		err = seedHistory(context.Background(), db, p)
+	}
 	p.Close()
 	if err != nil {
 		return nil, err

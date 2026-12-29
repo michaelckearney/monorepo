@@ -38,11 +38,13 @@ func TestAskToReviewReadyPR(t *testing.T) {
 
 	e2e.Do(t, page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Home", Exact: playwright.Bool(true)}).Click())
 	const title = "Greet by name in the hello program"
-	row := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: title})
+	// The completed History example occupies issue #1.
+	const issue = "#2"
+	row := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: issue + " " + title})
 	e2e.Do(t, wait.Locator(row).ToContainText("on you: review requested"))
 	e2e.Do(t, row.Press("Enter"))
 	details := page.GetByRole("complementary", playwright.PageGetByRoleOptions{Name: "Details"})
-	e2e.Expect(t, details.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "#1", Exact: playwright.Bool(true)})).ToBeVisible()
+	e2e.Expect(t, details.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: issue, Exact: playwright.Bool(true)})).ToBeVisible()
 	e2e.Do(t, page.Keyboard().Press("Control+i"))
 	e2e.Do(t, details.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Show the details"}).Click())
 	e2e.Do(t, details.GetByRole("tab", playwright.LocatorGetByRoleOptions{Name: "PR", Exact: playwright.Bool(true)}).Click())

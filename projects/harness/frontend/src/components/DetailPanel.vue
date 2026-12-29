@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
-import { ChevronRight, Play, Square } from "lucide-vue-next";
+import { Play, Square } from "lucide-vue-next";
 import { Harness } from "@backend";
 import { useLive } from "@desktop";
 import { feature, hasFeature } from "@desktop";
@@ -9,7 +9,9 @@ import Select from "@ui/components/Select.vue";
 import IssueTab from "@/components/IssueTab.vue";
 import PrTab from "@/components/PrTab.vue";
 import { Button } from "@ui/components/button";
-import { ACTORS } from "@/actors";
+import Transcript from "@ui/components/Transcript.vue";
+import SessionRecord from "@/components/SessionRecord.vue";
+import { historyDays } from "@/history";
 
 const props = defineProps<{ task: Task; projects: Project[] }>();
 
@@ -46,7 +48,6 @@ async function loadPrompt() {
   }
 }
 watch(() => `${props.task.num}|${shown.value}`, loadPrompt, { immediate: true });
-const roleName = (r: string) => ({ user: "Told", agent: "Said", tool: "Tool answered" })[r] ?? r;
 
 // Running the item's branch on your computer: a project of the item's, or
 // any project when it names none, in one of its run modes. The harness
@@ -123,15 +124,9 @@ onUnmounted(() => {
   clearInterval(timer);
 });
 
-// Which history entries are open, by index: a session's record, its prompt
-// and the harness commands it called.
-const open = ref(new Set<number>());
-const toggle = (i: number) => {
-  const s = new Set(open.value);
-  s.has(i) ? s.delete(i) : s.add(i);
-  open.value = s;
-};
-watch(() => props.task.id, () => open.value.clear());
+// The history, a transcript for each day, with each session's record under
+// its step.
+const history = computed(() => historyDays(props.task.hist ?? []));
 </script>
 
 <template>
@@ -197,50 +192,19 @@ watch(() => props.task.id, () => open.value.clear());
         <PrTab v-else :pr="pr" />
       </template>
 
-      <ul v-else-if="shown === 'history'" class="hist">
-          <li v-for="(h, i) in task.hist ?? []" :key="i">
-            <component
-              :is="h.detail ? 'button' : 'div'"
-              :type="h.detail ? 'button' : undefined"
-              :class="['he', 'a-' + h.actor]"
-              :aria-expanded="h.detail ? open.has(i) : undefined"
-              @click="h.detail && toggle(i)"
-            >
-              <span class="tm">{{ h.time }}</span><i class="dot" />
-              <span><span class="who">{{ ACTORS[h.actor] ?? h.actor }}</span> {{ h.text }}</span>
-              <ChevronRight v-if="h.detail" class="size-3.5 self-center text-muted-foreground" :class="{ 'rotate-90': open.has(i) }" aria-hidden="true" />
-            </component>
-            <div v-if="h.detail && open.has(i)" class="hx">
-              <div class="lab">Session {{ h.detail.session }} on {{ h.detail.agent }}</div>
-              <div :class="['res', { bad: h.detail.result !== 'ok' && h.detail.result !== 'running' }]">
-                {{ h.detail.result }} · {{ h.detail.provider }} request{{ h.detail.provider === 1 ? "" : "s" }} through the provider proxy
-              </div>
-              <template v-if="h.detail.prompt">
-                <div class="lab">Prompt</div>
-                <pre>{{ h.detail.prompt }}</pre>
+      <div v-else-if="shown === 'history'" :key="task.id" class="hist">
+        <p v-if="!history.days.length" class="quiet">Nothing has happened yet.</p>
+        <section v-for="day in history.days" :key="day.key" class="day">
+          <h3 class="dayh">{{ day.label }}</h3>
+          <div class="flex flex-col gap-3">
+            <Transcript :items="day.items">
+              <template #step="{ step }">
+                <SessionRecord :detail="history.details.get(step.key)!" />
               </template>
-              <template v-if="h.detail.calls?.length">
-                <div class="lab">Harness commands</div>
-                <ul class="calls">
-                  <li v-for="(c, j) in h.detail.calls" :key="j"><b>{{ c[0] }}</b> {{ c[1] }}</li>
-                </ul>
-              </template>
-              <template v-if="h.detail.turns?.length">
-                <div class="lab">Conversation · {{ h.detail.turns.length }} turns</div>
-                <ol class="turns">
-                  <li v-for="(u, j) in h.detail.turns" :key="j" :class="'r-' + u.role">
-                    <span class="rl">{{ u.tool ? `Called ${u.tool}` : roleName(u.role) }}</span>
-                    <pre>{{ u.tool ? u.input : u.role === "tool" ? u.output : u.text }}</pre>
-                  </li>
-                </ol>
-              </template>
-              <template v-if="h.detail.output">
-                <div class="lab">Output</div>
-                <pre>{{ h.detail.output }}</pre>
-              </template>
-            </div>
-          </li>
-      </ul>
+            </Transcript>
+          </div>
+        </section>
+      </div>
     </div>
   </div>
 </template>
@@ -297,97 +261,19 @@ watch(() => props.task.id, () => open.value.clear());
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-.res {
-  font-size: var(--text-small);
-  color: var(--muted-foreground);
-}
-.res.bad {
-  color: var(--destructive);
-}
 .hist {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--border);
-}
-.hist > li {
-  border-bottom: 1px solid var(--border);
-  padding: calc(var(--spacing) * 2) 0;
-}
-.he {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) calc(var(--spacing) * 3.5);
-  width: 100%;
-  text-align: left;
-  overflow-wrap: anywhere;
-  gap: calc(var(--spacing) * 2);
-  align-items: baseline;
+  gap: calc(var(--spacing) * 4);
   font-size: var(--text-small);
 }
-button.he:hover {
-  background: var(--sidebar-accent);
-}
-button.he:focus-visible {
-  outline: 2px solid var(--ring);
-}
-.tm {
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-}
-.who {
-  font-weight: 650;
-}
-.hx {
-  margin: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 0.5) 56px;
-  font-size: var(--text-small);
-}
-.hx pre {
-  margin: 0 0 calc(var(--spacing) * 1.5);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--secondary);
-  border-radius: 8px;
-  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-  font: var(--text-small) / 1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.lab {
+.dayh {
+  margin: 0 0 calc(var(--spacing) * 2);
   font-size: var(--text-caption);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 650;
   color: var(--muted-foreground);
-  margin: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 1);
 }
 .prompt {
   max-height: none;
-}
-.turns {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.turns .rl {
-  font-size: var(--text-caption);
-  font-weight: 650;
-  color: var(--muted-foreground);
-}
-.turns .r-agent .rl {
-  color: var(--impl);
-}
-.turns pre {
-  max-height: 240px;
-  overflow: auto;
-}
-.calls {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.calls li {
-  font: var(--text-small) / 1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.calls b {
-  color: var(--impl);
 }
 .tabs {
   display: flex;
@@ -417,9 +303,6 @@ button.he:focus-visible {
   overflow: auto;
   padding-top: calc(var(--spacing) * 3);
   overflow-wrap: anywhere;
-}
-.tabbody > .hist {
-  border-top: 0;
 }
 .quiet {
   color: var(--muted-foreground);

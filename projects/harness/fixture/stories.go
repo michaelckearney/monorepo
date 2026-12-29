@@ -254,7 +254,7 @@ var story = []Chapter{
 				Wait:  "chat's comment, and the implementer's change",
 				Done: func(f *Fixture, s api.State) bool {
 					it := item(s, tChangelog)
-					return hist(it, "commented: Start the changelog") && hist(it, "start the changelog at 0.1.0") && waitingOnYou(tChangelog)(f, s)
+					return said(it, "Start the changelog") && hist(it, "start the changelog at 0.1.0") && waitingOnYou(tChangelog)(f, s)
 				},
 			},
 			{
@@ -889,4 +889,17 @@ func script(c Ctx) []Act {
 		return []Act{sh("git log --oneline -n 3"), sh("echo 'This merge does not affect the open items.'")}
 	}
 	return nil
+}
+
+// said is whether a task's history has a comment or message starting with text.
+func said(t *api.Task, text string) bool {
+	if t == nil {
+		return false
+	}
+	for _, h := range t.Hist {
+		if h.Said && strings.HasPrefix(h.Text, text) {
+			return true
+		}
+	}
+	return false
 }

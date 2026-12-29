@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vitest";
+import { mount } from "@vue/test-utils";
+import ChatTranscript from "../components/ChatTranscript.vue";
 import { blocks, chatItems, describe as describeStep, grouped, input, status, summary, type Steps, type ToolStep } from "../chat";
 
 let seq = 0;
 const row = (role: string, ...parts: Record<string, unknown>[]) => ({ seq: ++seq, role, parts: JSON.stringify(parts) });
 const call = (id: string, name: string, input: Record<string, unknown>, ask = false) => ({ toolCall: { id, name, input }, ...(ask ? { ask } : {}) });
 const result = (id: string, r: Record<string, unknown>, refused = false) => ({ toolResult: { id, ...r }, ...(refused ? { refused } : {}) });
+
+it("keeps Harbor chat messages and tool steps free of History labels", () => {
+  const items = chatItems([
+    row("user", { text: "Check my services" }),
+    row("assistant", { text: "**Looking**" }, call("c1", "list_services", {})),
+    row("tool", result("c1", { output: { services: [] } })),
+  ]);
+  const chat = mount(ChatTranscript, { props: { items, working: false } });
+  expect(chat.get('[aria-label="You"]').text()).toBe("Check my services");
+  expect(chat.get('[aria-label="Agent"] strong').text()).toBe("Looking");
+  expect(chat.findAll(".step")).toHaveLength(1);
+  expect(chat.find(".actor, .time, .when").exists()).toBe(false);
+});
 
 describe("chatItems", () => {
   it("makes messages and steps, in order", () => {

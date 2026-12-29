@@ -75,9 +75,11 @@ resize it or collapse it to icons. The app remembers the widths. Use
   grouped by state. Pick a task to see its details on the right. An item has
   the item's Issue and PR, in summary, with links to the full pages; the
   Prompt the implementer would get on the item's next turn, with repo.yaml
-  from main or any branch you name; and the History, where each session
-  shows its prompt, the harness commands it called, and every turn of its
-  conversation.
+  from main or any branch you name; and the History, a conversation for
+  each day: your words and the messages in the thread that led to the
+  item, the bots' comments, and everything else folded into runs of steps,
+  each with who did it and when. Each session's step opens to its prompt,
+  the harness commands it called, and every turn of its conversation.
 - **Messaging**: channels and their threads. A new request starts a
   thread; the harness answers in it, and keeps each PR's card in
   #pull-requests.
