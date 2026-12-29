@@ -177,7 +177,7 @@ func (h *hub) transfer(ctx context.Context, c Config, progress func(int64, int64
 			if errors.Is(err, corrupt) {
 				os.Remove(h.manifestPath(c.ID, metadata.Commit))
 			}
-			return "", 0, err
+			return "", 0, fmt.Errorf("%s: %w", f.Name, err)
 		}
 		link := filepath.Join(snapshot, f.Name)
 		if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
@@ -209,7 +209,8 @@ func (h *hub) transfer(ctx context.Context, c Config, progress func(int64, int64
 	return metadata.Commit, total, nil
 }
 
-var corrupt = errors.New("Checksum mismatch. Use Repair to replace corrupt files.")
+var corrupt = errors.New("Checksum mismatch")
+var cachedCorrupt = fmt.Errorf("%w in cached file", corrupt)
 
 func (h *hub) fetch(ctx context.Context, id, commit string, f file, blob string, progress func(int64), repair bool) error {
 	checksum := func() hash.Hash {
@@ -217,7 +218,7 @@ func (h *hub) fetch(ctx context.Context, id, commit string, f file, blob string,
 			return sha256.New()
 		}
 		sum := sha1.New()
-		fmt.Fprintf(sum, "blob %d\\x00", f.Size)
+		fmt.Fprintf(sum, "blob %d\x00", f.Size)
 		return sum
 	}
 	existing, err := os.Open(blob)
@@ -232,7 +233,7 @@ func (h *hub) fetch(ctx context.Context, id, commit string, f file, blob string,
 			return nil
 		}
 		if !repair {
-			return corrupt
+			return cachedCorrupt
 		}
 	} else if !os.IsNotExist(err) {
 		return err
