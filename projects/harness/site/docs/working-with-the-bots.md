@@ -2,7 +2,7 @@
 
 The app has four pages:
 
-- **Home** shows what the bots are doing and what needs you. Open an item to see its issue, its pull request, and its history: everything each bot session did.
+- **Home** shows recent activity and provider capacity in the sidebar. Select a task to see its details on the right. Open an item to see its issue, its pull request, and its history: everything each bot session did.
 - **Messaging** is the chat. Start a new conversation to ask for something.
 - **Issues** are the work, one issue per change.
 - **Repository** has the code, commits, pull requests with their checks, CI's runs, and releases.
