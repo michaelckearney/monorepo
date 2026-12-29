@@ -21,19 +21,23 @@ import (
 )
 
 type NodeSettings struct {
-	Name  string `json:"name"`
-	Host  string `json:"host"`
-	User  string `json:"user"`
-	Port  int    `json:"port"`
-	Key   string `json:"key"`
-	Cache string `json:"cache"`
-	Token string `json:"token"`
+	Name       string `json:"name"`
+	Host       string `json:"host"`
+	User       string `json:"user"`
+	Port       int    `json:"port"`
+	Key        string `json:"key"`
+	Cache      string `json:"cache"`
+	Token      string `json:"token"`
+	ClearToken bool   `json:"clearToken"`
+	Move       bool   `json:"move"`
+	Adopt      bool   `json:"adopt"`
 }
 type NodeSummary struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
 	Host      string   `json:"host"`
 	Version   string   `json:"version"`
+	LastSeen  string   `json:"lastSeen"`
 	Problem   string   `json:"problem"`
 	Running   int      `json:"running"`
 	Downloads int      `json:"downloads"`
@@ -43,9 +47,11 @@ type NodeSummary struct {
 	Models    []string `json:"models"`
 }
 type Route struct {
-	ID   string `json:"id"`
-	Node string `json:"node"`
-	Key  string `json:"key"`
+	ID        string `json:"id"`
+	Node      string `json:"node"`
+	Key       string `json:"key"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
 }
 type Directory struct {
 	Nodes    []NodeSummary `json:"nodes"`
@@ -86,14 +92,14 @@ func randomID() string {
 func newControl(db *sql.DB) *Control {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Control{db: db, ctx: ctx, cancel: cancel, nodes: map[string]*node{}, routes: map[string]Route{}}
-	rows, err := db.Query("SELECT id,name,ssh FROM nodes")
+	rows, err := db.Query("SELECT id,name,ssh,fingerprint,last_seen,cache FROM nodes")
 	if err != nil {
 		panic(err)
 	}
 	for rows.Next() {
 		n := &node{problem: "Connecting…"}
 		var s string
-		if err := rows.Scan(&n.id, &n.name, &s); err != nil {
+		if err := rows.Scan(&n.id, &n.name, &s, &n.fingerprint, &n.lastSeen, &n.state.Cache); err != nil {
 			panic(err)
 		}
 		if s != "" {
@@ -153,7 +159,9 @@ func (c *Control) start(n *node) {
 		return
 	}
 	c.work.Add(1)
-	go func() { defer c.work.Done(); n.watch(c) }()
+	ctx, cancel := context.WithCancel(c.ctx)
+	n.stop = cancel
+	go func() { defer c.work.Done(); n.watch(ctx, c) }()
 }
 
 func (c *Control) Directory(ctx context.Context) Directory {
@@ -162,15 +170,20 @@ func (c *Control) Directory(ctx context.Context) Directory {
 	defer c.mu.RUnlock()
 	d := Directory{Local: runtime.GOOS == "linux" && c.nodes["local"] == nil, Endpoint: c.api.Endpoint, Problem: c.problem, Draining: c.draining}
 	for _, r := range c.routes {
+		if n := c.nodes[r.Node]; n != nil {
+			r.Available = n.available(r)
+			r.Name = n.name
+		}
 		d.Routes = append(d.Routes, r)
 	}
 	for _, n := range c.nodes {
 		n.mu.RLock()
 		s := n.state
-		item := NodeSummary{ID: n.id, Name: n.name, Host: n.ssh.Host, Problem: n.problem, Version: n.version}
+		item := NodeSummary{ID: n.id, Name: n.name, Host: n.ssh.Host, Problem: n.problem, Version: n.version, LastSeen: n.lastSeen}
 		n.mu.RUnlock()
 		if n.local != nil {
 			n.local.mu.Lock()
+			item.Problem = n.local.problem
 			s.Models = nil
 			for _, v := range n.local.models {
 				s.Models = append(s.Models, *v)
@@ -225,9 +238,22 @@ func (c *Control) reconcile(n *node) {
 		return
 	}
 	defer c.changes.Unlock()
+	c.mu.RLock()
+	registered := c.nodes[n.id] == n
+	c.mu.RUnlock()
+	if !registered {
+		return
+	}
 	n.mu.RLock()
 	models := slices.Clone(n.state.Models)
 	n.mu.RUnlock()
+	if n.local != nil {
+		state, err := n.local.Snapshot(c.ctx)
+		if err != nil {
+			return
+		}
+		models = state.Models
+	}
 	for _, v := range models {
 		c.mu.RLock()
 		route := c.routes[v.ID]
@@ -238,7 +264,7 @@ func (c *Control) reconcile(n *node) {
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 8*time.Second)
 		_, err := n.call(ctx, Action{Op: "enable", Key: v.Key, Enabled: enabled})
-		if err == nil {
+		if err == nil && n.local == nil {
 			n.update(ctx)
 		}
 		cancel()
@@ -301,8 +327,21 @@ func (c *Control) Activity(ctx context.Context) []Event {
 }
 
 func (c *Control) Probe(ctx context.Context, s NodeSettings) (string, error) {
-	ssh := desktop.SSH{Host: s.Host, User: s.User, Port: s.Port, Key: s.Key}
-	return ssh.Platform(ctx, true)
+	ssh := s.ssh()
+	platform, err := ssh.Platform(ctx, true)
+	if err != nil {
+		return "", err
+	}
+	installed, err := ssh.Installed(ctx, installation())
+	if err != nil || !installed {
+		return platform, err
+	}
+	n, err := connect(ctx, ssh)
+	if err != nil {
+		return "", err
+	}
+	defer n.link.cancel()
+	return "Existing agent · " + platform + " · " + n.state.Cache, nil
 }
 
 func (c *Control) AddNode(ctx context.Context, s NodeSettings) (string, error) {
@@ -322,7 +361,7 @@ func (c *Control) AddNode(ctx context.Context, s NodeSettings) (string, error) {
 	var encoded string
 	if s.Host != "" {
 		n.id = randomID()[:16]
-		n.ssh = desktop.SSH{Host: s.Host, User: s.User, Key: s.Key, Port: s.Port}
+		n.ssh = s.ssh()
 		b, err := json.Marshal(n.ssh)
 		if err != nil {
 			return "", err
@@ -365,17 +404,47 @@ func (c *Control) AddNode(ctx context.Context, s NodeSettings) (string, error) {
 		if s.Token != "" {
 			req.Secrets = map[string]string{"hf_token": s.Token}
 		}
-		if err := desktop.Provision(ctx, n.ssh, req); err != nil {
+		if !s.Adopt {
+			if err := desktop.Provision(ctx, n.ssh, req); err != nil {
+				return "", err
+			}
+		}
+		tested, err := connect(ctx, n.ssh)
+		if err != nil {
 			return "", err
 		}
+		defer tested.link.cancel()
+		n.fingerprint = tested.fingerprint
+		n.state.Cache = tested.state.Cache
+		if err := c.uniqueAgent(n, ""); err != nil {
+			return "", err
+		}
+		if s.Adopt && s.Token != "" {
+			if _, err := tested.call(ctx, Action{Op: "configure", Value: s.Token}); err != nil {
+				return "", err
+			}
+		}
 	}
-	if _, err := c.db.Exec("INSERT INTO nodes(id,name,ssh) VALUES(?,?,?)", n.id, n.name, encoded); err != nil {
+	if _, err := c.db.Exec("INSERT INTO nodes(id,name,ssh,fingerprint,cache) VALUES(?,?,?,?,?)", n.id, n.name, encoded, n.fingerprint, n.state.Cache); err != nil {
 		return "", err
 	}
-	c.start(n)
+	if n.id == "local" {
+		c.start(n)
+	}
 	c.mu.Lock()
 	c.nodes[n.id] = n
+	if n.id != "local" {
+		c.start(n)
+	}
 	c.mu.Unlock()
+	if n.local != nil {
+		state, _ := n.local.Snapshot(ctx)
+		for _, v := range state.Models {
+			if v.Enabled {
+				n.local.Enable(v.Key, false)
+			}
+		}
+	}
 	desktop.Changed("nodes")
 	return n.id, nil
 }
@@ -391,10 +460,29 @@ func (c *Control) Act(ctx context.Context, id string, a Action) (Reply, error) {
 	if draining {
 		return Reply{}, errors.New("Server is updating")
 	}
+	if a.Op == "enable" && !a.Enabled {
+		c.mu.RLock()
+		var selected Route
+		for _, r := range c.routes {
+			if r.Node == id && r.Key == a.Key {
+				selected = r
+				break
+			}
+		}
+		c.mu.RUnlock()
+		if selected.Node != "" {
+			return Reply{}, c.Withdraw(ctx, selected)
+		}
+	}
 	if a.Op == "enable" {
+		c.changes.Lock()
+		defer c.changes.Unlock()
+		if current, e := c.get(id); e != nil || current != n {
+			return Reply{}, errors.New("Node changed. Try again.")
+		}
 		return Reply{}, c.selectRoute(ctx, n, a)
 	}
-	if a.Op == "snapshot" {
+	if a.Op == "snapshot" || a.Op == "configure" || a.Op == "detach" || a.Op == "resume" {
 		return Reply{}, errors.New("Use the node snapshot")
 	}
 	if a.Op == "delete" || a.Op == "remove" || a.Op == "save" {
@@ -409,6 +497,11 @@ func (c *Control) Act(ctx context.Context, id string, a Action) (Reply, error) {
 		}
 		c.mu.RUnlock()
 	}
+	n.operations.RLock()
+	defer n.operations.RUnlock()
+	if current, e := c.get(id); e != nil || current != n {
+		return Reply{}, errors.New("Node changed. Try again.")
+	}
 	reply, err := n.call(ctx, a)
 	if n.local == nil && a.Op != "search" && a.Op != "references" && a.Op != "recommend" && a.Op != "preview" {
 		n.update(ctx)
@@ -417,8 +510,6 @@ func (c *Control) Act(ctx context.Context, id string, a Action) (Reply, error) {
 }
 
 func (c *Control) selectRoute(ctx context.Context, n *node, a Action) error {
-	c.changes.Lock()
-	defer c.changes.Unlock()
 	reply, err := n.call(ctx, Action{Op: "snapshot"})
 	if err != nil {
 		return err
@@ -448,7 +539,7 @@ func (c *Control) selectRoute(ctx context.Context, n *node, a Action) error {
 	}
 	c.mu.Lock()
 	if a.Enabled {
-		c.routes[v.ID] = Route{v.ID, n.id, a.Key}
+		c.routes[v.ID] = Route{ID: v.ID, Node: n.id, Key: a.Key}
 	} else {
 		delete(c.routes, v.ID)
 	}

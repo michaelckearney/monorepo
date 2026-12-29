@@ -2,6 +2,7 @@
 // The desktop shell's own page: what it shows when no server's page is in
 // the window. It asks the shell for its state through the bridge, and the
 // shell sends it again whenever it changes.
+import SSHFields from "@ui/components/SSHFields.vue";
 import ManagedServer from "./ManagedServer.vue";
 import { computed, onMounted, ref } from "vue";
 import { Server as ServerIcon } from "lucide-vue-next";
@@ -27,14 +28,23 @@ const name = ref("");
 const address = ref("");
 const busy = ref(false);
 const managed = ref<Server | null>(null);
+const editing = ref<Server | null>(null);
+function edit(s: Server) {
+  editing.value = { ...s, ssh: s.ssh && { ...s.ssh } };
+  problem.value = "";
+}
 const problem = ref("");
 
 onShell("state", (s) => {
   state.value = s as State;
+  const view = state.value.view;
+  if (view.page === "settings" && view.server) edit(view.server);
   problem.value = "";
 });
 onMounted(async () => {
-  state.value = await bridge<State>("state");
+  const initial = await bridge<State>("state");
+  state.value = initial;
+  if (initial.view.page === "settings" && initial.view.server) edit(initial.view.server);
 });
 
 const page = computed(() => state.value?.view.page ?? "connecting");
@@ -79,6 +89,20 @@ async function connect() {
         </div>
       </section>
 
+      <form v-else-if="page === 'settings' && editing" class="m-auto grid w-full max-w-lg gap-4"
+        @submit.prevent="async () => { if (await ask('editServer', editing!)) editing = null }">
+        <h1 class="text-title font-semibold">Edit connection</h1>
+        <fieldset :disabled="busy" class="grid gap-3">
+          <label class="grid gap-1">Name<Input v-model="editing.name" required /></label>
+          <SSHFields v-if="editing.ssh" v-model="editing.ssh" />
+          <label v-else class="grid gap-1">Address<Input v-model="editing.url" required /></label>
+        </fieldset>
+        <p v-if="problem" role="alert" class="text-small text-destructive">{{ problem }}</p>
+        <div class="flex justify-end gap-2">
+          <Button type="button" variant="outline" :disabled="busy" @click="editing = null; problem = ''">Cancel</Button>
+          <Button type="submit" :disabled="busy">{{ busy ? "Checking…" : "Test and save" }}</Button>
+        </div>
+      </form>
       <ManagedServer v-else-if="page === 'settings' && managed" :server="managed" @close="managed = null" @done="managed = null; ask('back')" />
       <section v-else-if="page === 'settings'" class="flex w-full max-w-lg flex-col gap-6">
         <div class="flex items-center gap-2">
@@ -93,6 +117,7 @@ async function connect() {
               <span v-if="s.url" class="ml-2 text-small text-muted-foreground">{{ s.url }}</span>
             </button>
             <span v-if="s.id === state?.shown" class="text-small text-muted-foreground">Showing</span>
+            <Button v-if="s.id !== 'local'" variant="outline" size="xs" :aria-label="`Edit ${s.name}`" @click="edit(s)">Edit</Button>
             <Button v-if="s.ssh" variant="outline" size="xs" @click="managed = s">Manage</Button>
             <Button v-if="s.id !== 'local'" variant="ghost" size="xs" :aria-label="`Remove ${s.name}`" @click="ask('remove', { id: s.id })">{{ s.ssh ? "Forget" : "Remove" }}</Button>
           </li>

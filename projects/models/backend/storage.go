@@ -308,6 +308,9 @@ func validRef(ref string) bool {
 func storageJob(id string) string { return "storage:" + id }
 
 func (m *Library) Download(id, ref string) error {
+	return m.download(id, ref, false)
+}
+func (m *Library) download(id, ref string, repair bool) error {
 	if !validID(id) || !validRef(ref) {
 		return errors.New("Check the model ID and revision")
 	}
@@ -316,16 +319,26 @@ func (m *Library) Download(id, ref string) error {
 	if m.hub == nil || m.draining || m.jobs[storageJob(id)] != nil {
 		return errors.New("Server is busy")
 	}
-	m.downloads[id] = &Download{ID: id, Revision: ref}
+	if repair {
+		for _, v := range m.models {
+			if v.ID == id && (v.Enabled || m.free(v.Key) != nil) {
+				return errors.New("Remove this model from the API and unload it before repair")
+			}
+		}
+	}
+	m.downloads[id] = &Download{ID: id, Revision: ref, Repair: repair}
 	m.job(storageJob(id), "Download", func(ctx context.Context) error {
-		hash, _, err := m.hub.download(ctx, Config{ID: id, Revision: ref}, func(n, total int64) {
+		hash, _, err := m.hub.transfer(ctx, Config{ID: id, Revision: ref}, func(n, total int64) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			d := m.downloads[id]
 			d.Progress, d.Total = n, total
 			m.notify()
-		})
+		}, repair)
 		if err != nil {
+			if errors.Is(err, corrupt) {
+				m.refresh()
+			}
 			return err
 		}
 		if err := m.refresh(); err != nil {
@@ -333,9 +346,12 @@ func (m *Library) Download(id, ref string) error {
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if repair {
+			return nil
+		}
 		isBranch := len(ref) != 40 || !digest.MatchString(ref)
 		if isBranch {
-			_, err = m.db.Exec("INSERT INTO follows(model,branch,revision) VALUES(?,?,?) ON CONFLICT(model,branch) DO UPDATE SET revision=excluded.revision", id, ref, hash)
+			_, err = m.db.Exec("INSERT INTO follows(model,branch,revision) VALUES(?,?,?) ON CONFLICT(model,branch) DO UPDATE SET revision=excluded.revision,dismissed=''", id, ref, hash)
 		}
 		if err != nil {
 			return err
@@ -345,7 +361,7 @@ func (m *Library) Download(id, ref string) error {
 				isBranch = false
 			}
 			if u.ID == id && (u.Latest == hash || ref == u.Branch) {
-				if _, err = m.db.Exec("UPDATE follows SET revision=? WHERE model=? AND branch=?", hash, id, u.Branch); err != nil {
+				if _, err = m.db.Exec("UPDATE follows SET revision=?,dismissed='' WHERE model=? AND branch=?", hash, id, u.Branch); err != nil {
 					return err
 				}
 				m.updates[i] = Update{ID: id, Branch: u.Branch, Current: hash, Latest: hash}
@@ -432,14 +448,14 @@ func (m *Library) CheckUpdates(ctx context.Context) error {
 	if m.hub == nil {
 		return errors.New("Connect to a server")
 	}
-	rows, err := m.db.Query("SELECT model,branch,revision FROM follows ORDER BY model,branch")
+	rows, err := m.db.Query("SELECT model,branch,revision,dismissed FROM follows ORDER BY model,branch")
 	if err != nil {
 		return err
 	}
 	var updates []Update
 	for rows.Next() {
 		var u Update
-		if err := rows.Scan(&u.ID, &u.Branch, &u.Current); err != nil {
+		if err := rows.Scan(&u.ID, &u.Branch, &u.Current, &u.Dismissed); err != nil {
 			rows.Close()
 			return err
 		}
@@ -470,7 +486,7 @@ func (m *Library) CheckUpdates(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i, u := range updates {
-		err := m.db.QueryRow("SELECT revision FROM follows WHERE model=? AND branch=?", u.ID, u.Branch).Scan(&updates[i].Current)
+		err := m.db.QueryRow("SELECT revision,dismissed FROM follows WHERE model=? AND branch=?", u.ID, u.Branch).Scan(&updates[i].Current, &updates[i].Dismissed)
 		if err == sql.ErrNoRows {
 			updates[i].Current = ""
 		}
@@ -482,6 +498,50 @@ func (m *Library) CheckUpdates(ctx context.Context) error {
 	for _, u := range updates {
 		if u.Current != "" {
 			m.updates = append(m.updates, u)
+		}
+	}
+	m.notify()
+	return nil
+}
+func (m *Library) follow(a Action) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !validID(a.ID) || !validRef(a.Value) || m.jobs[storageJob(a.ID)] != nil {
+		return errors.New("Check the branch and wait for downloads to finish")
+	}
+	i := slices.IndexFunc(m.updates, func(u Update) bool { return u.ID == a.ID && u.Branch == a.Value })
+	switch a.Op {
+	case "unfollow":
+		if _, err := m.db.Exec("DELETE FROM follows WHERE model=? AND branch=?", a.ID, a.Value); err != nil {
+			return err
+		}
+		if i >= 0 {
+			m.updates = slices.Delete(m.updates, i, i+1)
+		}
+	case "dismiss":
+		if i < 0 || m.updates[i].Latest != a.Revision {
+			return errors.New("The update changed")
+		}
+		revision := ""
+		if a.Enabled {
+			revision = a.Revision
+		}
+		if _, err := m.db.Exec("UPDATE follows SET dismissed=? WHERE model=? AND branch=?", revision, a.ID, a.Value); err != nil {
+			return err
+		}
+		m.updates[i].Dismissed = revision
+	case "follow":
+		if !m.cached(a.ID, a.Revision) {
+			return errors.New("Choose a downloaded revision")
+		}
+		if _, err := m.db.Exec("INSERT INTO follows(model,branch,revision) VALUES(?,?,?) ON CONFLICT(model,branch) DO UPDATE SET revision=excluded.revision,dismissed=''", a.ID, a.Value, a.Revision); err != nil {
+			return err
+		}
+		u := Update{ID: a.ID, Branch: a.Value, Current: a.Revision, Latest: a.Revision}
+		if i < 0 {
+			m.updates = append(m.updates, u)
+		} else {
+			m.updates[i] = u
 		}
 	}
 	m.notify()

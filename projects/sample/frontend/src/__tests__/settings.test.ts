@@ -120,12 +120,16 @@ describe("Settings", () => {
       [...pane.querySelectorAll('[aria-label="Servers"] li')].map((li) =>
         [li.querySelector(".font-medium")!.textContent, ...[...li.querySelectorAll("button, .text-small")].map((e) => e.textContent?.trim())].join(" "),
       );
-    expect(rows()).toEqual(["This computer Connected", "Home server https://home.example Switch Remove"]);
+    expect(rows()).toEqual(["This computer Connected", "Home server https://home.example Switch Edit Remove"]);
+
+    button(pane, "Edit Home server").click();
+    await flushPromises();
+    expect(shell.asked).toContainEqual({ cap: "servers", op: "edit", id: "h1" });
 
     button(pane, "Switch to Home server").click();
     await flushPromises();
     expect(shell.asked).toContainEqual({ cap: "servers", op: "select", id: "h1" });
-    expect(rows()).toEqual(["This computer Switch", "Home server https://home.example Connected Remove"]);
+    expect(rows()).toEqual(["This computer Switch", "Home server https://home.example Connected Edit Remove"]);
 
     button(pane, "Remove Home server").click();
     await flushPromises();
