@@ -251,6 +251,18 @@ import SidePanel from "@ui/components/SidePanel.vue";
 import { applyTheme } from "@ui/themes";
 ```
 
+Use `@ui/components/Transcript.vue` for a conversation. Pass an array of
+`TranscriptItem` from `@ui/transcript` as `items`. Each message and each
+step in a run can include an `actor`, a `time`, or both. The app formats
+these labels and chooses where to break the conversation into days.
+
+```vue
+<Transcript :items="[
+  { kind: 'you', key: '1', text: 'Did the tests pass?', time: '09:15' },
+  { kind: 'agent', key: '2', text: '**All passed.**', actor: 'Builder', time: '09:16' },
+]" />
+```
+
 Edit `framework/ui/graphite.css` to change Graphite’s light and dark colours,
 fonts, corner radii or keyboard focus rings. The site includes this plain CSS
 in its static stylesheet. Desktop imports it for the first frame and reads
