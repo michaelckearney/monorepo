@@ -54,12 +54,13 @@ type Model struct {
 }
 
 type Download struct {
-	ID       string `json:"id"`
-	Revision string `json:"revision"`
-	Progress int64  `json:"progress"`
-	Total    int64  `json:"total"`
-	Problem  string `json:"problem"`
-	Repair   bool   `json:"repair"`
+	ID          string `json:"id"`
+	Revision    string `json:"revision"`
+	Progress    int64  `json:"progress"`
+	Total       int64  `json:"total"`
+	Problem     string `json:"problem"`
+	Repair      bool   `json:"repair"`
+	NeedsRepair bool   `json:"needsRepair"`
 }
 type Update struct {
 	Dismissed string `json:"dismissed"`
@@ -459,6 +460,7 @@ func (m *Library) job(key, action string, run func(context.Context) error) {
 		if d := m.downloads[id]; d != nil && action == "Download" {
 			if err != nil {
 				d.Problem = err.Error()
+				d.NeedsRepair = errors.Is(err, cachedCorrupt)
 			} else {
 				delete(m.downloads, id)
 			}
