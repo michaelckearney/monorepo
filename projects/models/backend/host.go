@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -105,6 +106,13 @@ func (m *Library) initHost() {
 		err = h.validate()
 	}
 	if err != nil {
+		m.problem = err.Error()
+		return
+	}
+	var saved string
+	if err := m.db.QueryRow("SELECT cache FROM node_settings WHERE id=1").Scan(&saved); err == nil {
+		h.Cache = saved
+	} else if err != sql.ErrNoRows {
 		m.problem = err.Error()
 		return
 	}

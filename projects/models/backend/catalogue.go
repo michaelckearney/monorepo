@@ -59,14 +59,16 @@ type Download struct {
 	Progress int64  `json:"progress"`
 	Total    int64  `json:"total"`
 	Problem  string `json:"problem"`
+	Repair   bool   `json:"repair"`
 }
 type Update struct {
-	ID      string `json:"id"`
-	Branch  string `json:"branch"`
-	Current string `json:"current"`
-	Latest  string `json:"latest"`
-	Changes string `json:"changes"`
-	Problem string `json:"problem"`
+	Dismissed string `json:"dismissed"`
+	ID        string `json:"id"`
+	Branch    string `json:"branch"`
+	Current   string `json:"current"`
+	Latest    string `json:"latest"`
+	Changes   string `json:"changes"`
+	Problem   string `json:"problem"`
 }
 type Event struct {
 	Node    string `json:"node"`
@@ -260,14 +262,21 @@ func (m *Library) Save(ctx context.Context, c Config) (string, error) {
 	if _, err := m.Preview(c); err != nil {
 		return "", err
 	}
-	if d, ok := m.engine.(docker); ok {
+	m.mu.Lock()
+	d, ok := m.engine.(docker)
+	m.mu.Unlock()
+	if ok {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 		defer cancel()
+		original := c.Image
 		pinned, err := d.pin(ctx, c.Image)
 		if err != nil {
 			return "", err
 		}
 		c.Image = pinned
+		if err := m.rememberImage(pinned, original); err != nil {
+			return "", err
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

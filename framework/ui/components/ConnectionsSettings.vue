@@ -77,6 +77,7 @@ async function add() {
           </span>
           <span v-if="s.id === shown" class="text-small text-muted-foreground">Connected</span>
           <Button v-else variant="outline" size="xs" :disabled="busy" :aria-label="`Switch to ${s.name}`" @click="ask({ op: 'select', id: s.id })">Switch</Button>
+          <Button v-if="s.id !== 'local'" variant="outline" size="xs" :disabled="busy" :aria-label="`Edit ${s.name}`" @click="ask({ op: 'edit', id: s.id })">Edit</Button>
           <Button v-if="s.id !== 'local'" variant="ghost" size="xs" :disabled="busy" :aria-label="`Remove ${s.name}`" @click="ask({ op: 'remove', id: s.id })">Remove</Button>
         </li>
       </ul>

@@ -44,38 +44,19 @@ func overlaps(a, b string) bool {
 }
 
 func (d docker) pin(ctx context.Context, image string) (string, error) {
-	if strings.Contains(image, "@sha256:") {
-		if _, err := command(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image); err != nil {
-			if _, err := command(ctx, "docker", "pull", image); err != nil {
-				return "", err
-			}
-		}
-		return image, nil
-	}
-	inspect := func() (string, error) {
-		out, err := command(ctx, "docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image)
+	if !strings.Contains(image, "@sha256:") {
+		resolved, err := registryDigest(ctx, image)
 		if err != nil {
 			return "", err
 		}
-		var digests []string
-		if err := json.Unmarshal([]byte(out), &digests); err != nil {
+		image = resolved
+	}
+	if _, err := command(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image); err != nil {
+		if _, err := command(ctx, "docker", "pull", image); err != nil {
 			return "", err
 		}
-		repo := strings.Split(image, ":")[0]
-		for _, digest := range digests {
-			if strings.HasPrefix(digest, repo+"@sha256:") {
-				return digest, nil
-			}
-		}
-		return "", errors.New("Image has no registry digest")
 	}
-	if pinned, err := inspect(); err == nil {
-		return pinned, nil
-	}
-	if _, err := command(ctx, "docker", "pull", image); err != nil {
-		return "", err
-	}
-	return inspect()
+	return image, nil
 }
 
 func (d docker) generated(key string) string {
@@ -91,8 +72,8 @@ func (m *Library) Preview(c Config) (string, error) {
 	}
 	m.mu.Lock()
 	devices := slices.Clone(m.devices)
-	m.mu.Unlock()
 	d := docker{cache: m.cache, data: m.data}
+	m.mu.Unlock()
 	args, err := d.arguments(Model{Config: c, Commit: c.Revision}, devices)
 	if err != nil {
 		return "", err
