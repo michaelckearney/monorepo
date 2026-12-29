@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@ui/components
 
 const props = defineProps<{ node: string; initial: string }>();
 const Library = library(props.node);
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; started: [id: string] }>();
 const id = ref(props.initial);
 const revision = ref("main");
 const matches = ref<string[]>([]);
@@ -44,6 +44,7 @@ function choose(value: string) {
 function download() {
   execute(async () => {
     await Library.Download(id.value.trim(), revision.value.trim());
+    emit("started", id.value.trim());
     emit("close");
   });
 }
