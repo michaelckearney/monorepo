@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,9 +35,11 @@ type Action struct {
 	Value    string `json:"value"`
 	Enabled  bool   `json:"enabled"`
 	Config   Config `json:"config"`
+	Move     bool   `json:"move"`
 }
 
 type Reply struct {
+	Images     []Image     `json:"images"`
 	State      *State      `json:"state"`
 	Search     []result    `json:"search"`
 	References []Reference `json:"references"`
@@ -48,6 +51,17 @@ type Reply struct {
 
 func execute(ctx context.Context, m *Library, a Action) (out Reply, err error) {
 	switch a.Op {
+	case "cachePreview":
+		out.Text, err = m.cachePreview(a.Revision)
+	case "configure":
+		err = m.configure(a)
+	case "resume":
+		m.mu.Lock()
+		m.draining = false
+		m.notify()
+		m.mu.Unlock()
+	case "detach":
+		err = m.detach(a.Enabled, a.Move)
 	case "snapshot":
 		state, e := m.Snapshot(ctx)
 		out.State = &state
@@ -69,6 +83,16 @@ func execute(ctx context.Context, m *Library, a Action) (out Reply, err error) {
 		err = m.Enable(a.Key, a.Enabled)
 	case "delete":
 		err = m.Delete(a.Key)
+	case "repair":
+		err = m.download(a.ID, a.Revision, true)
+	case "follow", "unfollow", "dismiss":
+		err = m.follow(a)
+	case "images":
+		out.Images, err = m.images(ctx)
+	case "checkImage":
+		out.Text, err = registryDigest(ctx, a.Value)
+	case "removeImage":
+		err = m.removeImage(ctx, a.Value)
 	case "download":
 		err = m.Download(a.ID, a.Revision)
 	case "cancel":
@@ -121,13 +145,16 @@ type connection struct {
 	cancel         context.CancelFunc
 }
 type node struct {
-	id, name         string
-	ssh              desktop.SSH
-	local            *Library
-	mu               sync.RWMutex
-	link             connection
-	state            State
-	version, problem string
+	id, name              string
+	ssh                   desktop.SSH
+	local                 *Library
+	mu                    sync.RWMutex
+	link                  connection
+	state                 State
+	version, problem      string
+	lastSeen, fingerprint string
+	stop                  context.CancelFunc
+	operations            sync.RWMutex
 	// Serialize refreshes so a stale poll cannot overwrite a newer result.
 	refresh sync.Mutex
 }
@@ -193,24 +220,53 @@ func (n *node) update(ctx context.Context) error {
 		n.state = *reply.State
 		n.problem = reply.State.Problem
 		n.version = reply.Version
+		n.lastSeen = time.Now().UTC().Format(time.RFC3339)
 	}
 	desktop.Changed("nodes", "node:"+n.id)
 	return err
 }
 
-func (n *node) watch(c *Control) {
-	ctx := c.ctx
+func connect(ctx context.Context, ssh desktop.SSH) (*node, error) {
+	address, token, cancel, err := ssh.Tunnel(ctx, installation())
+	if err != nil {
+		return nil, err
+	}
+	n := &node{ssh: ssh, link: connection{address, token, cancel}, fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(token)))}
+	if err := n.update(ctx); err != nil {
+		return nil, err
+	}
+	if n.problem != "" {
+		cancel()
+		return nil, errors.New(n.problem)
+	}
+	return n, nil
+}
+
+func (n *node) watch(ctx context.Context, c *Control) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
+		n.operations.RLock()
 		n.mu.RLock()
 		connected := n.link.address != ""
+		ssh := n.ssh
+		fingerprint := n.fingerprint
 		n.mu.RUnlock()
 		if !connected {
-			address, token, cancel, err := n.ssh.Tunnel(ctx, installation())
+			address, token, cancel, err := ssh.Tunnel(ctx, installation())
+			if err == nil {
+				current := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+				if fingerprint != "" && current != fingerprint {
+					cancel()
+					err = errors.New("The agent changed. Check the connection in Edit node.")
+				} else if fingerprint == "" {
+					fingerprint = current
+				}
+			}
 			n.mu.Lock()
 			if err == nil {
 				n.link = connection{address, token, cancel}
+				n.fingerprint = fingerprint
 			} else {
 				n.problem = err.Error()
 			}
@@ -218,7 +274,15 @@ func (n *node) watch(c *Control) {
 			desktop.Changed("nodes")
 			connected = err == nil
 		}
-		if connected && n.update(ctx) == nil {
+		success := connected && n.update(ctx) == nil
+		if success {
+			n.mu.RLock()
+			seen, cache := n.lastSeen, n.state.Cache
+			n.mu.RUnlock()
+			c.db.Exec("UPDATE nodes SET last_seen=?, cache=?, fingerprint=? WHERE id=?", seen, cache, fingerprint, n.id)
+		}
+		n.operations.RUnlock()
+		if success {
 			c.reconcile(n)
 		}
 		select {

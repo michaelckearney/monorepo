@@ -146,6 +146,28 @@ func (l *servers) add(s Server) error {
 	return l.save()
 }
 
+func (l *servers) replace(next Server) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, other := range l.s.Servers {
+		if other.ID != next.ID && other.URL == next.URL {
+			return fmt.Errorf("This server is already saved")
+		}
+	}
+	for i, old := range l.s.Servers {
+		if old.ID != next.ID || old.ID == Local {
+			continue
+		}
+		l.s.Servers[i] = next
+		if err := l.save(); err != nil {
+			l.s.Servers[i] = old
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("Server was removed")
+}
+
 // remove removes a server, other than this computer. If it was selected,
 // this computer is.
 func (l *servers) remove(id string) error {

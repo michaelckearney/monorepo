@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/michaelckearney/monorepo/framework/internal/managed"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/michaelckearney/monorepo/framework/internal/appstate"
 )
@@ -21,7 +23,11 @@ func (s *shell) serverList() serverList {
 	s.mu.Lock()
 	shown := s.shown.ID
 	s.mu.Unlock()
-	return serverList{Servers: s.servers.list(), Shown: shown}
+	list := s.servers.list()
+	for i := range list {
+		list[i].SSH = nil
+	}
+	return serverList{Servers: list, Shown: shown}
 }
 
 // serversOp is the servers capability: what Settings' Connections, in a
@@ -32,6 +38,13 @@ func (s *shell) serversOp(raw json.RawMessage, ask bool) (any, error) {
 	var a struct{ Op, ID, Name, URL string }
 	json.Unmarshal(raw, &a)
 	switch a.Op {
+	case "edit":
+		sv, ok := s.servers.get(a.ID)
+		if !ok || sv.ID == Local {
+			return nil, fmt.Errorf("Select a saved server")
+		}
+		s.showPage(view{Page: "settings", Server: &sv})
+		return s.serverList(), nil
 	case "manage":
 		s.openServers()
 		return s.serverList(), nil
@@ -64,6 +77,47 @@ func (s *shell) confirm(title, message, button string) bool {
 		return s.ask(title, message, button)
 	}
 	return shellAPI{s}.Confirm(title, message, button)
+}
+
+// Credentials stay in the shell. Test a separate connection before replacing
+// the saved entry, leaving the current tunnel active until the user returns.
+func (s *shell) editServer(next Server) error {
+	old, ok := s.servers.get(next.ID)
+	if !ok || old.ID == Local || (old.SSH == nil) != (next.SSH == nil) {
+		return fmt.Errorf("Select a saved server")
+	}
+	next.Name = strings.TrimSpace(next.Name)
+	if next.Name == "" {
+		return fmt.Errorf("Enter a name")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	address := next.URL
+	if next.SSH != nil {
+		next.Port = old.Port
+		next.URL = next.SSH.User + "@" + next.SSH.Host
+		url, _, close, err := next.SSH.Tunnel(ctx, managed.Host{Project: appstate.Project, Port: next.Port})
+		if err != nil {
+			return err
+		}
+		defer close()
+		address = url
+	} else {
+		normalized, err := normalize(address)
+		if err != nil {
+			return err
+		}
+		next.URL = normalized
+		address = normalized
+	}
+	h, err := hello(ctx, address)
+	if err != nil {
+		return err
+	}
+	if h.Project != "" && appstate.Project != "" && h.Project != appstate.Project {
+		return fmt.Errorf("Expected %s, reached %s", s.o.Name, h.App)
+	}
+	return s.servers.replace(next)
 }
 
 // selectServer selects a server and shows it.

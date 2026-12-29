@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { Control, type API } from "@backend";
+import { Control, type API, type Route, type Directory } from "@backend";
 import { useLive } from "@desktop";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
@@ -9,6 +9,14 @@ import SettingsPane from "@ui/components/SettingsPane.vue";
 import CopyButton from "@ui/components/CopyButton.vue";
 
 const problem = ref("");
+const directory = useLive<Directory | null>(() => Control.Directory(), null, problem);
+async function withdraw(route: Route) {
+  busy.value = true;
+  problem.value = "";
+  try { await Control.Withdraw(route); }
+  catch (e) { problem.value = String(e); }
+  finally { busy.value = false; }
+}
 const api = useLive<API | null>(() => Control.API(), null, problem);
 const port = ref<number | string>();
 const network = ref<boolean>();
@@ -50,6 +58,16 @@ async function save() {
       </div>
       <Button type="submit" class="justify-self-start" :disabled="busy">Save API settings</Button>
     </form>
+    <section v-if="directory?.routes?.length" class="mt-6 grid gap-3 border-t pt-4">
+      <h3 class="font-medium">Published models</h3>
+      <div v-for="route in directory.routes" :key="route.id" class="flex items-center gap-2">
+        <div class="min-w-0 flex-1 break-words">
+          <p>{{ route.id }}</p>
+          <p class="text-small text-muted-foreground">{{ route.name }}{{ route.available ? "" : " · Unavailable" }}</p>
+        </div>
+        <Button size="sm" variant="outline" :disabled="busy" @click="withdraw(route)">Remove from API</Button>
+      </div>
+    </section>
     <p v-if="problem" role="alert" class="text-destructive">{{ problem }}</p>
   </SettingsPane>
 </template>
