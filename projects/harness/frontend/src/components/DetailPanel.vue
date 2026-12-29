@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
-import { Play, Square, X } from "lucide-vue-next";
+import { ChevronRight, Play, Square } from "lucide-vue-next";
 import { Harness } from "@backend";
 import { useLive } from "@desktop";
 import { feature, hasFeature } from "@desktop";
 import type { Item, Project, Task } from "@/types";
 import Select from "@ui/components/Select.vue";
-import IconButton from "@ui/components/IconButton.vue";
 import IssueTab from "@/components/IssueTab.vue";
 import PrTab from "@/components/PrTab.vue";
 import { Button } from "@ui/components/button";
 import { ACTORS } from "@/actors";
 
 const props = defineProps<{ task: Task; projects: Project[] }>();
-defineEmits<{ close: [] }>();
 
 // The tab you last picked, kept as you move between items. Anything but a
 // work item has only its history. Logs is there only while this item has a
@@ -133,20 +131,20 @@ const toggle = (i: number) => {
   s.has(i) ? s.delete(i) : s.add(i);
   open.value = s;
 };
+watch(() => props.task.id, () => open.value.clear());
 </script>
 
 <template>
-  <div class="dbox">
-    <div class="dh">
-      <h2>{{ isItem ? `#${task.num} ${task.title}` : task.title }}</h2>
-      <IconButton label="Close" @click="$emit('close')"><X :size="15" /></IconButton>
-    </div>
+  <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
+    <h2 class="break-words text-title font-semibold tracking-tight">{{ task.title }}</h2>
     <div class="dmeta">
       <span v-if="isItem" class="chip">{{ task.origin === "you" ? "from your ask" : "from discovery" }}</span>
       <span class="chip">{{ task.band }}</span>
       <span v-if="task.agent" class="chip">on {{ task.agent }}</span>
     </div>
-    <div :class="['dnow', { failed: task.failed }]">Now: {{ task.now }}</div>
+    <div class="dnow" :class="{ failed: task.failed, attention: task.needsYou }">
+      <span v-if="task.needsYou" class="mr-1.5 inline-block size-1.5 rounded-full bg-warning" aria-hidden="true" />{{ task.now }}
+    </div>
 
     <template v-if="isItem && task.band !== 'done' && task.branch && runnable.length">
       <p v-if="!canRun" class="quiet">Open this in the Harness desktop app, at its latest version, to run the branch here.</p>
@@ -201,11 +199,17 @@ const toggle = (i: number) => {
 
       <ul v-else-if="shown === 'history'" class="hist">
           <li v-for="(h, i) in task.hist ?? []" :key="i">
-            <div :class="['he', 'a-' + h.actor, { x: h.detail }]" @click="h.detail && toggle(i)">
+            <component
+              :is="h.detail ? 'button' : 'div'"
+              :type="h.detail ? 'button' : undefined"
+              :class="['he', 'a-' + h.actor]"
+              :aria-expanded="h.detail ? open.has(i) : undefined"
+              @click="h.detail && toggle(i)"
+            >
               <span class="tm">{{ h.time }}</span><i class="dot" />
               <span><span class="who">{{ ACTORS[h.actor] ?? h.actor }}</span> {{ h.text }}</span>
-              <span class="tg">{{ h.detail ? (open.has(i) ? "▾" : "▸") : "" }}</span>
-            </div>
+              <ChevronRight v-if="h.detail" class="size-3.5 self-center text-muted-foreground" :class="{ 'rotate-90': open.has(i) }" aria-hidden="true" />
+            </component>
             <div v-if="h.detail && open.has(i)" class="hx">
               <div class="lab">Session {{ h.detail.session }} on {{ h.detail.agent }}</div>
               <div :class="['res', { bad: h.detail.result !== 'ok' && h.detail.result !== 'running' }]">
@@ -242,27 +246,6 @@ const toggle = (i: number) => {
 </template>
 
 <style scoped>
-.dbox {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-}
-.dh {
-  display: flex;
-  align-items: flex-start;
-  gap: calc(var(--spacing) * 2);
-}
-.dh h2 {
-  margin: 0;
-  font-size: var(--text-title);
-  font-weight: 650;
-  flex: 1;
-}
 .dmeta {
   display: flex;
   flex-wrap: wrap;
@@ -274,12 +257,16 @@ const toggle = (i: number) => {
   color: var(--muted-foreground);
   margin: calc(var(--spacing) * 1) 0 calc(var(--spacing) * 3);
 }
+.dnow.attention {
+  color: var(--sidebar-foreground);
+}
 .dnow.failed {
   color: var(--destructive);
 }
 .runbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: calc(var(--spacing) * 2);
   margin: calc(var(--spacing) * 1) 0 calc(var(--spacing) * 2);
 }
@@ -304,6 +291,7 @@ const toggle = (i: number) => {
 .rout {
   margin: 0 0 calc(var(--spacing) * 3);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: var(--secondary);
   border-radius: 8px;
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
@@ -328,13 +316,19 @@ const toggle = (i: number) => {
 }
 .he {
   display: grid;
-  grid-template-columns: 40px 10px 1fr 14px;
+  grid-template-columns: auto auto minmax(0, 1fr) calc(var(--spacing) * 3.5);
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
   gap: calc(var(--spacing) * 2);
   align-items: baseline;
   font-size: var(--text-small);
 }
-.he.x {
-  cursor: pointer;
+button.he:hover {
+  background: var(--sidebar-accent);
+}
+button.he:focus-visible {
+  outline: 2px solid var(--ring);
 }
 .tm {
   color: var(--muted-foreground);
@@ -343,9 +337,6 @@ const toggle = (i: number) => {
 .who {
   font-weight: 650;
 }
-.tg {
-  color: var(--muted-foreground);
-}
 .hx {
   margin: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 0.5) 56px;
   font-size: var(--text-small);
@@ -353,6 +344,7 @@ const toggle = (i: number) => {
 .hx pre {
   margin: 0 0 calc(var(--spacing) * 1.5);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: var(--secondary);
   border-radius: 8px;
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
@@ -400,6 +392,7 @@ const toggle = (i: number) => {
 .tabs {
   display: flex;
   gap: calc(var(--spacing) * 1);
+  overflow-x: auto;
   border-bottom: 1px solid var(--border);
 }
 .tabs button {
@@ -423,6 +416,7 @@ const toggle = (i: number) => {
   min-height: 0;
   overflow: auto;
   padding-top: calc(var(--spacing) * 3);
+  overflow-wrap: anywhere;
 }
 .tabbody > .hist {
   border-top: 0;

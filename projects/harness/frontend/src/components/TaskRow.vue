@@ -12,94 +12,25 @@ const label = computed(() => (props.task.kind === "item" ? `#${props.task.num} $
 </script>
 
 <template>
-  <div :class="['row', task.band, 'a-' + actor, { sel: selected, failed: task.failed }]">
-    <span class="bar" />
-    <component :is="icon" :size="16" class="kind" />
-    <div>
-      <div class="t1">
-        {{ label }}<span v-if="task.kind === 'item'" class="org">{{ task.origin === "you" ? "your ask" : "discovery" }}</span>
-      </div>
-      <div class="t2">{{ task.now }}</div>
-    </div>
-    <span v-if="task.band === 'running'" class="pills">
-      <span class="role">{{ ACTORS[actor] }}</span><span class="tool">{{ task.agent }}</span>
+  <button
+    type="button"
+    :class="selected ? 'bg-sidebar-accent' : 'hover:bg-muted'"
+    :aria-pressed="selected"
+    class="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
+  >
+    <component :is="icon" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <span class="min-w-0 flex-1">
+      <span class="flex items-baseline gap-2">
+        <span class="truncate font-medium">{{ label }}</span>
+        <span v-if="task.kind === 'item'" class="shrink-0 text-caption text-muted-foreground">{{ task.origin === "you" ? "your ask" : "discovery" }}</span>
+      </span>
+      <span class="flex items-center gap-1.5 text-small" :class="task.failed ? 'text-destructive' : task.needsYou ? 'text-foreground' : 'text-muted-foreground'">
+        <span v-if="task.needsYou" class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+        <span class="truncate">{{ task.now }}</span>
+      </span>
     </span>
-    <span v-else />
-  </div>
+    <span v-if="task.band === 'running'" class="flex gap-1.5">
+      <span class="chip">{{ ACTORS[actor] }}</span><span class="chip">{{ task.agent }}</span>
+    </span>
+  </button>
 </template>
-
-<style scoped>
-.row {
-  display: grid;
-  grid-template-columns: 4px 20px 1fr auto;
-  gap: calc(var(--spacing) * 2);
-  align-items: center;
-  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2) calc(var(--spacing) * 1.5) 0;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.row:hover,
-.row.sel {
-  background: var(--muted);
-}
-.row.sel {
-  box-shadow: inset 0 0 0 1.5px var(--border);
-}
-.bar {
-  align-self: stretch;
-  border-radius: 3px;
-  background: var(--a);
-}
-.kind {
-  color: var(--a);
-}
-.row > div {
-  min-width: 0;
-}
-.t1 {
-  display: flex;
-  gap: calc(var(--spacing) * 2);
-  align-items: baseline;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.org {
-  font-weight: 500;
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-}
-.t2 {
-  color: var(--muted-foreground);
-  font-size: var(--text-small);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.row.failed .t2 {
-  color: var(--destructive);
-}
-.row.done {
-  opacity: 0.6;
-}
-.pills {
-  display: flex;
-  gap: calc(var(--spacing) * 1.5);
-}
-.role,
-.tool {
-  font-size: var(--text-caption);
-  font-weight: 600;
-  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
-  border-radius: 10px;
-  white-space: nowrap;
-}
-.role {
-  color: var(--a);
-  background: color-mix(in srgb, var(--a) 15%, transparent);
-}
-.tool {
-  background: var(--secondary);
-}
-</style>

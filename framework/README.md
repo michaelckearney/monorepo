@@ -521,7 +521,8 @@ has, the same in each:
 The optional `collapsed` slot supplies shortcuts in its narrow strip.
 A parent can call `panel.value?.reveal()` on a template ref when the user
 selects something to inspect. `NavRow` takes a selected state and accepts
-icons, text and status in its slot. `Tip` accepts a `content` slot for a
+icons, text and status in its slot. Pass `href` for a link, as in Harness,
+or use the default button for an action. `Tip` accepts a `content` slot for a
 multiline summary. See Models' NodeList for both patterns.
 
 Use `PageHeader`, `SearchInput`, `Select` and `CopyButton` for app controls.

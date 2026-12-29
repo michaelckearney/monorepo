@@ -18,7 +18,11 @@ func TestAskToReviewReadyPR(t *testing.T) {
 	}
 	page := e2e.Open(t)
 	e2e.Do(t, page.SetViewportSize(1440, 1200))
+	// The sidebar's icon links still navigate after it collapses.
+	e2e.Do(t, page.Keyboard().Press("Control+b"))
+	e2e.Expect(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Show the sidebar"})).ToBeVisible()
 	e2e.Do(t, page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Messaging"}).Click())
+	e2e.Do(t, page.Keyboard().Press("Control+b"))
 	request := page.GetByLabel("New request")
 	e2e.Do(t, request.Fill("Can you make the hello program better?"))
 	e2e.Do(t, request.Press("Enter"))
@@ -34,10 +38,13 @@ func TestAskToReviewReadyPR(t *testing.T) {
 
 	e2e.Do(t, page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Home", Exact: playwright.Bool(true)}).Click())
 	const title = "Greet by name in the hello program"
-	row := page.Locator(".row.waiting", playwright.PageLocatorOptions{HasText: title})
+	row := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: title})
 	e2e.Do(t, wait.Locator(row).ToContainText("on you: review requested"))
-	e2e.Do(t, row.Click())
+	e2e.Do(t, row.Press("Enter"))
 	details := page.GetByRole("complementary", playwright.PageGetByRoleOptions{Name: "Details"})
+	e2e.Expect(t, details.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "#1", Exact: playwright.Bool(true)})).ToBeVisible()
+	e2e.Do(t, page.Keyboard().Press("Control+i"))
+	e2e.Do(t, details.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Show the details"}).Click())
 	e2e.Do(t, details.GetByRole("tab", playwright.LocatorGetByRoleOptions{Name: "PR", Exact: playwright.Bool(true)}).Click())
 	e2e.Expect(t, details.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: title})).ToBeVisible()
 	e2e.Expect(t, details).ToContainText("on you: review requested")

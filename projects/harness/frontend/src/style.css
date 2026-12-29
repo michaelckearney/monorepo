@@ -47,22 +47,6 @@
   gap: calc(var(--spacing) * 2);
   padding: 0 calc(var(--spacing) * 0.5);
 }
-.box {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-}
-.boxh {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--spacing) * 2);
-  font-weight: 600;
-  margin-bottom: calc(var(--spacing) * 1);
-}
-.boxh svg {
-  color: var(--muted-foreground);
-}
 .chip {
   font-size: var(--text-caption);
   padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
