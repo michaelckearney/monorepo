@@ -10,3 +10,5 @@ Then start a chat from the sidebar and say what you want, for example "a service
 ## Signing in
 
 A service that needs you signed in uses Harbor's browser, with your logins. Save logins and passkeys in **Settings ▸ Logins & passkeys**, and a service can sign in by itself when it needs to.
+
+When a tool can't go ahead until you sign in, it tells you which site to sign in to, such as "Sign in to Locked shop first." Use the **Sign in** button beside **Signed out**, then run the tool again.
