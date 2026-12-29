@@ -67,12 +67,12 @@ uses its own token.
 
 ## Models on a node
 
-1. **Add model** searches Hugging Face or accepts a repository ID.
+1. **Download model** searches Hugging Face or accepts a repository ID.
    Browse branches, tags and recent commits, or enter a revision.
    **Download** resolves the revision, checks Git or LFS hashes and
    reuses matching blobs in the standard Hub cache. Files are verified
    before saving a manifest in the repository's `.models` directory.
-2. **Rescan cache** discovers snapshots added or removed outside Models.
+2. **Maintenance → Rescan cache** discovers snapshots added or removed outside Models.
    A scan checks the manifest and file sizes. External snapshots with
    a model definition and weights appear as external caches. **Verify**
    downloads missing files and checks the full contents with the Hub.
@@ -98,13 +98,13 @@ shows the launch command before saving. Saving resolves image tags to
 registry digests and pulls missing images. Use a different tag or digest
 to change builds.
 
-**Tracking** lets you follow a branch from a cached revision, stop tracking
+**Maintenance → Tracking** lets you follow a branch from a cached revision, stop tracking
 or restore a dismissed update. Dismissal applies to one commit. Retry uses
 HTTP range requests for partial files when supported. **Repair** checks
 hashes and replaces corrupt blobs. Keep the model unloaded and unpublished
 during repair.
 
-**Engine images** lists saved builds and their configurations. Check a tag
+**Node activity → Engine images** lists saved builds and their configurations. Check a tag
 against the registry and edit or duplicate a configuration to use a new
 build. Tag resolution requires Docker Buildx. A digest works offline when
 already present. Removing an unused image asks Docker to remove that
@@ -125,10 +125,10 @@ shell commands. See `recipes/LICENSE` for the upstream license.
 
 ## Runtime
 
-**Load model** starts the engine without publishing it. The first start can
+**Start** starts the engine without publishing it. The first start can
 take up to an hour. The engine builds its caches during launch. **Serve via API**
 publishes the model in /v1/models. **Remove from API** removes the route.
-**Unload** stops the engine while retaining the gateway selection.
+**Stop** stops the engine while retaining the gateway selection.
 Disable and unload before editing or clearing a configuration. **Clear
 generated files** deletes its managed compilation directories, retaining
 weights and images. Deleting a configuration also removes these directories.

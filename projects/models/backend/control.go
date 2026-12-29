@@ -218,6 +218,9 @@ func (c *Control) Directory(ctx context.Context) Directory {
 			if v.Problem == "" {
 				item.Downloads++
 			}
+			if !slices.Contains(item.Models, v.ID) {
+				item.Models = append(item.Models, v.ID)
+			}
 		}
 		for _, r := range d.Routes {
 			if r.Node == n.id {
