@@ -178,7 +178,7 @@ func TestBranchUpdateKeepsPreviousRevision(t *testing.T) {
 		}
 	}
 	download(old)
-	if _, err := m.db.Exec("INSERT INTO follows VALUES('test/A','main',?),('test/A','stable',?)", old, old); err != nil {
+	if _, err := m.db.Exec("INSERT INTO follows(model,branch,revision) VALUES('test/A','main',?),('test/A','stable',?)", old, old); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.CheckUpdates(t.Context()); err != nil {
@@ -186,6 +186,12 @@ func TestBranchUpdateKeepsPreviousRevision(t *testing.T) {
 	}
 	if m.updates[0].Latest != newHash {
 		t.Fatal("missing update")
+	}
+	if err := m.follow(Action{Op: "dismiss", ID: "test/A", Value: "main", Revision: newHash, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CheckUpdates(t.Context()); err != nil || m.updates[0].Dismissed != newHash {
+		t.Fatal("Dismissal lost", err)
 	}
 	m.updates[1].Latest = old
 	download(newHash)

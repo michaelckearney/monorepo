@@ -74,7 +74,7 @@ func (m *Library) fixture() {
 	m.history = []Usage{{GPU: 18, CPU: 14, Memory: 32 << 30, MemoryTotal: 128 << 30, Disk: 92 << 30, DiskTotal: 512 << 30}}
 	m.workloads = []Workload{{Name: "Models server", CPU: 1, Memory: 140 << 20, GPUBytes: -1, Read: -1, Write: -1}, {Name: "Other workloads", CPU: 13, Memory: 31 << 30, GPUBytes: -1, Read: -1, Write: -1}}
 	m.cache = desktop.DataDir() + "/cache"
-	m.hub = &hub{base: address, cache: m.cache}
+	m.hub = &hub{base: address, cache: m.cache, token: desktop.DataDir() + "/secrets/hf_token"}
 	m.endpoint = "node"
 	os.MkdirAll(m.cache, 0755)
 	m.refresh()

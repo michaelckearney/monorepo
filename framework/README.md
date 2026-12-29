@@ -869,6 +869,14 @@ computer builds this way, in a container, for your computer: started with
 its data in `HARNESS_DATA`, puts `HARNESS_RUN` in its title, and shows its
 server on this computer.
 
+### Editing a connection
+
+In **Settings → Connections**, use **Edit** on a saved server. The desktop
+checks the new address or SSH connection against the app before replacing
+the entry. SSH credentials stay in the shell. Apps using `desktop.SSH.Tunnel`
+receive a loopback address after the SSH listener is ready. Cancel the
+returned context when the connection is no longer needed.
+
 ## `harness record`
 
 Evidence for a change: an agent drives the app step by step, then desktop

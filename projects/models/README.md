@@ -33,6 +33,19 @@ server's SSH tunnel to port 7431 on the node's loopback interface.
 Downloads and loaded models survive a lost tunnel. Models refreshes
 the node on reconnect. A disconnected node cannot serve requests.
 
+**Manage node** edits the registration and tests the new connection.
+A blank token keeps the existing value. Cache changes require an idle
+node with no published configurations. **Move** renames the entire directory
+on the same filesystem to a new path. Switching paths preserves the old
+cache and checks for missing revisions. Use a dedicated, writable cache.
+
+**Add node** detects an existing agent and offers to reconnect. One Models
+server should manage an agent at a time. The server reconciles API selections
+on reconnect. Removing a registration also withdraws its routes. A remote
+agent keeps running unless you explicitly uninstall it. Uninstall requires
+an idle, unpublished node. The launcher archives its data unless you choose
+to delete it. Hugging Face weights stay in the cache.
+
 Install the host drivers and Docker device support for the accelerator.
 NVIDIA hosts need the NVIDIA container toolkit and nvidia-smi. AMD and
 Intel devices use Linux render nodes. Match the image to the machine
@@ -46,7 +59,8 @@ Use a separate API port while another gateway is serving clients.
 ## Inference API
 
 The endpoint defaults to http://127.0.0.1:8000/v1 on the Models server.
-**Settings → Inference API** changes the port and enables authenticated
+**Settings → Inference API** lists published models and lets you withdraw a
+route even when its node is offline. It changes the port and enables authenticated
 network access. Network mode listens on all IPv4 interfaces and requires
 a bearer key. Use a trusted network or an encrypted tunnel. Management
 uses its own token.
@@ -83,6 +97,18 @@ Advanced flags take one `--flag` or `--flag=value` per line. The editor
 shows the launch command before saving. Saving resolves image tags to
 registry digests and pulls missing images. Use a different tag or digest
 to change builds.
+
+**Tracking** lets you follow a branch from a cached revision, stop tracking
+or restore a dismissed update. Dismissal applies to one commit. Retry uses
+HTTP range requests for partial files when supported. **Repair** checks
+hashes and replaces corrupt blobs. Keep the model unloaded and unpublished
+during repair.
+
+**Engine images** lists saved builds and their configurations. Check a tag
+against the registry and edit or duplicate a configuration to use a new
+build. Tag resolution requires Docker Buildx. A digest works offline when
+already present. Removing an unused image asks Docker to remove that
+reference without forcing removal of shared layers.
 
 The editor checks vLLM Recipes for the repository and selected hardware.
 SGLang uses a bundled single-node Cookbook catalogue. **Apply** copies
