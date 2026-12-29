@@ -15,6 +15,7 @@ type Item = { id: number; text: string; done: boolean };
 const items = useLive<readonly Item[]>(() => Todos.List(), []);
 const text = ref("");
 const left = computed(() => items.value.filter((item) => !item.done).length);
+const status = computed(() => (left.value === 0 ? "All done" : `${left.value} left`));
 
 async function add() {
   await Todos.Add(text.value);
@@ -29,7 +30,7 @@ const remove = (id: number) => Todos.Remove(id);
   <main class="page">
     <div class="heading">
       <h1>To-do</h1>
-      <p v-if="items.length" class="count">· {{ left }} left</p>
+      <p v-if="items.length" class="count">· {{ status }}</p>
     </div>
     <form class="add" @submit.prevent="add">
       <Input v-model="text" aria-label="New item" placeholder="Something to do" />
