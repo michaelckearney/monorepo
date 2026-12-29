@@ -4,6 +4,8 @@ import { Box, Plus, Settings2, Activity as ActivityIcon, Radio, X, Server } from
 import { Control, type Model, type Snapshot, type State, type Directory } from "@backend";
 import { library } from "./node";
 import NodeList from "./NodeList.vue";
+import ImagesDialog from "./ImagesDialog.vue";
+import TrackingDialog from "./TrackingDialog.vue";
 import NodeDialog from "./NodeDialog.vue";
 import APISettings from "./APISettings.vue";
 import Activity from "./Activity.vue";
@@ -27,6 +29,9 @@ const connectionError = ref("");
 const directory = useLive<Directory | null>(() => Control.Directory(), null, connectionError);
 const nodes = computed(() => directory.value?.nodes ?? []);
 const nodeID = ref("");
+const managing = ref(false);
+const images = ref(false);
+const tracking = ref(false);
 const node = computed(() => nodes.value.find(n => n.id === nodeID.value) ?? nodes.value[0]);
 const snapshot = useLive<State | null>(() => node.value ? Control.Snapshot(node.value.id) : null, null, connectionError);
 const state = computed(() => snapshot.value?.nodeID === node.value?.id ? snapshot.value : null);
@@ -71,7 +76,7 @@ const current = computed(() => revision.value ? configs(revision.value) : []);
 const model = computed(() => current.value.find(m => m.key === selectedKey.value) ?? current.value.find(m => m.enabled) ?? current.value[0]);
 const copies = computed(() => models.value.filter(m => m.id === revision.value?.id && m.commit !== revision.value.commit));
 
-const updates = computed(() => state.value?.updates?.filter(u => u.problem || u.current !== u.latest) ?? []);
+const updates = computed(() => state.value?.updates?.filter(u => u.problem || u.current !== u.latest && u.latest !== u.dismissed) ?? []);
 const pending = (m: Model) => !["Running", "Unloaded"].includes(m.status);
 const status = (s: Snapshot) => s.verified ? "Verified" : s.complete ? "External cache" : s.bytes ? "Incomplete" : "Missing";
 const conflicts = computed(() => {
@@ -86,6 +91,7 @@ const conflicts = computed(() => {
     });
 });
 watch(() => node.value?.id, () => {
+  managing.value = images.value = tracking.value = false;
   activity.value = false;
   query.value = "";
   selected.value = "";
@@ -149,6 +155,7 @@ function remove(s: Snapshot) {
       <NodeList v-if="nodes.length" :nodes="nodes" :current="node.id" @select="id => { nodeID = id; query = ''; selected = ''; activity = false }" @add="adding = true" />
       <div class="flex min-w-0 flex-1 flex-col">
         <PageHeader :title="node?.name ?? 'Models'" :note="node?.host">
+          <Button v-if="node" size="sm" variant="outline" @click="managing = true">Manage node</Button>
           <SearchInput v-if="node" v-model="query" label="Search all nodes" class="w-48" />
           <IconButton v-if="node" label="Activity" :aria-pressed="activity" @click="activity = !activity; panel?.reveal()"><ActivityIcon /></IconButton>
           <IconButton label="Settings" @click="openSettings()"><Settings2 /></IconButton>
@@ -168,9 +175,16 @@ function remove(s: Snapshot) {
           </button>
         </section>
         <section v-else-if="state" class="min-w-0 flex-1 overflow-auto p-page" aria-label="Node details">
-          <p v-if="node.problem" class="mb-4 text-destructive" role="alert">{{ node.problem }}</p>
+          <template v-if="node.problem">
+            <p class="mb-4 text-destructive" role="alert">{{ node.problem }}</p>
+            <p class="text-small text-muted-foreground">{{ node.lastSeen ? "Last refreshed " + new Date(node.lastSeen).toLocaleString() : "Waiting for the first successful refresh" }}</p>
+            <p class="mt-3">Models, hardware and storage unavailable.</p>
+          </template>
+          <template v-else>
           <div class="mb-4 flex flex-wrap items-center gap-2">
             <h2 class="flex-1 font-semibold">Models</h2>
+            <Button size="sm" variant="ghost" :disabled="disabled" @click="images = true">Engine images</Button>
+            <Button size="sm" variant="ghost" :disabled="disabled" @click="tracking = true">Tracking</Button>
             <Button size="sm" variant="ghost" :disabled="disabled" @click="run(Library.Refresh)">Rescan cache</Button>
             <Button size="sm" variant="outline" :disabled="disabled" @click="run(Library.CheckUpdates)">Check for updates</Button>
             <Button size="sm" :disabled="disabled" @click="downloading = ''"><Plus />Download model</Button>
@@ -180,7 +194,7 @@ function remove(s: Snapshot) {
               <strong class="flex-1 break-all">{{ d.id }} · {{ d.revision.slice(0, 12) }}</strong>
               <span v-if="!d.problem">{{ d.total ? bytes(d.progress) + " / " + bytes(d.total) : "Resolving…" }}</span>
               <Button variant="outline" size="sm" @click="Library.Cancel(d.id)">{{ d.problem ? "Dismiss" : "Cancel download" }}</Button>
-              <Button v-if="d.problem" size="sm" @click="run(() => Library.Download(d.id,d.revision))">Retry</Button>
+              <Button v-if="d.problem" size="sm" @click="run(() => d.repair ? Library.Repair(d.id,d.revision) : Library.Download(d.id,d.revision))">Retry</Button>
             </div>
             <progress v-if="!d.problem && d.total" class="w-full" :value="d.progress" :max="d.total" :aria-label="d.id" />
             <p v-if="d.problem" role="alert" class="break-words text-destructive">{{ d.problem }}</p>
@@ -190,6 +204,7 @@ function remove(s: Snapshot) {
             <template v-else>
               <div class="flex items-center gap-2">
                 <span class="flex-1">{{ u.id }} · {{ u.branch }} · {{ u.current.slice(0,8) }} → {{ u.latest.slice(0,8) }}</span>
+                <Button size="sm" variant="ghost" :disabled="disabled" @click="run(() => Library.Track('dismiss',u.id,u.branch,u.latest,true))">Dismiss</Button>
                 <Button size="sm" :disabled="disabled" @click="run(() => Library.Download(u.id,u.latest))">Download update</Button>
               </div>
               <details v-if="u.changes"><summary class="cursor-pointer text-small">Changed files</summary><p class="break-words text-small">{{ u.changes }}</p></details>
@@ -210,9 +225,10 @@ function remove(s: Snapshot) {
           <div class="mt-6 border-t pt-4">
             <Runtime :state="state" :disabled="!!disabled" @inspect="inspect" @unload="m => request(m,'Unload')" />
           </div>
+          </template>
         </section>
       </div>
-      <SidePanel v-if="activity || revision && !query" ref="panel" side="right" name="model" other="nodes" :initial="{width: 380, collapsed: false}" element="aside"
+      <SidePanel v-if="activity || !node?.problem && revision && !query" ref="panel" side="right" name="model" other="nodes" :initial="{width: 380, collapsed: false}" element="aside"
         :landmark="activity ? 'Activity' : 'Model details'" label="details" :icon="activity ? ActivityIcon : Box" :minimum="300" shortcut="i">
         <template #title>{{ activity ? "Activity" : "Model details" }}</template>
         <template #actions><IconButton label="Close panel" @click="activity ? activity = false : selected = ''"><X /></IconButton></template>
@@ -232,6 +248,7 @@ function remove(s: Snapshot) {
               <div class="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" @click="downloading = revision.id">Download revision</Button>
                 <Button v-if="!revision.verified" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Download(revision!.id,revision!.commit || model?.revision || 'main'))">{{ revision.complete ? "Verify" : "Download" }}</Button>
+                <Button v-if="revision.bytes || revision.complete" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Repair(revision!.id,revision!.commit))">Repair</Button>
                 <Button v-if="revision.complete" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.KeepOffline(revision!.id,revision!.commit,!revision!.offline))">{{ revision.offline ? "Allow removal" : "Keep offline" }}</Button>
                 <Button v-if="revision.bytes || revision.complete" size="sm" variant="ghost" :disabled="disabled || revision.offline || current.some(m => m.enabled || m.status !== 'Unloaded')" @click="remove(revision)">Delete revision</Button>
               </div>
@@ -282,6 +299,9 @@ function remove(s: Snapshot) {
         </template>
       </SidePanel>
     </main>
+    <ImagesDialog v-if="images && node" :node="node.id" @close="images = false" />
+    <TrackingDialog v-if="tracking && node && state" :node="node.id" :updates="state.updates ?? []" :revisions="state.revisions ?? []" @close="tracking = false" />
+    <NodeDialog v-if="managing && node" :node="node" :local="!node.host" @close="managing = false" @added="managing = false" @removed="managing = false; nodeID = ''" />
     <NodeDialog v-if="adding" :local="!!directory?.local" @close="adding = false" @added="id => { nodeID = id; adding = false }" />
     <DownloadDialog v-if="downloading !== undefined" :node="node.id" :initial="downloading" @close="downloading = undefined" />
     <ModelEditor v-if="editor" :node="node.id" v-bind="editor" :devices="state?.devices ?? []" @close="editor = undefined" @saved="key => { selectedKey = key; editor = undefined }" />

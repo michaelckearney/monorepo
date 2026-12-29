@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type SSH struct {
@@ -73,6 +74,18 @@ test "$(df -Pk "$HOME" | awk 'END {print $4}')" -ge 1048576 || { echo "At least 
 	return "", errors.New("unsupported CPU architecture")
 }
 
+// Installed distinguishes an existing service from a failed SSH connection.
+func (h SSH) Installed(ctx context.Context, host Host) (bool, error) {
+	if !host.Valid() {
+		return false, errors.New("Invalid installation")
+	}
+	out, err := h.run(ctx, "if test -d ~/."+host.Installation()+"/managed; then echo yes; else echo no; fi", nil)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "yes", nil
+}
+
 func (h SSH) Tunnel(ctx context.Context, host Host) (string, string, context.CancelFunc, error) {
 	args, err := h.args()
 	if err != nil {
@@ -96,12 +109,51 @@ func (h SSH) Tunnel(ctx context.Context, host Host) (string, string, context.Can
 	ln.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	c := exec.CommandContext(ctx, "ssh", append(args, "-N", "-o", "ExitOnForwardFailure=yes", "-L", fmt.Sprintf("%s:127.0.0.1:%d", addr, host.Port), h.Host)...)
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
 	if err := c.Start(); err != nil {
 		cancel()
 		return "", "", nil, err
 	}
-	go func() { c.Wait(); cancel() }()
+	done := make(chan error, 1)
+	go func() {
+		err := c.Wait()
+		done <- fmt.Errorf("SSH tunnel closed: %s (%v)", strings.TrimSpace(stderr.String()), err)
+		cancel()
+	}()
+	if err := waitForListener(ctx, addr, done); err != nil {
+		cancel()
+		return "", "", nil, err
+	}
 	return "http://" + addr, string(token), cancel, nil
+}
+
+// Starting ssh only confirms that the process launched. Wait for its
+// forwarding socket before allowing callers to send the first request.
+func waitForListener(ctx context.Context, addr string, done <-chan error) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			select {
+			case err := <-done:
+				return err
+			default:
+				return fmt.Errorf("Waiting for SSH forwarding: %w", ctx.Err())
+			}
+		case <-tick.C:
+		}
+	}
 }
 
 func (h Host) Installation() string {

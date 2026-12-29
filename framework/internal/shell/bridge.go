@@ -180,7 +180,7 @@ func (s *shell) do(own bool, m message) (any, error) {
 // reserved are the names of the shell's own capabilities, which a feature
 // of the app's can't take.
 var reserved = map[string]bool{"hello": true, "shell": true, "state": true, "select": true,
-	"retry": true, "local": true, "add": true, "remove": true, "settings": true, "back": true, "manage": true}
+	"retry": true, "local": true, "add": true, "remove": true, "settings": true, "back": true, "manage": true, "editServer": true}
 
 // appFeatures are the native features the app added, but for any that
 // would take a name of the shell's.
@@ -216,6 +216,16 @@ func (s *shell) doOwn(m message) (any, error) {
 	var a struct{ ID, Name, URL string }
 	json.Unmarshal(m.Args, &a)
 	switch m.Cap {
+	case "editServer":
+		var next Server
+		if err := json.Unmarshal(m.Args, &next); err != nil {
+			return nil, err
+		}
+		if err := s.editServer(next); err != nil {
+			return nil, err
+		}
+		s.showPage(view{Page: "settings"})
+		return nil, nil
 	case "manage":
 		return s.manage(m.Args)
 	case "state":
