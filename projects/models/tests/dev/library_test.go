@@ -51,4 +51,12 @@ func TestLibrary(t *testing.T) {
 	click("Confirm")
 	e2e.Expect(t, button("Download")).ToBeVisible()
 	e2e.Checkpoint(t, p, "removed")
+	click("Manage node")
+	e2e.Do(t, p.GetByLabel("Node name").Fill("Renamed GPU"))
+	click("Test and save")
+	e2e.Expect(t, p.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Renamed GPU"})).ToBeVisible()
+	e2e.Checkpoint(t, p, "renamed")
+	click("Engine images")
+	e2e.Expect(t, p.GetByText("Qwen/Qwen3-0.6B · Default", playwright.PageGetByTextOptions{Exact: playwright.Bool(true)})).ToBeVisible()
+	click("Done")
 }
