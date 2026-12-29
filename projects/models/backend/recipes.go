@@ -128,6 +128,7 @@ func (m *Library) Recommend(ctx context.Context, c Config) ([]Recipe, error) {
 	}
 	m.mu.Lock()
 	devices := slices.Clone(m.devices)
+	_, fixture := m.engine.(fixtureEngine)
 	m.mu.Unlock()
 	ids := strings.Split(c.Devices, ",")
 	var selected []Device
@@ -154,7 +155,7 @@ func (m *Library) Recommend(ctx context.Context, c Config) ([]Recipe, error) {
 			}
 		}
 	case "vLLM":
-		if _, ok := m.engine.(fixtureEngine); ok {
+		if fixture {
 			return []Recipe{}, nil
 		}
 		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)

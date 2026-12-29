@@ -27,6 +27,19 @@ const vendor = computed(() => props.devices.find(d => d.id === chosen.value[0])?
 const error = ref("");
 const suggestionError = ref("");
 const saving = ref(false);
+const checking = ref(false);
+const resolved = ref("");
+async function checkImage() {
+  checking.value = true;
+  error.value = "";
+  try {
+    const tag = draft.value.image;
+    const digest = await Library.CheckImage(tag);
+    if (tag === draft.value.image) resolved.value = digest;
+  } catch (e) { error.value = String(e); }
+  finally { checking.value = false; }
+}
+watch(() => draft.value.image, () => { resolved.value = ""; });
 const fetching = ref(false);
 const suggestions = ref<Recipe[]>([]);
 const selected = ref(0);
@@ -141,6 +154,10 @@ async function save() {
             <Input v-model="draft.image" placeholder="Registry image with tag or digest" required />
             <span class="text-small text-muted-foreground">{{ vendor === "AMD" && engine === "SGLang" ? "Choose a ROCm build matching your GPU and driver." : "Saving resolves the image to a digest and pulls it if needed." }}</span>
           </label>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" :disabled="checking || !draft.image || draft.image.includes('@')" @click="checkImage">{{ checking ? "Checking…" : "Check registry" }}</Button>
+            <span v-if="resolved" class="break-all text-small">{{ resolved }}</span>
+          </div>
           <div class="grid grid-cols-2 gap-3">
             <label class="grid gap-1">Context length<Input v-model="draft.context" type="number" min="0" required /></label>
             <label class="grid gap-1">Memory target (%)<Input v-model="draft.memory" type="number" min="1" max="100" required /></label>

@@ -20,6 +20,12 @@ func TestRevisionCache(t *testing.T) {
 			return
 		}
 		calls++
+		if r.Header.Get("Range") == "bytes=3-" {
+			w.Header().Set("Content-Range", "bytes 3-6/7")
+			w.WriteHeader(http.StatusPartialContent)
+			fmt.Fprint(w, "ghts")
+			return
+		}
 		fmt.Fprint(w, "weights")
 	}))
 	defer server.Close()
@@ -36,11 +42,26 @@ func TestRevisionCache(t *testing.T) {
 	}
 	repo := h.repo(c.ID)
 	blob := filepath.Join(repo, "blobs", fmt.Sprintf("%x", sha256.Sum256([]byte("weights"))))
+	if err := os.Rename(blob, blob+".partial"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(blob+".partial", 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.download(t.Context(), c, func(int64, int64) {}); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(blob, []byte("damaged"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.download(t.Context(), c, func(int64, int64) {}); err == nil {
 		t.Fatal("accepted a corrupt cache entry")
+	}
+	if _, _, err := h.transfer(t.Context(), c, func(int64, int64) {}, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatal("Expected one resumed request and one repair")
 	}
 	other := filepath.Join(repo, "snapshots", strings.Repeat("b", 40))
 	if err := os.MkdirAll(other, 0755); err != nil {
