@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httputil"
@@ -34,26 +33,19 @@ func (m *Library) recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if len(running) > 1 {
+		for id := range running {
+			if err := m.engine.stop(ctx, id); err != nil {
+				return err
+			}
+		}
+		clear(running)
+	}
 	m.running = running
 	for id := range running {
 		m.models[id].Status = "Running"
 	}
 	return nil
-}
-func (m *Library) restorePinned() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for id, v := range m.models {
-		if v.Enabled && v.Policy == "Keep loaded" && m.running[id] == "" {
-			m.job(id, "Start", func(ctx context.Context) error {
-				_, release, err := m.acquire(ctx, id, "Start")
-				if err == nil {
-					release()
-				}
-				return err
-			})
-		}
-	}
 }
 
 // A single FIFO controls both UI operations and inference. A lease lasts
@@ -90,10 +82,7 @@ func (m *Library) acquire(ctx context.Context, id, action string) (string, func(
 					m.notify()
 				}, nil
 			}
-			victims, err := m.evict(v, action)
-			if err != nil {
-				return "", nil, err
-			}
+			victims := m.evict(v, action)
 			busy := false
 			for _, other := range victims {
 				if m.models[other].Requests > 0 {
@@ -138,32 +127,15 @@ func (m *Library) acquire(ctx context.Context, id, action string) (string, func(
 	}
 }
 
-func (m *Library) evict(v *Model, action string) ([]string, error) {
+func (m *Library) evict(v *Model, action string) []string {
 	if action == "Unload" {
-		return []string{v.Key}, nil
+		return []string{v.Key}
 	}
 	var victims []string
-	memory := v.Memory
-	ids := make([]string, 0, len(m.running))
 	for id := range m.running {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		other := m.models[id]
-		if !overlaps(v.Devices, other.Devices) {
-			continue
-		}
-		if v.Policy == "Shared" && other.Policy == "Shared" && memory+other.Memory <= 100 {
-			memory += other.Memory
-			continue
-		}
-		if other.Policy == "Keep loaded" && other.Enabled && action == "" {
-			return nil, fmt.Errorf("%s is pinned. Unload it or change its policy", id)
-		}
 		victims = append(victims, id)
 	}
-	return victims, nil
+	return victims
 }
 
 // Docker operations can take minutes. Release the lock so the UI, health
@@ -269,7 +241,7 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items := []map[string]string{}
 		for _, v := range m.models {
 			if v.Enabled && m.cached(v.ID, v.Commit) {
-				items = append(items, map[string]string{"id": v.ID, "object": "model", "owned_by": "models"})
+				items = append(items, map[string]string{"id": v.apiName(), "object": "model", "owned_by": "models"})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -298,6 +270,18 @@ func (m *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var key string
 	if available {
 		key = v.Key
+		if id != v.ID {
+			var body map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				m.mu.Unlock()
+				apiError(w, 400, "Invalid request")
+				return
+			}
+			body["model"], _ = json.Marshal(v.ID)
+			data, _ := json.Marshal(body)
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			r.ContentLength = int64(len(data))
+		}
 	}
 	draining := m.draining
 	m.mu.Unlock()

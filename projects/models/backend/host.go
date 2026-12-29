@@ -145,7 +145,7 @@ func (m *Library) initHost() {
 		return
 	}
 	m.endpoint = "node"
-	m.restorePinned()
+
 	m.work.Add(2)
 	go m.monitor()
 	go m.watchStorage()

@@ -1,8 +1,8 @@
 # Models
 
 The desktop shell selects a Models server through Settings → Connections.
-The server owns the API and node list. Each local or remote node owns its
-cache, configurations and vLLM or SGLang containers.
+The server owns recipes, the API and node list. Each local or remote node owns
+its cache, installed recipe versions and vLLM or SGLang containers.
 
 Read ../../framework/DESIGN.md before changing the UI. Use the shared
 components and tokens. Keep user-facing text short. Never edit an applied
