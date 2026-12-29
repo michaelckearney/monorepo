@@ -49,6 +49,7 @@ Open `%LOCALAPPDATA%\Programs\harbor\harbor.exe` in File Explorer. Releases are 
 
 1. [Install Harbor](docs/install.md) on your computer.
 2. [Set up Harbor's agent](docs/agent.md), then ask it for your first service.
-3. [Connect Claude Code](docs/mcp.md), if you use it.
+3. Open the service and [run one of its tools](docs/tools.md).
+4. [Connect Claude Code](docs/mcp.md), if you use it.
 
 Harbor can also run on a server, such as a machine on your home network, and the desktop app can [connect to it](docs/servers.md).
