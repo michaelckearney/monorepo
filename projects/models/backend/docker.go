@@ -34,15 +34,6 @@ func (d docker) name(id string) string {
 }
 func (d docker) owner() string { return fmt.Sprintf("models.owner=%x", sha256.Sum256([]byte(d.data))) }
 
-func overlaps(a, b string) bool {
-	for _, id := range strings.Split(a, ",") {
-		if slices.Contains(strings.Split(b, ","), id) {
-			return true
-		}
-	}
-	return false
-}
-
 func (d docker) pin(ctx context.Context, image string) (string, error) {
 	if !strings.Contains(image, "@sha256:") {
 		resolved, err := registryDigest(ctx, image)
@@ -100,6 +91,9 @@ func (d docker) arguments(v Model, devices []Device) ([]string, error) {
 		args = append(args, "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined")
 	}
 	ids := strings.Split(v.Devices, ",")
+	if v.Count > 0 && len(ids) != v.Count {
+		return nil, errors.New("Select the required number of devices")
+	}
 	seen := map[string]bool{}
 	vendor := ""
 	var indices []string
@@ -176,6 +170,12 @@ func (d docker) arguments(v Model, devices []Device) ([]string, error) {
 	}
 	if v.Quantization != "" {
 		args = append(args, "--quantization", v.Quantization)
+	}
+	for _, flag := range v.typedFlags() {
+		args = append(args, flag)
+	}
+	if err := validateOptions(v.Config); err != nil {
+		return nil, err
 	}
 	reserved := []string{"--host", "--port", "--model", "--model-path", "--enable-metrics", "--served-model-name", "--revision", "--config", "--quantization", "--max-model-len", "--context-length", "--gpu-memory-utilization", "--mem-fraction-static"}
 	for _, line := range strings.Split(v.Arguments, "\n") {

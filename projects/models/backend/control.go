@@ -33,18 +33,20 @@ type NodeSettings struct {
 	Adopt      bool   `json:"adopt"`
 }
 type NodeSummary struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Host      string   `json:"host"`
-	Version   string   `json:"version"`
-	LastSeen  string   `json:"lastSeen"`
-	Problem   string   `json:"problem"`
-	Running   int      `json:"running"`
-	Downloads int      `json:"downloads"`
-	Enabled   int      `json:"enabled"`
-	Devices   []Device `json:"devices"`
-	Usage     Usage    `json:"usage"`
-	Models    []string `json:"models"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Host          string     `json:"host"`
+	Version       string     `json:"version"`
+	LastSeen      string     `json:"lastSeen"`
+	Problem       string     `json:"problem"`
+	Running       int        `json:"running"`
+	Downloads     int        `json:"downloads"`
+	Enabled       int        `json:"enabled"`
+	Devices       []Device   `json:"devices"`
+	Usage         Usage      `json:"usage"`
+	Models        []string   `json:"models"`
+	Transfers     []Download `json:"transfers"`
+	Installations []Model    `json:"installations"`
 }
 type Route struct {
 	ID        string `json:"id"`
@@ -54,6 +56,7 @@ type Route struct {
 	Name      string `json:"name"`
 }
 type Directory struct {
+	Recipes  []SavedRecipe `json:"recipes"`
 	Nodes    []NodeSummary `json:"nodes"`
 	Routes   []Route       `json:"routes"`
 	Local    bool          `json:"local"`
@@ -165,10 +168,15 @@ func (c *Control) start(n *node) {
 }
 
 func (c *Control) Directory(ctx context.Context) Directory {
-	desktop.Watch(ctx, "nodes", "models")
+	desktop.Watch(ctx, "nodes", "models", "recipes", "routes")
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	d := Directory{Local: runtime.GOOS == "linux" && c.nodes["local"] == nil, Endpoint: c.api.Endpoint, Problem: c.problem, Draining: c.draining}
+	var err error
+	d.Recipes, err = c.savedRecipes()
+	if err != nil {
+		d.Problem = err.Error()
+	}
 	for _, r := range c.routes {
 		if n := c.nodes[r.Node]; n != nil {
 			r.Available = n.available(r)
@@ -198,6 +206,9 @@ func (c *Control) Directory(ctx context.Context) Directory {
 			n.local.mu.Unlock()
 		}
 		item.Devices = s.Devices
+		item.Transfers = slices.Clone(s.Downloads)
+		item.Installations = slices.Clone(s.Models)
+		c.decorate(n.id, item.Installations)
 		if len(s.History) > 0 {
 			item.Usage = s.History[len(s.History)-1]
 		}
@@ -258,15 +269,22 @@ func (c *Control) reconcile(n *node) {
 		models = state.Models
 	}
 	for _, v := range models {
+		if err := c.adopt(n.id, v); err != nil {
+			c.mu.Lock()
+			c.problem = err.Error()
+			c.mu.Unlock()
+			desktop.Changed("nodes")
+			continue
+		}
 		c.mu.RLock()
-		route := c.routes[v.ID]
+		route := c.routeFor(n.id, v.Key)
 		c.mu.RUnlock()
-		enabled := route.Node == n.id && route.Key == v.Key
-		if enabled == v.Enabled {
+		enabled := route.ID != ""
+		if enabled == v.Enabled && (!enabled || route.ID == v.apiName()) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, 8*time.Second)
-		_, err := n.call(ctx, Action{Op: "enable", Key: v.Key, Enabled: enabled})
+		_, err := n.call(ctx, Action{Op: "enable", Key: v.Key, Enabled: enabled, Value: route.ID})
 		if err == nil && n.local == nil {
 			n.update(ctx)
 		}
@@ -301,10 +319,7 @@ func (c *Control) Snapshot(ctx context.Context, id string) (State, error) {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	for i, v := range s.Models {
-		r := c.routes[v.ID]
-		s.Models[i].Enabled = r.Node == id && r.Key == v.Key
-	}
+	c.decorate(id, s.Models)
 	s.NodeID = id
 	s.Endpoint = c.api.Endpoint
 	s.Draining = c.draining || s.Draining
@@ -448,6 +463,13 @@ func (c *Control) AddNode(ctx context.Context, s NodeSettings) (string, error) {
 			}
 		}
 	}
+	if n.local != nil {
+		for _, v := range n.state.Models {
+			if err := c.adopt(n.id, v); err != nil {
+				return "", err
+			}
+		}
+	}
 	desktop.Changed("nodes")
 	return n.id, nil
 }
@@ -485,17 +507,17 @@ func (c *Control) Act(ctx context.Context, id string, a Action) (Reply, error) {
 		}
 		return Reply{}, c.selectRoute(ctx, n, a)
 	}
-	if a.Op == "snapshot" || a.Op == "configure" || a.Op == "detach" || a.Op == "resume" {
+	if a.Op == "save" || a.Op == "install" || a.Op == "snapshot" || a.Op == "configure" || a.Op == "detach" || a.Op == "resume" {
 		return Reply{}, errors.New("Use the node snapshot")
 	}
-	if a.Op == "delete" || a.Op == "remove" || a.Op == "save" {
+	if a.Op == "delete" || a.Op == "remove" {
 		c.changes.Lock()
 		defer c.changes.Unlock()
 		c.mu.RLock()
 		for _, r := range c.routes {
 			if r.Node == id && r.Key == a.Key {
 				c.mu.RUnlock()
-				return Reply{}, errors.New("Remove the configuration from the API first")
+				return Reply{}, errors.New("Withdraw the installation first")
 			}
 		}
 		c.mu.RUnlock()
@@ -523,8 +545,20 @@ func (c *Control) selectRoute(ctx context.Context, n *node, a Action) error {
 	}
 	v := reply.State.Models[i]
 	c.mu.RLock()
-	previous := c.routes[v.ID]
+	alias := a.Value
+	if alias == "" {
+		alias = v.apiName()
+	}
+	if !validAlias(alias) {
+		c.mu.RUnlock()
+		return errors.New("Enter a valid API name")
+	}
+	previous := c.routes[alias]
+	current := c.routeFor(n.id, a.Key)
 	c.mu.RUnlock()
+	if a.Value != "" && previous.Node != "" && previous != current {
+		return errors.New("That API name is already published")
+	}
 	if !a.Enabled && (previous.Node != n.id || previous.Key != a.Key) {
 		return errors.New("The selected configuration changed")
 	}
@@ -532,19 +566,20 @@ func (c *Control) selectRoute(ctx context.Context, n *node, a Action) error {
 		return err
 	}
 	if a.Enabled {
-		_, err = c.db.Exec("INSERT INTO routes(model,node,configuration) VALUES(?,?,?) ON CONFLICT(model) DO UPDATE SET node=excluded.node,configuration=excluded.configuration", v.ID, n.id, a.Key)
+		_, err = c.db.Exec("INSERT OR REPLACE INTO routes(model,node,configuration) VALUES(?,?,?)", alias, n.id, a.Key)
 	} else {
-		_, err = c.db.Exec("DELETE FROM routes WHERE model=?", v.ID)
+		_, err = c.db.Exec("DELETE FROM routes WHERE model=?", alias)
 	}
 	if err != nil {
-		n.call(ctx, Action{Op: "enable", Key: a.Key, Enabled: !a.Enabled})
+		n.call(ctx, Action{Op: "enable", Key: a.Key, Enabled: current.ID != "", Value: current.ID})
 		return err
 	}
 	c.mu.Lock()
 	if a.Enabled {
-		c.routes[v.ID] = Route{ID: v.ID, Node: n.id, Key: a.Key}
+		delete(c.routes, current.ID)
+		c.routes[alias] = Route{ID: alias, Node: n.id, Key: a.Key}
 	} else {
-		delete(c.routes, v.ID)
+		delete(c.routes, alias)
 	}
 	c.mu.Unlock()
 	desktop.Changed("routes", "nodes")

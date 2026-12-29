@@ -82,11 +82,11 @@ async function submit() {
               <p v-if="!uninstall" class="text-small text-muted-foreground">The agent and any running workloads stay on the machine. You can reconnect later.</p>
               <template v-else>
                 <p class="text-small">Unload models, remove them from the API and finish downloads first.</p>
-                <label class="flex items-center gap-2 text-destructive"><Checkbox v-model="deleteData" />Delete configurations, activity and generated files</label>
+                <label class="flex items-center gap-2 text-destructive"><Checkbox v-model="deleteData" />Delete installations, activity and generated files</label>
                 <p v-if="!deleteData" class="text-small">The launcher archives node data and removes credentials.</p>
               </template>
             </template>
-            <p v-else>Unload models and remove them from the API first. Local configurations are retained.</p>
+            <p v-else>Unload models and remove them from the API first. Local installations are retained.</p>
           </template>
           <template v-else>
           <div v-if="props.local && !node" class="flex gap-2">
@@ -97,7 +97,7 @@ async function submit() {
           <template v-if="!here">
             <p class="text-small text-muted-foreground">The Models server connects over SSH. Its user needs a trusted host key and access to Docker on the node.</p>
             <SSHFields v-model="ssh" key-hint="Path on the Models server, or use its SSH agent" />
-            <p v-if="platform" class="text-small">{{ platform }}. {{ adopt ? "Connect to this agent and keep its configurations. The active Models server controls API access." : "Models will install a node agent as a user service." }}</p>
+            <p v-if="platform" class="text-small">{{ platform }}. {{ adopt ? "Connect to this agent and keep its installations. The active Models server controls API access." : "Models will install a node agent as a user service." }}</p>
           </template>
           <template v-if="here || platform || node">
             <label v-if="!adopt" class="grid gap-1">Hugging Face cache<Input v-model="cache" required /></label>

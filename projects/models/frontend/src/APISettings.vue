@@ -43,7 +43,7 @@ async function save() {
         <code class="break-all">{{ api.endpoint || "API unavailable" }}</code>
         <CopyButton v-if="api.endpoint" :text="api.endpoint" label="Copy endpoint" />
       </div>
-      <p class="text-small text-muted-foreground">OpenAI-compatible endpoint on the Models server. Choose which models to serve in their configuration panels.</p>
+      <p class="text-small text-muted-foreground">OpenAI-compatible endpoint on the Models server. Publish installations from the node or recipe view.</p>
       <label class="grid gap-1">Port<Input class="w-40" type="number" min="1024" max="65535" required :model-value="port ?? api.port" @update:model-value="port = $event" /></label>
       <label class="flex items-center gap-2">
         <Checkbox :model-value="network ?? api.network" @update:model-value="network = $event === true" />
@@ -63,7 +63,7 @@ async function save() {
       <div v-for="route in directory.routes" :key="route.id" class="flex items-center gap-2">
         <div class="min-w-0 flex-1 break-words">
           <p>{{ route.id }}</p>
-          <p class="text-small text-muted-foreground">{{ route.name }}{{ route.available ? "" : " · Unavailable" }}</p>
+          <p class="text-small text-muted-foreground">{{ route.name }} · {{ directory.nodes?.find(n => n.id === route.node)?.installations?.find(m => m.key === route.key)?.name }}{{ route.available ? "" : " · Unavailable" }}</p>
         </div>
         <Button size="sm" variant="outline" :disabled="busy" @click="withdraw(route)">Remove from API</Button>
       </div>

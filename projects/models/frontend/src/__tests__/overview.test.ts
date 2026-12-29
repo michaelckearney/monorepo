@@ -7,7 +7,7 @@ function revision(id: string, commit: string, complete = true): Snapshot {
 }
 
 function download(id: string): Download {
-  return { id, revision: "main", progress: 16, total: 24, problem: "", repair: false, needsRepair: false };
+  return { id, revision: "main", progress: 16, total: 24, problem: "", repair: false, needsRepair: false, recipeID: "", image: false };
 }
 
 it("shows one row per repository, including transfers before the first cache scan", () => {
