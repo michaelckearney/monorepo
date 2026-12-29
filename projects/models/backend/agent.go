@@ -75,12 +75,14 @@ func execute(ctx context.Context, m *Library, a Action) (out Reply, err error) {
 		out.Recipes, err = m.Recommend(ctx, a.Config)
 	case "preview":
 		out.Text, err = m.Preview(a.Config)
+	case "install":
+		err = m.install(a.Config)
 	case "save":
 		out.Text, err = m.Save(ctx, a.Config)
 	case "run":
 		err = m.Run(a.Key, a.Value)
 	case "enable":
-		err = m.Enable(a.Key, a.Enabled)
+		err = m.publish(a.Key, a.Enabled, a.Value)
 	case "delete":
 		err = m.Delete(a.Key)
 	case "repair":

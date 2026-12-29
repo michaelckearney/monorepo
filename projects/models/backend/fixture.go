@@ -78,5 +78,5 @@ func (m *Library) fixture() {
 	m.endpoint = "node"
 	os.MkdirAll(m.cache, 0755)
 	m.refresh()
-	m.restorePinned()
+
 }
