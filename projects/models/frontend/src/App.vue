@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from "vue";
 import { Box, Plus, Settings2, ChevronDown, Radio, X, Server } from "lucide-vue-next";
-import { Control, type Download, type Model, type Snapshot, type State, type Directory } from "@backend";
+import { Control, type Download, type Model, type Snapshot, type State, type Directory, type SavedRecipe } from "@backend";
 import { library } from "./node";
 import NodeList from "./NodeList.vue";
-import ModelRows from "./ModelRows.vue";
+import Installations from "./Installations.vue";
+import InstallDialog from "./InstallDialog.vue";
 import Transfer from "./Transfer.vue";
-import { overview, pending, status, type ModelRow } from "./overview";
-import CopyButton from "@ui/components/CopyButton.vue";
+import { overview, status } from "./overview";
+
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/components/popover";
 import TrackingDialog from "./TrackingDialog.vue";
 import NodeDialog from "./NodeDialog.vue";
@@ -24,9 +25,9 @@ import { Button } from "@ui/components/button";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@ui/components/dialog";
 import { openSettings } from "@ui/settings";
 import DownloadDialog from "./DownloadDialog.vue";
-import ModelEditor from "./ModelEditor.vue";
+import RecipeDialog from "./RecipeDialog.vue";
 import Runtime from "./Runtime.vue";
-import { bytes, percent } from "./format";
+import { bytes } from "./format";
 
 const error = ref("");
 const connectionError = ref("");
@@ -46,41 +47,44 @@ const sections = [{ value: "api", label: "Inference API", icon: Radio }];
 const query = ref("");
 const selected = ref("");
 const selectedCommit = ref("");
-const selectedKey = ref("");
+
 const downloading = ref<string>();
-const editor = ref<{ revision: Snapshot; initial?: Model; copy: boolean }>();
+const editor = ref<{initial?: SavedRecipe; cached?: Snapshot}>();
+const install = ref<{nodeID: string; recipeID: string}>();
+const recipeID = ref("");
+const recipes = computed(() => directory.value?.recipes ?? []);
+const recipe = computed(() => recipes.value.find(r => r.id === recipeID.value));
+const config = computed(() => recipe.value?.settings);
+function selectRecipe(id: string) {
+  recipeID.value = id;
+  selected.value = "";
+  error.value = "";
+}
+async function exportRecipe(r: SavedRecipe) {
+  try {
+    const text = await Control.ExportRecipe(r.id);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], {type:"application/yaml"}));
+    link.download = r.settings.name.replace(/[^a-zA-Z0-9.-]/g, "-") + ".yaml";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (e) { error.value = String(e); }
+}
 const confirm = ref<{ title: string; message: string; execute: () => PromiseLike<void> }>();
 const busy = ref(false);
 const disabled = computed(() => busy.value || state.value?.draining || !!node.value?.problem);
-const models = computed(() => state.value?.models ?? []);
 const rows = computed(() => state.value ? overview(state.value) : []);
 const filtered = computed(() => rows.value.filter(row => row.id.toLowerCase().includes(query.value.trim().toLowerCase())));
 const row = computed(() => rows.value.find(r => r.id === selected.value));
 const transfer = computed(() => row.value?.download);
-const locked = computed(() => disabled.value || !!transfer.value && !transfer.value.problem);
 const revision = computed(() => row.value?.revisions.find(s => s.commit === selectedCommit.value) ?? row.value?.revision);
 const current = computed(() => row.value?.configs.filter(m => m.commit === revision.value?.commit) ?? []);
-const model = computed(() => current.value.find(m => m.key === selectedKey.value) ??
-  current.value.find(m => m.status === "Running") ?? current.value.find(m => m.enabled) ?? current.value[0]);
-const copies = computed(() => row.value?.configs.filter(m => m.commit !== revision.value?.commit) ?? []);
-const selection = computed(() => directory.value?.routes?.find(r => r.id === selected.value));
-const servingNode = computed(() => nodes.value.find(n => n.id === selection.value?.node));
-const allocation = computed(() => state.value?.workloads?.find(w => w.key === model.value?.key)?.gpuBytes);
 const updates = computed(() => state.value?.updates?.filter(u => u.problem || u.current !== u.latest && u.latest !== u.dismissed) ?? []);
-function conflicts(v: Model) {
-  let total = v.memory;
-  return models.value.filter(m => m.status === "Running" && m.devices.split(",").some(id => v.devices.split(",").includes(id)))
-    .sort((a,b) => a.key.localeCompare(b.key)).filter(m => {
-      if (v.policy !== "Shared" || m.policy !== "Shared" || total + m.memory > 100) return true;
-      total += m.memory;
-      return false;
-    });
-}
 watch(() => node.value?.id, () => {
   managing.value = maintenance.value = tracking.value = false;
   query.value = "";
   selected.value = selectedCommit.value = "";
-  selectedKey.value = "";
+
   editor.value = undefined;
   downloading.value = undefined;
   confirm.value = undefined;
@@ -94,45 +98,22 @@ async function run(action: () => PromiseLike<void>) {
   catch (e) { error.value = String(e); }
   finally { busy.value = false; }
 }
-function select(id: string, commit = "", key = "") {
+function select(id: string, commit = "") {
   selected.value = id;
   selectedCommit.value = commit;
-  selectedKey.value = key;
+
   error.value = "";
   void nextTick(() => panel.value?.reveal());
 }
 function selectNode(id: string, model = "") {
+  recipeID.value = "";
   nodeID.value = id;
   query.value = "";
   void nextTick(() => select(model));
 }
 function inspect(m: Model) {
   query.value = "";
-  select(m.id, m.commit, m.key);
-}
-function configure(row: ModelRow) {
-  if (!row.revision) return;
-  select(row.id, row.revision.commit);
-  editor.value = { revision: row.revision, copy: false };
-}
-function launch(m: Model) {
-  inspect(m);
-  request(m, m.status === "Running" ? "Unload" : "Start");
-}
-function request(m: Model, action: string) {
-  const execute = () => Library.Run(m.key, action);
-  const affected = action === "Start" ? conflicts(m) : [];
-  if (action === "Clear generated files") {
-    confirm.value = { title: "Clear generated files?", message: "The next launch will rebuild these files. The downloaded revision stays on disk.", execute };
-  } else if (affected.length) {
-    confirm.value = { title: "Unload running configurations?", message: affected.map(c => c.id + " · " + c.name).join(", "), execute };
-  } else run(execute);
-}
-function enable(m: Model) {
-  const execute = () => Library.Enable(m.key, !m.enabled);
-  if (!m.enabled && selection.value) {
-    confirm.value = { title: "Switch API configuration?", message: servingNode.value?.name + " → " + node.value.name + " · " + m.name + " · " + m.commit.slice(0, 8), execute };
-  } else run(execute);
+  selectRecipe(m.recipeID);
 }
 function retry(d: Download) {
   run(() => d.needsRepair || d.repair ? Library.Repair(d.id, d.revision) : Library.Download(d.id, d.revision));
@@ -140,7 +121,7 @@ function retry(d: Download) {
 function remove(s: Snapshot) {
   confirm.value = {
     title: "Delete revision?",
-    message: s.id + " · " + s.commit.slice(0, 8) + " · " + bytes(s.reclaim) + " reclaimable. Saved configurations will need this revision to run again.",
+    message: s.id + " · " + s.commit.slice(0, 8) + " · " + bytes(s.reclaim) + " reclaimable. Installed recipes will need this revision to run again.",
     execute: () => Library.RemoveRevision(s.id, s.commit),
   };
 }
@@ -153,17 +134,46 @@ function remove(s: Snapshot) {
       {{ connectionError || error || directory?.problem || "Waiting for active work before updating…" }}
     </div>
     <main v-if="directory" class="flex min-h-0 flex-1 overflow-hidden">
-      <NodeList v-if="nodes.length" :nodes="nodes" :current="node.id" @select="selectNode" @add="adding = true" />
+      <NodeList :nodes="nodes" :recipes="recipes" :recipe="recipeID" :current="node?.id ?? ''"
+        @select="selectNode" @recipe="selectRecipe" @add="adding = true" @create="editor = {}" />
       <div class="flex min-w-0 flex-1 flex-col">
-        <PageHeader :title="node?.name ?? 'Models'" :note="node?.host">
-          <Button v-if="node" size="sm" variant="outline" @click="managing = true">Manage node</Button>
+        <PageHeader :title="config?.name ?? node?.name ?? 'Models'" :note="config ? config.engine : node?.host">
+          <template v-if="recipe">
+            <Button size="sm" variant="outline" @click="editor = {initial:recipe}">Edit</Button>
+            <Button size="sm" variant="outline" @click="exportRecipe(recipe)">Export YAML</Button>
+            <Button size="sm" @click="install = {nodeID:'',recipeID}">Install on node</Button>
+          </template>
+          <template v-else-if="node">
+            <Button size="sm" variant="outline" @click="managing = true">Manage node</Button>
+            <Button size="sm" :disabled="disabled" @click="install = {nodeID:node.id,recipeID:''}"><Plus />Install recipe</Button>
+          </template>
           <IconButton label="Settings" @click="openSettings()"><Settings2 /></IconButton>
         </PageHeader>
-        <div v-if="!node" class="m-auto grid justify-items-center gap-3 p-page text-center">
+        <section v-if="recipe && config" class="min-h-0 flex-1 overflow-auto p-page" aria-label="Recipe details">
+          <h2 class="mb-3 text-title font-semibold">Installations</h2>
+          <Installations :nodes="nodes" :recipes="recipes" :recipeID="recipeID" :disabled="busy || !!directory.draining"
+            @select="selectNode" @update="(nodeID,recipeID) => install = {nodeID,recipeID}" />
+          <div class="mt-6 flex items-center justify-between">
+            <h2 class="text-title font-semibold">Settings</h2>
+            <Button variant="outline" size="sm" @click="editor = {initial:{id:'', version:0, settings:{...config,name:config.name + ' copy'}}}">Duplicate</Button>
+          </div>
+          <dl class="mt-3 grid grid-cols-2 gap-4 rounded-lg border p-card">
+            <div><dt class="text-muted-foreground">Model</dt><dd class="break-all font-medium">{{ config.id }}</dd></div>
+            <div><dt class="text-muted-foreground">Hardware</dt><dd>{{ config.count }} × {{ config.hardware || "device" }} · Single node</dd></div>
+            <div><dt class="text-muted-foreground">Context length</dt><dd>{{ config.context || "Default" }}</dd></div>
+            <div><dt class="text-muted-foreground">Memory target</dt><dd>{{ config.memory }}%</dd></div>
+            <div><dt class="text-muted-foreground">Quantization</dt><dd>{{ config.quantization || "Automatic" }}</dd></div>
+            <div><dt class="text-muted-foreground">Version</dt><dd>{{ recipe.version }}</dd></div>
+            <div><dt class="text-muted-foreground">Revision</dt><dd class="break-all font-mono text-small">{{ config.revision }}</dd></div>
+            <div><dt class="text-muted-foreground">Engine image</dt><dd class="break-all font-mono text-small">{{ config.image }}</dd></div>
+            <div v-if="config.source" class="col-span-2"><dt class="text-muted-foreground">Template</dt><dd class="break-all">{{ config.source }}</dd></div>
+          </dl>
+        </section>
+        <div v-else-if="!node" class="m-auto grid justify-items-center gap-3 p-page text-center">
           <Server class="size-8 text-muted-foreground" />
-          <h1 class="text-heading font-semibold">Add a node</h1>
-          <p class="text-muted-foreground">Choose a Linux machine with Docker to download and run models.</p>
-          <Button @click="adding = true">Add node</Button>
+          <h1 class="text-heading font-semibold">Create a recipe or add a node</h1>
+          <p class="text-muted-foreground">Install recipes on a Linux machine with Docker.</p>
+          <Button @click="editor = {}">New recipe</Button>
           <Button variant="ghost" @click="openSettings('connections')">Connections</Button>
         </div>
         <section v-else-if="state" class="@container min-w-0 flex-1 overflow-auto p-page" aria-label="Node details">
@@ -174,8 +184,15 @@ function remove(s: Snapshot) {
           </template>
           <template v-else>
             <Runtime :key="node.id" :state="state" :disabled="!!disabled" @inspect="inspect">
+              <div class="my-4 flex items-center justify-between">
+                <h2 class="text-title font-semibold">Installed recipes</h2>
+                <span class="text-small text-muted-foreground">{{ state.queue }} queued</span>
+              </div>
+              <Installations :nodes="[node]" :recipes="recipes" recipeID="" :disabled="!!disabled"
+                @select="selectRecipe" @update="(nodeID,recipeID) => install = {nodeID,recipeID}" />
+              <details class="mt-6" :open="!!selected || !!state.downloads?.length">
+                <summary class="cursor-pointer text-title font-semibold">Model cache · {{ bytes(state.cacheBytes) }}</summary>
               <div class="my-4 flex flex-wrap items-center gap-2">
-                <h2 class="text-title font-semibold">Models</h2>
                 <SearchInput v-model="query" :label="'Search ' + node.name" class="min-w-40 flex-1" />
                 <Popover v-model:open="maintenance">
                   <PopoverTrigger as-child>
@@ -200,10 +217,15 @@ function remove(s: Snapshot) {
                   <details v-if="u.changes"><summary class="cursor-pointer text-small">Changed files</summary><p class="break-words text-small">{{ u.changes }}</p></details>
                 </template>
               </div>
-              <ModelRows :rows="filtered" :selected="selected" :disabled="!!disabled"
-                @select="r => select(r.id, r.revision?.commit, r.model?.key)" @configure="configure"
-                @run="launch" @cancel="id => run(() => Library.Cancel(id))" />
+              <div v-for="entry in filtered" :key="entry.id" class="flex items-center gap-3 border-b py-3">
+                <button class="min-w-0 flex-1 break-all text-left font-medium hover:underline" @click="select(entry.id,entry.revision?.commit)">
+                  {{ entry.id }} <span class="block text-small text-muted-foreground">{{ entry.revisions.length }} revisions</span>
+                </button>
+                <Transfer v-if="entry.download" :download="entry.download" />
+                <Button v-if="entry.download && !entry.download.problem" variant="outline" size="sm" @click="run(() => Library.Cancel(entry.id))">Cancel</Button>
+              </div>
               <p v-if="!filtered.length" class="text-muted-foreground">{{ query.trim() ? "No matching models." : "No downloaded models." }}</p>
+              </details>
               <template #activity>
                 <details class="border-b">
                   <summary class="cursor-pointer py-3 font-medium">Activity log</summary>
@@ -214,7 +236,7 @@ function remove(s: Snapshot) {
           </template>
         </section>
       </div>
-      <SidePanel v-if="!node?.problem && row" ref="panel" side="right" name="model" other="nodes" :initial="{width: 380, collapsed: false}" element="aside"
+      <SidePanel v-if="!recipe && !node?.problem && row" ref="panel" side="right" name="model" other="nodes" :initial="{width: 380, collapsed: false}" element="aside"
         landmark="Model details" label="details" :icon="Box" :minimum="300" shortcut="i">
         <template #title>Model details</template>
         <template #actions><IconButton label="Close panel" @click="selected = ''"><X /></IconButton></template>
@@ -228,76 +250,20 @@ function remove(s: Snapshot) {
               <Button variant="outline" size="sm" :disabled="disabled" @click="run(() => Library.Cancel(row!.id))">{{ transfer.problem ? "Dismiss" : transfer.repair ? "Cancel repair" : "Cancel download" }}</Button>
               <Button v-if="transfer.problem" size="sm" :disabled="disabled" @click="retry(transfer)">{{ transfer.needsRepair ? "Repair" : "Retry" }}</Button>
             </div>
-            <p v-if="!transfer.problem && !revision?.complete" class="text-small text-muted-foreground">Create a configuration once the download finishes.</p>
+            <p v-if="!transfer.problem && !revision?.complete" class="text-small text-muted-foreground">Create a recipe once the download finishes.</p>
           </div>
           <template v-if="revision">
-            <div v-if="model" class="grid gap-2">
-              <div class="flex items-center gap-2">
-                <span class="flex-1 font-medium" :class="model.status === 'Running' && 'text-success'">{{ model.status === "Unloaded" && revision.complete ? "Ready" : model.status }}</span>
-                <span>{{ model.enabled ? "API enabled" : "API disabled" }}</span>
-              </div>
-              <p v-if="!model.enabled && servingNode" class="text-small text-muted-foreground">The API currently serves this model from {{ servingNode.name }}.</p>
-              <p v-if="model.problem" class="break-words whitespace-pre-wrap text-small text-destructive">{{ model.problem }}</p>
-              <div v-if="model.enabled && selection?.available && state?.endpoint" class="flex items-center gap-2">
-                <div class="min-w-0 flex-1">
-                  <p class="text-small text-muted-foreground">API endpoint</p>
-                  <code class="break-all">{{ state.endpoint }}</code>
-                </div>
-                <CopyButton :text="state.endpoint" label="Copy endpoint" />
-              </div>
-              <p v-if="model.status === 'Running'" class="text-small">
-                {{ model.requests }} active · {{ model.tokens < 0 ? "—" : model.tokens.toFixed(1) }} tokens/s · KV cache {{ percent(model.kv * 100) }}
-                <span class="block">Last request {{ model.latency ? model.latency + " ms" : "—" }}<template v-if="allocation !== undefined"> · {{ bytes(allocation) }} GPU</template></span>
-                <span v-if="model.client" class="block break-words">{{ model.client }}</span>
-              </p>
-              <div class="flex flex-wrap gap-2">
-                <Button v-if="pending(model)" size="sm" variant="outline" @click="Library.Cancel(model!.key)">Cancel</Button>
-                <template v-else>
-                  <Button size="sm" :disabled="locked || (!revision.complete && model.status !== 'Running')" @click="request(model!,model!.status === 'Running' ? 'Unload' : 'Start')">{{ model.status === "Running" ? "Stop" : "Start" }}</Button>
-                  <Button size="sm" variant="outline" :disabled="locked || (!revision.complete && !model.enabled)" @click="enable(model!)">{{ model.enabled ? "Remove from API" : selection ? "Switch API configuration" : "Serve via API" }}</Button>
-                </template>
-              </div>
-            </div>
-            <div class="grid gap-2" :class="model && 'border-t pt-4'">
-              <div class="flex flex-wrap items-center gap-2">
-                <h3 class="flex-1 font-semibold">Configurations</h3>
-                <Button size="sm" :disabled="locked || !revision.complete" @click="editor = { revision, copy: false }">New configuration</Button>
-              </div>
-              <Select v-if="model" :model-value="model.key" aria-label="Configuration" class="w-full" @update:model-value="value => selectedKey = String(value)">
-                <option v-for="m in current" :key="m.key" :value="m.key">{{ m.name }} · {{ m.engine }} · {{ m.status === "Unloaded" && revision.complete ? "Ready" : m.status }}</option>
-              </Select>
-              <details v-if="revision.complete && copies.length" class="text-small">
-                <summary class="cursor-pointer">Copy from another revision</summary>
-                <button v-for="m in copies" :key="m.key" class="block w-full py-2 text-left hover:bg-accent" @click="editor = { revision, initial: m, copy: true }">{{ m.name }} · {{ m.commit.slice(0,8) }}</button>
-              </details>
-              <template v-if="model">
-                <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-small">
-                  <dt>Engine</dt><dd>{{ model.engine }}</dd>
-                  <dt>Image</dt><dd class="break-all">{{ model.image }}</dd>
-                  <dt>Storage</dt><dd>{{ model.imageLocal ? bytes(model.imageBytes) + " image" : "Image missing" }} · {{ bytes(model.generated) }} generated</dd>
-                  <dt>Devices</dt><dd>{{ model.devices.split(",").map(id => state?.devices?.find(d => d.id === id)?.name ?? id).join(", ") }} · {{ percent(model.memory) }} target</dd>
-                  <dt>Context</dt><dd>{{ model.context ? model.context.toLocaleString() : "Automatic" }} · {{ model.quantization || "Automatic" }} quantization</dd>
-                  <dt>Policy</dt><dd>{{ model.policy }}</dd>
-                  <dt>Offline</dt><dd>{{ revision.verified && model.imageLocal && model.tested ? "Launch tested" : "Check weights, image and launch" }}</dd>
-                </dl>
-                <div v-if="!pending(model)" class="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" :disabled="locked || !revision.complete || model.enabled || model.status === 'Running'" @click="editor = { revision, initial: model, copy: false }">Edit configuration</Button>
-                  <Button size="sm" variant="ghost" :disabled="locked || !revision.complete" @click="editor = { revision, initial: model, copy: true }">Duplicate</Button>
-                  <Button size="sm" variant="ghost" :disabled="locked || model.enabled || model.status === 'Running' || !model.generated" @click="request(model!, 'Clear generated files')">Clear generated files</Button>
-                  <Button size="sm" variant="ghost" :disabled="locked || model.enabled || model.status === 'Running'" @click="confirm = { title: 'Delete configuration?', message: model!.name + ' and its generated files', execute: () => Library.Delete(model!.key) }">Delete configuration</Button>
-                </div>
-              </template>
-            </div>
+            <Button v-if="revision.complete" @click="editor = {cached:revision}">Create recipe</Button>
             <div class="grid gap-2 border-t pt-4">
               <h3 class="font-semibold">Revision</h3>
               <Select v-if="row.revisions.length > 1" aria-label="Revision"
-                :model-value="revision.commit" @update:model-value="value => { selectedCommit = String(value); selectedKey = '' }">
+                :model-value="revision.commit" @update:model-value="value => { selectedCommit = String(value);  }">
                   <option v-for="s in row.revisions" :key="s.commit" :value="s.commit">{{ s.commit.slice(0, 12) || "Pending" }} · {{ status(s) }}</option>
                 </Select>
               <code v-else class="break-all text-small">{{ revision.commit || "Pending" }}</code>
               <p class="text-small">{{ status(revision) }} · {{ bytes(revision.bytes) }} · {{ bytes(revision.reclaim) }} reclaimable</p>
               <div v-if="!transfer || transfer.problem" class="flex flex-wrap gap-2">
-                <Button v-if="!transfer && !revision.verified" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Download(revision!.id,revision!.commit || model?.revision || 'main'))">{{ revision.complete ? "Verify" : "Download" }}</Button>
+                <Button v-if="!transfer && !revision.verified" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Download(revision!.id,revision!.commit || 'main'))">{{ revision.complete ? "Verify" : "Download" }}</Button>
                 <Button size="sm" variant="outline" :disabled="disabled" @click="downloading = revision.id">Download revision</Button>
                 <Button v-if="!transfer && (revision.bytes || revision.complete)" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.Repair(revision!.id,revision!.commit))">Repair</Button>
                 <Button v-if="revision.complete" size="sm" variant="outline" :disabled="disabled" @click="run(() => Library.KeepOffline(revision!.id,revision!.commit,!revision!.offline))">{{ revision.offline ? "Allow removal" : "Keep offline" }}</Button>
@@ -310,9 +276,11 @@ function remove(s: Snapshot) {
     </main>
     <TrackingDialog v-if="tracking && node && state" :node="node.id" :updates="state.updates ?? []" :revisions="state.revisions ?? []" @close="tracking = false" />
     <NodeDialog v-if="managing && node" :node="node" :local="!node.host" @close="managing = false" @added="managing = false" @removed="managing = false; nodeID = ''" />
-    <NodeDialog v-if="adding" :local="!!directory?.local" @close="adding = false" @added="id => { nodeID = id; adding = false }" />
+    <NodeDialog v-if="adding" :local="!!directory?.local" @close="adding = false" @added="id => { selectNode(id); adding = false }" />
     <DownloadDialog v-if="downloading !== undefined" :node="node.id" :initial="downloading" @close="downloading = undefined" @started="id => { query = ''; select(id) }" />
-    <ModelEditor v-if="editor" :node="node.id" v-bind="editor" :devices="state?.devices ?? []" @close="editor = undefined" @saved="key => { selectedKey = key; editor = undefined }" />
+    <RecipeDialog v-if="editor" :initial="editor.initial" :cached="editor.cached" @close="editor = undefined" @saved="id => { editor = undefined; selectRecipe(id) }" />
+    <InstallDialog v-if="install" v-bind="install" :nodes="nodes" :recipes="recipes" @close="install = undefined"
+      @installed="id => { install = undefined; selectNode(id) }" />
     <Dialog :open="!!confirm" @update:open="open => !open && (confirm = undefined)">
       <DialogContent v-if="confirm" :aria-describedby="undefined">
         <DialogTitle>{{ confirm.title }}</DialogTitle>

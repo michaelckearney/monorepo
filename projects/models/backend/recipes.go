@@ -17,6 +17,10 @@ import (
 //go:embed cookbook.json
 var cookbookData []byte
 
+type Template struct {
+	ID     string `json:"id"`
+	Engine string `json:"engine"`
+}
 type Recipe struct {
 	Hardware string `json:"hardware"`
 	Source   string `json:"source"`
@@ -105,12 +109,15 @@ func vllmRecipes(ctx context.Context, c Config, device Device) ([]launchRecipe, 
 	}
 	var result []launchRecipe
 	for target := range index.Command.Hardware {
-		if !revision.MatchString(target) || !supports(target, device) {
+		if !revision.MatchString(target) || device.Name != "" && !supports(target, device) {
 			continue
 		}
 		var r launchRecipe
 		if err := fetchRecipe(ctx, c.ID+"/hw/"+target+".json", &r); err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			continue
 		}
 		if r.Nodes != 1 || r.Hardware != target {
 			continue
@@ -119,6 +126,98 @@ func vllmRecipes(ctx context.Context, c Config, device Device) ([]launchRecipe, 
 		r.URL = "https://recipes.vllm.ai/" + c.ID
 		result = append(result, r)
 	}
+	return result, nil
+}
+
+type TemplateList struct {
+	Items   []Template `json:"items"`
+	Problem string     `json:"problem"`
+}
+
+func (c *Control) Templates(ctx context.Context) TemplateList {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var list []Template
+	var index []struct {
+		ID string `json:"hf_id"`
+	}
+	err := fetchRecipe(ctx, "models.json", &index)
+	seen := map[Template]bool{}
+	for _, v := range index {
+		if validID(v.ID) {
+			seen[Template{v.ID, "vLLM"}] = true
+		}
+	}
+	for _, v := range cookbook.Recipes {
+		if validID(v.ID) {
+			seen[Template{v.ID, "SGLang"}] = true
+		}
+	}
+	for t := range seen {
+		list = append(list, t)
+	}
+	slices.SortFunc(list, func(a, b Template) int { return strings.Compare(a.ID+a.Engine, b.ID+b.Engine) })
+	result := TemplateList{Items: list}
+	if err != nil {
+		result.Problem = "vLLM Recipes unavailable. Showing SGLang Cookbook."
+	}
+	return result
+}
+
+func (c *Control) Variants(ctx context.Context, template Template) ([]Recipe, error) {
+	if !validID(template.ID) {
+		return nil, errors.New("Invalid model ID")
+	}
+	cfg := Config{ID: template.ID, Name: template.ID, Revision: "main", Engine: template.Engine}
+	var entries []launchRecipe
+	switch template.Engine {
+	case "vLLM":
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		var err error
+		entries, err = vllmRecipes(ctx, cfg, Device{})
+		if err != nil {
+			return nil, err
+		}
+	case "SGLang":
+		for _, r := range cookbook.Recipes {
+			if r.ID == cfg.ID {
+				entries = append(entries, r)
+			}
+		}
+	default:
+		return nil, errors.New("Unknown engine")
+	}
+	var result []Recipe
+	for _, r := range entries {
+		settings, ok := r.config(cfg, 1024, "")
+		if !ok {
+			continue
+		}
+		settings.Hardware = r.Hardware
+		settings.Count = 1
+		settings, err := c.ParseOptions(settings)
+		if err != nil {
+			continue
+		}
+		settings.Count = max(1, settings.Tensor) * max(1, settings.Pipeline)
+		if settings.Count > 1024 {
+			continue
+		}
+		if settings.Image == "" {
+			if settings.Engine == "vLLM" {
+				settings.Image = "vllm/vllm-openai:v0.28.0"
+			} else {
+				settings.Image = "lmsysorg/sglang:v1.0.1"
+			}
+		}
+		label := strings.TrimSpace(r.Variant + " " + r.Strategy)
+		if label == "" {
+			label = settings.Arguments
+		}
+		result = append(result, Recipe{r.Hardware, r.URL, label, settings})
+	}
+	slices.SortFunc(result, func(a, b Recipe) int { return strings.Compare(a.Hardware+a.Label, b.Hardware+b.Label) })
 	return result, nil
 }
 
