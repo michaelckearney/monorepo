@@ -17,22 +17,32 @@ import (
 )
 
 type Config struct {
-	Key          string `json:"key"`
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Revision     string `json:"revision"`
-	Engine       string `json:"engine"`
-	Image        string `json:"image"`
-	Quantization string `json:"quantization"`
-	Context      int    `json:"context"`
-	Memory       int    `json:"memory"`
-	Policy       string `json:"policy"`
-	Devices      string `json:"devices"`
-	Arguments    string `json:"arguments"`
-	Environment  string `json:"environment"`
-	HostIPC      bool   `json:"hostIPC"`
-	Unconfined   bool   `json:"unconfined"`
-	Source       string `json:"source"`
+	Alias        string `json:"alias" yaml:"-"`
+	RecipeID     string `json:"recipeID" yaml:"-"`
+	Version      int    `json:"version" yaml:"-"`
+	Hardware     string `json:"hardware" yaml:"hardware,omitempty"`
+	Count        int    `json:"count" yaml:"count"`
+	Tensor       int    `json:"tensor" yaml:"tensorParallel,omitempty"`
+	Pipeline     int    `json:"pipeline" yaml:"pipelineParallel,omitempty"`
+	MaxSequences int    `json:"maxSequences" yaml:"maxSequences,omitempty"`
+	MaxRequests  int    `json:"maxRequests" yaml:"maxRequests,omitempty"`
+	DType        string `json:"dtype" yaml:"dtype,omitempty"`
+	Key          string `json:"key" yaml:"-"`
+	ID           string `json:"id" yaml:"id,omitempty"`
+	Name         string `json:"name" yaml:"name,omitempty"`
+	Revision     string `json:"revision" yaml:"revision,omitempty"`
+	Engine       string `json:"engine" yaml:"engine,omitempty"`
+	Image        string `json:"image" yaml:"image,omitempty"`
+	Quantization string `json:"quantization" yaml:"quantization,omitempty"`
+	Context      int    `json:"context" yaml:"context,omitempty"`
+	Memory       int    `json:"memory" yaml:"memory,omitempty"`
+	Policy       string `json:"policy" yaml:"-"`
+	Devices      string `json:"devices" yaml:"-"`
+	Arguments    string `json:"arguments" yaml:"arguments,omitempty"`
+	Environment  string `json:"environment" yaml:"environment,omitempty"`
+	HostIPC      bool   `json:"hostIPC" yaml:"hostIPC,omitempty"`
+	Unconfined   bool   `json:"unconfined" yaml:"unconfined,omitempty"`
+	Source       string `json:"source" yaml:"source,omitempty"`
 }
 
 type Model struct {
@@ -54,6 +64,8 @@ type Model struct {
 }
 
 type Download struct {
+	RecipeID    string `json:"recipeID"`
+	Image       bool   `json:"image"`
 	ID          string `json:"id"`
 	Revision    string `json:"revision"`
 	Progress    int64  `json:"progress"`
@@ -140,6 +152,7 @@ func newManager(db *sql.DB) *Library {
 		if err := json.Unmarshal([]byte(settings), &v.Config); err != nil {
 			panic(err)
 		}
+		v.Policy = "On demand"
 		if v.Commit != "" {
 			v.Revision = v.Commit
 		}
@@ -173,7 +186,16 @@ func (m *Library) Snapshot(ctx context.Context) (State, error) {
 	defer m.mu.Unlock()
 	s := State{Endpoint: m.endpoint, Cache: m.cache, CacheBytes: m.cacheBytes, Problem: m.problem, Draining: m.draining, Queue: len(m.queue), Revisions: append([]Snapshot{}, m.snapshots...), Updates: append([]Update{}, m.updates...), Devices: append([]Device{}, m.devices...), History: append([]Usage{}, m.history...), Workloads: append([]Workload{}, m.workloads...)}
 	for _, v := range m.models {
-		s.Models = append(s.Models, *v)
+		item := *v
+		if item.Status == "Unloaded" {
+			for _, q := range m.queue {
+				if q.id == v.Key {
+					item.Status = "Queued"
+					break
+				}
+			}
+		}
+		s.Models = append(s.Models, item)
 	}
 	for _, d := range m.downloads {
 		s.Downloads = append(s.Downloads, *d)
@@ -220,8 +242,8 @@ func (c Config) validate() error {
 	if c.Context < 0 || c.Context > 10000000 || c.Memory < 1 || c.Memory > 100 {
 		return errors.New("Check context length and memory percentage")
 	}
-	if c.Policy != "On demand" && c.Policy != "Keep loaded" && c.Policy != "Shared" {
-		return errors.New("Choose a serving policy")
+	if c.Count < 0 || c.Count > 1024 || c.Tensor < 0 || c.Pipeline < 0 || c.MaxSequences < 0 || c.MaxRequests < 0 || c.Tensor > 1024 || c.Pipeline > 1024 || c.Tensor > 0 && c.Pipeline > 0 && c.Tensor*c.Pipeline > c.Count || max(c.Tensor, c.Pipeline) > c.Count || c.Engine == "SGLang" && c.MaxSequences != 0 || c.Engine == "vLLM" && c.MaxRequests != 0 || c.DType != "" && !revision.MatchString(c.DType) {
+		return errors.New("Check device count, parallelism and engine limits")
 	}
 	if c.Quantization != "" && !revision.MatchString(c.Quantization) {
 		return errors.New("Invalid quantization")
@@ -240,12 +262,17 @@ func (m *Library) store(v *Model) error {
 	if v.Key == "" {
 		v.Key = v.ID
 	}
+	for _, other := range m.models {
+		if other.Key != v.Key && other.ID == v.ID && other.Commit == v.Commit && other.Name == v.Name && v.RecipeID == "" {
+			return errors.New("Configuration name already used")
+		}
+	}
 	data, err := json.Marshal(v.Config)
 	if err != nil {
 		return err
 	}
 	_, err = m.db.Exec(`INSERT INTO configurations(key,model,revision,name,settings,enabled,tested)
- VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET revision=excluded.revision,name=excluded.name,settings=excluded.settings,enabled=excluded.enabled,tested=excluded.tested`,
+ VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET model=excluded.model,revision=excluded.revision,name=excluded.name,settings=excluded.settings,enabled=excluded.enabled,tested=excluded.tested`,
 		v.Key, v.ID, v.Commit, v.Name, string(data), v.Enabled, v.Tested)
 	if err == nil {
 		m.models[v.Key] = v
@@ -292,7 +319,7 @@ func (m *Library) Save(ctx context.Context, c Config) (string, error) {
 		v.Key = fmt.Sprintf("%x", time.Now().UnixNano())
 	} else {
 		old := m.models[c.Key]
-		if old == nil || old.ID != c.ID || old.Commit != c.Revision {
+		if old == nil || old.RecipeID != c.RecipeID || c.RecipeID == "" && (old.ID != c.ID || old.Commit != c.Revision) {
 			return "", errors.New("Unknown configuration")
 		}
 		if err := m.free(c.Key); err != nil {
@@ -323,15 +350,22 @@ func (m *Library) free(id string) error {
 	return nil
 }
 
+func (v *Model) apiName() string {
+	if v.Alias != "" {
+		return v.Alias
+	}
+	return v.ID
+}
 func (m *Library) route(id string) *Model {
 	for _, v := range m.models {
-		if v.ID == id && v.Enabled {
+		if v.apiName() == id && v.Enabled {
 			return v
 		}
 	}
 	return nil
 }
-func (m *Library) Enable(key string, enabled bool) error {
+func (m *Library) Enable(key string, enabled bool) error { return m.publish(key, enabled, "") }
+func (m *Library) publish(key string, enabled bool, alias string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	v := m.models[key]
@@ -344,43 +378,47 @@ func (m *Library) Enable(key string, enabled bool) error {
 	if enabled && !m.cached(v.ID, v.Commit) {
 		return errors.New("Download or verify the revision first")
 	}
-	if enabled && v.Policy == "Keep loaded" {
-		for _, other := range m.models {
-			if other.ID != v.ID && other.Enabled && other.Policy == "Keep loaded" && overlaps(other.Devices, v.Devices) {
-				return fmt.Errorf("Disable %s before pinning another model on these devices", other.ID)
-			}
-		}
+	if alias == "" {
+		alias = v.apiName()
 	}
-	// Switching the route is atomic. In-flight streams retain their original
-	// lease, and the next request resolves the newly selected configuration.
+	if !validAlias(alias) {
+		return errors.New("Enter a valid API name")
+	}
+	// Each installation has one name. Changing the selection leaves active leases intact.
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if enabled {
-		if _, err = tx.Exec("UPDATE configurations SET enabled=0 WHERE model=?", v.ID); err != nil {
+	previous := m.route(alias)
+	if enabled && previous != nil && previous != v {
+		if _, err = tx.Exec("UPDATE configurations SET enabled=0 WHERE key=?", previous.Key); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.Exec("UPDATE configurations SET enabled=? WHERE key=?", enabled, key); err != nil {
+	config := v.Config
+	if enabled {
+		config.Alias = alias
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE configurations SET enabled=?,settings=? WHERE key=?", enabled, string(data), key); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if enabled && previous != nil {
+		previous.Enabled = false
+	}
+	v.Config = config
+	v.Enabled = enabled
 	if enabled {
-		if previous := m.route(v.ID); previous != nil {
-			previous.Enabled = false
-		}
-		v.Enabled = true
-		m.record(v.ID, "Enabled "+v.Name)
-		if v.Policy == "Keep loaded" && m.running[key] == "" {
-			return m.startJob(key, "Start")
-		}
+		m.record(v.ID, "Published "+alias)
 	} else {
-		v.Enabled = false
-		m.record(v.ID, "Disabled "+v.Name)
+		m.record(v.ID, "Withdrew "+alias)
 	}
 	return nil
 }
@@ -457,7 +495,7 @@ func (m *Library) job(key, action string, run func(context.Context) error) {
 				v.Problem = err.Error()
 			}
 		}
-		if d := m.downloads[id]; d != nil && action == "Download" {
+		if d := m.downloads[id]; d != nil && (action == "Download" || action == "Install") {
 			if err != nil {
 				d.Problem = err.Error()
 				d.NeedsRepair = errors.Is(err, cachedCorrupt)
