@@ -7,11 +7,9 @@ export function library(id: string | (() => string)) {
   return {
     Search: async (value: string) => (await act("search", { value })).search,
     References: async (id: string) => (await act("references", { id })).references,
-    Recommend: async (config: Config) => (await act("recommend", { config })).recipes,
     Preview: async (config: Config) => (await act("preview", { config })).text,
-    Save: async (config: Config) => (await act("save", { config })).text,
     Run: (key: string, value: string) => change("run", { key, value }),
-    Enable: (key: string, enabled: boolean) => change("enable", { key, enabled }),
+    Enable: (key: string, enabled: boolean, value: string) => change("enable", { key, enabled, value }),
     Delete: (key: string) => change("delete", { key }),
     Download: (id: string, revision: string) => change("download", { id, revision }),
     Repair: (id: string, revision: string) => change("repair", { id, revision }),

@@ -171,7 +171,7 @@ func TestStreamBlocksSwitch(t *testing.T) {
 	}
 }
 
-func TestCatalogueAndSharedCapacity(t *testing.T) {
+func TestCatalogueAndExclusiveScheduling(t *testing.T) {
 	m, e := library(t)
 	for _, v := range m.models {
 		v.Policy = "Shared"
@@ -197,12 +197,12 @@ func TestCatalogueAndSharedCapacity(t *testing.T) {
 		}
 		release()
 	}
-	if len(m.running) != 2 || e.stops.Load() != 0 {
-		t.Fatal("shared capacity should keep both models loaded")
+	if len(m.running) != 1 || m.running["test/B"] == "" || e.stops.Load() != 1 {
+		t.Fatal("only the last requested recipe should be loaded")
 	}
 	restored := newManager(m.db)
 	defer restored.ServiceShutdown()
-	if !restored.models["test/B"].Enabled || restored.models["test/B"].Policy != "Shared" {
+	if !restored.models["test/B"].Enabled || restored.models["test/B"].Policy != "On demand" {
 		t.Fatal("settings did not survive restart")
 	}
 }
