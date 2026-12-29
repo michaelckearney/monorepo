@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
-import { Play, Square, X } from "lucide-vue-next";
+import { Play, Square } from "lucide-vue-next";
 import { Harness } from "@backend";
 import { useLive } from "@desktop";
 import { feature, hasFeature } from "@desktop";
 import type { Item, Project, Task } from "@/types";
 import Select from "@ui/components/Select.vue";
-import IconButton from "@ui/components/IconButton.vue";
 import IssueTab from "@/components/IssueTab.vue";
 import PrTab from "@/components/PrTab.vue";
 import { Button } from "@ui/components/button";
@@ -15,7 +14,6 @@ import SessionRecord from "@/components/SessionRecord.vue";
 import { historyDays } from "@/history";
 
 const props = defineProps<{ task: Task; projects: Project[] }>();
-defineEmits<{ close: [] }>();
 
 // The tab you last picked, kept as you move between items. Anything but a
 // work item has only its history. Logs is there only while this item has a
@@ -132,17 +130,16 @@ const history = computed(() => historyDays(props.task.hist ?? []));
 </script>
 
 <template>
-  <div class="dbox">
-    <div class="dh">
-      <h2>{{ isItem ? `#${task.num} ${task.title}` : task.title }}</h2>
-      <IconButton label="Close" @click="$emit('close')"><X :size="15" /></IconButton>
-    </div>
+  <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
+    <h2 class="break-words text-title font-semibold tracking-tight">{{ task.title }}</h2>
     <div class="dmeta">
       <span v-if="isItem" class="chip">{{ task.origin === "you" ? "from your ask" : "from discovery" }}</span>
       <span class="chip">{{ task.band }}</span>
       <span v-if="task.agent" class="chip">on {{ task.agent }}</span>
     </div>
-    <div :class="['dnow', { failed: task.failed }]">Now: {{ task.now }}</div>
+    <div class="dnow" :class="{ failed: task.failed, attention: task.needsYou }">
+      <span v-if="task.needsYou" class="mr-1.5 inline-block size-1.5 rounded-full bg-warning" aria-hidden="true" />{{ task.now }}
+    </div>
 
     <template v-if="isItem && task.band !== 'done' && task.branch && runnable.length">
       <p v-if="!canRun" class="quiet">Open this in the Harness desktop app, at its latest version, to run the branch here.</p>
@@ -195,7 +192,7 @@ const history = computed(() => historyDays(props.task.hist ?? []));
         <PrTab v-else :pr="pr" />
       </template>
 
-      <div v-else-if="shown === 'history'" class="hist">
+      <div v-else-if="shown === 'history'" :key="task.id" class="hist">
         <p v-if="!history.days.length" class="quiet">Nothing has happened yet.</p>
         <section v-for="day in history.days" :key="day.key" class="day">
           <h3 class="dayh">{{ day.label }}</h3>
@@ -213,27 +210,6 @@ const history = computed(() => historyDays(props.task.hist ?? []));
 </template>
 
 <style scoped>
-.dbox {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-}
-.dh {
-  display: flex;
-  align-items: flex-start;
-  gap: calc(var(--spacing) * 2);
-}
-.dh h2 {
-  margin: 0;
-  font-size: var(--text-title);
-  font-weight: 650;
-  flex: 1;
-}
 .dmeta {
   display: flex;
   flex-wrap: wrap;
@@ -245,12 +221,16 @@ const history = computed(() => historyDays(props.task.hist ?? []));
   color: var(--muted-foreground);
   margin: calc(var(--spacing) * 1) 0 calc(var(--spacing) * 3);
 }
+.dnow.attention {
+  color: var(--sidebar-foreground);
+}
 .dnow.failed {
   color: var(--destructive);
 }
 .runbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: calc(var(--spacing) * 2);
   margin: calc(var(--spacing) * 1) 0 calc(var(--spacing) * 2);
 }
@@ -275,6 +255,7 @@ const history = computed(() => historyDays(props.task.hist ?? []));
 .rout {
   margin: 0 0 calc(var(--spacing) * 3);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: var(--secondary);
   border-radius: 8px;
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
@@ -297,6 +278,7 @@ const history = computed(() => historyDays(props.task.hist ?? []));
 .tabs {
   display: flex;
   gap: calc(var(--spacing) * 1);
+  overflow-x: auto;
   border-bottom: 1px solid var(--border);
 }
 .tabs button {
@@ -320,6 +302,7 @@ const history = computed(() => historyDays(props.task.hist ?? []));
   min-height: 0;
   overflow: auto;
   padding-top: calc(var(--spacing) * 3);
+  overflow-wrap: anywhere;
 }
 .quiet {
   color: var(--muted-foreground);

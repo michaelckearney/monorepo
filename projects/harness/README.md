@@ -67,9 +67,12 @@ can't be reached switch between them, and the window's title names the
 server shown; switching to a server stops the harness on this computer, and keeps
 its data.
 
-The app has four pages:
+The sidebar links to the app's four pages. Drag a panel's inner edge to
+resize it or collapse it to icons. The app remembers the widths. Use
+⌘B (Ctrl+B) for the sidebar and ⌘I (Ctrl+I) for the selected task's details.
 
-- **Home**: what the bots are doing and what needs you. Its item panel has
+- **Home**: recent activity and provider capacity in the sidebar, with tasks
+  grouped by state. Pick a task to see its details on the right. An item has
   the item's Issue and PR, in summary, with links to the full pages; the
   Prompt the implementer would get on the item's next turn, with repo.yaml
   from main or any branch you name; and the History, a conversation for

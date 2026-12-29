@@ -12,7 +12,7 @@ import (
 func TestItemHistory(t *testing.T) {
 	page := e2e.Open(t)
 	e2e.Do(t, page.SetViewportSize(1280, 1000))
-	row := page.Locator(".row.done", playwright.PageLocatorOptions{HasText: "Check the default greeting"})
+	row := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Check the default greeting"})
 	e2e.Do(t, row.Click())
 	tab := page.GetByRole("tab", playwright.PageGetByRoleOptions{Name: "History"})
 	e2e.Expect(t, tab).ToBeVisible()

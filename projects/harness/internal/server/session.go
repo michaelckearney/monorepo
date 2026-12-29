@@ -680,7 +680,7 @@ func (s *Server) State() api.State {
 		case (it.Done || it.EvidenceFor != "") && it.CI == "pending":
 			row.Band, row.Now = "waiting", "on CI: checks running"
 		case it.Done:
-			row.Band, row.Now = "waiting", "on you: review requested"
+			row.Band, row.NeedsYou, row.Now = "waiting", true, "on you: review requested"
 		default:
 			row.Band, row.Now = "waiting", "on the implementer: not marked done yet"
 		}
