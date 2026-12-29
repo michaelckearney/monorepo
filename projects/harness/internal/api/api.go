@@ -95,6 +95,8 @@ type Task struct {
 	Projects []string `json:"projects,omitempty"`
 	Now      string   `json:"now"`
 	Agent    string   `json:"agent,omitempty"`
+	// NeedsYou marks an item waiting for the owner's review.
+	NeedsYou bool `json:"needsYou,omitempty"`
 	// Failed is set when the item's last session failed and will not be
 	// tried again until something wakes it.
 	Failed bool   `json:"failed,omitempty"`
