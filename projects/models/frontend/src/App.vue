@@ -194,7 +194,8 @@ function remove(s: Snapshot) {
               <strong class="flex-1 break-all">{{ d.id }} · {{ d.revision.slice(0, 12) }}</strong>
               <span v-if="!d.problem">{{ d.total ? bytes(d.progress) + " / " + bytes(d.total) : "Resolving…" }}</span>
               <Button variant="outline" size="sm" @click="Library.Cancel(d.id)">{{ d.problem ? "Dismiss" : "Cancel download" }}</Button>
-              <Button v-if="d.problem" size="sm" @click="run(() => d.repair ? Library.Repair(d.id,d.revision) : Library.Download(d.id,d.revision))">Retry</Button>
+              <Button v-if="d.needsRepair" size="sm" @click="run(() => Library.Repair(d.id,d.revision))">Repair</Button>
+              <Button v-else-if="d.problem" size="sm" @click="run(() => d.repair ? Library.Repair(d.id,d.revision) : Library.Download(d.id,d.revision))">Retry</Button>
             </div>
             <progress v-if="!d.problem && d.total" class="w-full" :value="d.progress" :max="d.total" :aria-label="d.id" />
             <p v-if="d.problem" role="alert" class="break-words text-destructive">{{ d.problem }}</p>
