@@ -2,6 +2,7 @@ package backend
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,29 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestGitBlobDownload(t *testing.T) {
+	// git hash-object --stdin for the seven bytes "weights", without a newline.
+	const blob = "3ab313fff6f41bb35969cd359e9ddfb8033b3ac2"
+	commit := strings.Repeat("a", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			fmt.Fprintf(w, `{"sha":"%s","siblings":[{"rfilename":".gitattributes","size":7,"blobId":"%s"}]}`, commit, blob)
+			return
+		}
+		fmt.Fprint(w, "weights")
+	}))
+	defer server.Close()
+	h := hub{base: server.URL, cache: t.TempDir()}
+	c := Config{ID: "example/model", Revision: commit}
+	if _, _, err := h.download(t.Context(), c, func(int64, int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(h.repo(c.ID), "snapshots", commit, ".gitattributes"))
+	if err != nil || string(data) != "weights" {
+		t.Fatalf("cached file: %q, %v", data, err)
+	}
+}
 
 func TestRevisionCache(t *testing.T) {
 	commit := strings.Repeat("a", 40)
@@ -54,8 +78,8 @@ func TestRevisionCache(t *testing.T) {
 	if err := os.WriteFile(blob, []byte("damaged"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.download(t.Context(), c, func(int64, int64) {}); err == nil {
-		t.Fatal("accepted a corrupt cache entry")
+	if _, _, err := h.download(t.Context(), c, func(int64, int64) {}); !errors.Is(err, cachedCorrupt) {
+		t.Fatalf("expected a repairable cache entry, got %v", err)
 	}
 	if _, _, err := h.transfer(t.Context(), c, func(int64, int64) {}, true); err != nil {
 		t.Fatal(err)
