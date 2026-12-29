@@ -80,6 +80,16 @@ func TestNodeRouting(t *testing.T) {
 		t.Fatal("expected warning about unreachable previous node")
 	}
 	request("key", 200, "local")
+	if err := c.Withdraw(t.Context(), c.routes["test/A"]); err != nil {
+		t.Fatal(err)
+	}
+	request("key", 404, "disabled")
+	if err := c.RemoveNode(t.Context(), "remote", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.get("remote"); err == nil {
+		t.Fatal("Offline node remains registered")
+	}
 }
 func TestNodeAuthentication(t *testing.T) {
 	m, _ := library(t)

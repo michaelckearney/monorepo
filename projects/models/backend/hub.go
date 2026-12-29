@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -85,15 +86,23 @@ func (m *Library) Search(ctx context.Context, query string) ([]result, error) {
 }
 
 func (h *hub) get(ctx context.Context, path string) (io.ReadCloser, error) {
+	body, _, err := h.open(ctx, path, 0)
+	return body, err
+}
+
+func (h *hub) open(ctx context.Context, path string, offset int64) (io.ReadCloser, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", h.base+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
 	token, err := os.ReadFile(h.token)
 	if err == nil && len(token) > 0 {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	} else if err != nil && !os.IsNotExist(err) {
-		return nil, err
+		return nil, false, err
 	}
 	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if len(via) > 10 || next.URL.Scheme != "https" {
@@ -106,13 +115,16 @@ func (h *hub) get(ctx context.Context, path string) (io.ReadCloser, error) {
 	}}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if resp.StatusCode != 200 {
-		resp.Body.Close()
-		return nil, fmt.Errorf("Hugging Face returned %s", resp.Status)
+	if resp.StatusCode == 200 {
+		return resp.Body, false, nil
 	}
-	return resp.Body, nil
+	if offset > 0 && resp.StatusCode == 206 && strings.HasPrefix(resp.Header.Get("Content-Range"), "bytes "+strconv.FormatInt(offset, 10)+"-") {
+		return resp.Body, true, nil
+	}
+	resp.Body.Close()
+	return nil, false, fmt.Errorf("Hugging Face returned %s", resp.Status)
 }
 
 func (h *hub) json(ctx context.Context, path string, out any) error {
@@ -129,6 +141,9 @@ func (h *hub) repo(id string) string {
 }
 
 func (h *hub) download(ctx context.Context, c Config, progress func(int64, int64)) (string, int64, error) {
+	return h.transfer(ctx, c, progress, false)
+}
+func (h *hub) transfer(ctx context.Context, c Config, progress func(int64, int64), repair bool) (string, int64, error) {
 	metadata, err := h.metadata(ctx, c.ID, c.Revision)
 	if err != nil {
 		return "", 0, err
@@ -158,7 +173,10 @@ func (h *hub) download(ctx context.Context, c Config, progress func(int64, int64
 		if err := os.MkdirAll(filepath.Dir(blob), 0755); err != nil {
 			return "", 0, err
 		}
-		if err := h.fetch(ctx, c.ID, metadata.Commit, f, blob, func(n int64) { progress(done+n, total) }); err != nil {
+		if err := h.fetch(ctx, c.ID, metadata.Commit, f, blob, func(n int64) { progress(done+n, total) }, repair); err != nil {
+			if errors.Is(err, corrupt) {
+				os.Remove(h.manifestPath(c.ID, metadata.Commit))
+			}
 			return "", 0, err
 		}
 		link := filepath.Join(snapshot, f.Name)
@@ -191,57 +209,111 @@ func (h *hub) download(ctx context.Context, c Config, progress func(int64, int64
 	return metadata.Commit, total, nil
 }
 
-func (h *hub) fetch(ctx context.Context, id, commit string, f file, blob string, progress func(int64)) error {
-	var sum hash.Hash = sha256.New()
-	if f.LFS == nil {
-		sum = sha1.New()
-		fmt.Fprintf(sum, "blob %d\x00", f.Size)
+var corrupt = errors.New("Checksum mismatch. Use Repair to replace corrupt files.")
+
+func (h *hub) fetch(ctx context.Context, id, commit string, f file, blob string, progress func(int64), repair bool) error {
+	checksum := func() hash.Hash {
+		if f.LFS != nil {
+			return sha256.New()
+		}
+		sum := sha1.New()
+		fmt.Fprintf(sum, "blob %d\\x00", f.Size)
+		return sum
 	}
-	source, err := os.Open(blob)
-	var tmp *os.File
-	if os.IsNotExist(err) {
+	existing, err := os.Open(blob)
+	if err == nil {
+		sum := checksum()
+		n, err := copyBytes(ctx, sum, existing, 0, f.Size, progress)
+		existing.Close()
+		if err != nil && !errors.Is(err, corrupt) {
+			return err
+		}
+		if err == nil && n == f.Size && hex.EncodeToString(sum.Sum(nil)) == filepath.Base(blob) {
+			return nil
+		}
+		if !repair {
+			return corrupt
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// Keep interrupted bytes outside the published snapshot. The content
+	// hash identifies the same file even if the requested branch moves.
+	part := blob + ".partial"
+	if info, err := os.Lstat(part); err == nil && !info.Mode().IsRegular() {
+		return errors.New("Unexpected partial file")
+	}
+	tmp, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer tmp.Close()
+	sum := checksum()
+	n, err := copyBytes(ctx, sum, tmp, 0, f.Size, progress)
+	if err != nil && !errors.Is(err, corrupt) {
+		return err
+	}
+	if err != nil || n == f.Size && hex.EncodeToString(sum.Sum(nil)) != filepath.Base(blob) {
+		if err := tmp.Truncate(0); err != nil {
+			return err
+		}
+		if _, err := tmp.Seek(0, 0); err != nil {
+			return err
+		}
+		n = 0
+		sum = checksum()
+	}
+	if n < f.Size {
 		path := id + "/resolve/" + commit + "/" + strings.ReplaceAll(url.PathEscape(f.Name), "%2F", "/")
-		body, err := h.get(ctx, "/"+path)
+		body, resumed, err := h.open(ctx, "/"+path, n)
 		if err != nil {
 			return err
 		}
 		defer body.Close()
-		tmp, err = os.CreateTemp(filepath.Dir(blob), ".download-")
+		if !resumed && n > 0 {
+			if err := tmp.Truncate(0); err != nil {
+				return err
+			}
+			if _, err := tmp.Seek(0, 0); err != nil {
+				return err
+			}
+			n = 0
+			sum = checksum()
+		}
+		n, err = copyBytes(ctx, io.MultiWriter(tmp, sum), body, n, f.Size, progress)
 		if err != nil {
 			return err
 		}
-		defer os.Remove(tmp.Name())
-		defer tmp.Close()
-
-		return copyVerified(ctx, body, tmp, sum, blob, f.Size, progress)
 	}
-	if err != nil {
+	if n < f.Size {
+		return io.ErrUnexpectedEOF
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != filepath.Base(blob) {
+		tmp.Close()
+		os.Remove(part)
+		return corrupt
+	}
+	if err := tmp.Close(); err != nil {
 		return err
 	}
-	defer source.Close()
-	return copyVerified(ctx, source, nil, sum, blob, f.Size, progress)
+	return os.Rename(part, blob)
 }
 
-func copyVerified(ctx context.Context, source io.Reader, tmp *os.File, sum hash.Hash, blob string, size int64, progress func(int64)) error {
-	var writer io.Writer = sum
-	if tmp != nil {
-		writer = io.MultiWriter(tmp, sum)
-	}
+func copyBytes(ctx context.Context, w io.Writer, source io.Reader, n, size int64, progress func(int64)) (int64, error) {
 	buf := make([]byte, 1<<20)
-	var n int64
 	last := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return n, err
 		}
 		count, err := source.Read(buf)
 		if count > 0 {
 			n += int64(count)
 			if n > size {
-				return errors.New("File exceeds expected size")
+				return n, corrupt
 			}
-			if _, err := writer.Write(buf[:count]); err != nil {
-				return err
+			if _, err := w.Write(buf[:count]); err != nil {
+				return n, err
 			}
 			if time.Since(last) > 500*time.Millisecond {
 				progress(n)
@@ -249,22 +321,12 @@ func copyVerified(ctx context.Context, source io.Reader, tmp *os.File, sum hash.
 			}
 		}
 		if err == io.EOF {
-			break
+			return n, nil
 		}
 		if err != nil {
-			return err
+			return n, err
 		}
 	}
-	if n != size || hex.EncodeToString(sum.Sum(nil)) != filepath.Base(blob) {
-		return fmt.Errorf("Checksum mismatch for %s", filepath.Base(blob))
-	}
-	if tmp != nil {
-		if err := tmp.Close(); err != nil {
-			return err
-		}
-		return os.Rename(tmp.Name(), blob)
-	}
-	return nil
 }
 
 // A blob may belong to several revisions. Only remove links in the chosen

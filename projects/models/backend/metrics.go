@@ -375,7 +375,10 @@ func (m *Library) monitor() {
 	for {
 		ctx, cancel := context.WithTimeout(m.ctx, 4*time.Second)
 		devices := detect(ctx)
-		now := hostUsage(ctx, m.cache, devices, &last)
+		m.mu.Lock()
+		cache := m.cache
+		m.mu.Unlock()
+		now := hostUsage(ctx, cache, devices, &last)
 		m.mu.Lock()
 		keys := map[string]string{}
 		running := map[string]string{}
