@@ -99,9 +99,9 @@ func (h *hub) open(ctx context.Context, path string, offset int64) (io.ReadClose
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
 	token, err := os.ReadFile(h.token)
-	if err == nil && len(token) > 0 {
+	if h.token != "" && err == nil && len(token) > 0 {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	} else if err != nil && !os.IsNotExist(err) {
+	} else if h.token != "" && err != nil && !os.IsNotExist(err) {
 		return nil, false, err
 	}
 	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {

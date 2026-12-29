@@ -234,7 +234,7 @@ func (n *node) available(route Route) bool {
 		n.local.mu.Lock()
 		defer n.local.mu.Unlock()
 		v := n.local.models[route.Key]
-		return v != nil && v.Enabled && n.local.cached(v.ID, v.Commit)
+		return v != nil && v.Enabled && v.apiName() == route.ID && n.local.cached(v.ID, v.Commit)
 	}
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -242,7 +242,7 @@ func (n *node) available(route Route) bool {
 		return false
 	}
 	for _, v := range n.state.Models {
-		if v.Key == route.Key && v.Enabled {
+		if v.Key == route.Key && v.Enabled && v.apiName() == route.ID {
 			for _, s := range n.state.Revisions {
 				if s.ID == v.ID && s.Commit == v.Commit {
 					return s.Complete

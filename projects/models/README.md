@@ -1,9 +1,9 @@
 # Models
 
 The Models server serves the desktop UI and provides one OpenAI-compatible
-API for all its nodes. Nodes own their Hugging Face cache, configurations
-and vLLM or SGLang containers. The server owns the node list and the
-choice of which configuration serves each model ID.
+API for all its nodes. The server owns recipes, nodes and API names. Nodes
+own their Hugging Face caches, installed recipe versions and vLLM or SGLang
+containers.
 
 ## Connections
 
@@ -35,7 +35,7 @@ the node on reconnect. A disconnected node cannot serve requests.
 
 **Manage node** edits the registration and tests the new connection.
 A blank token keeps the existing value. Cache changes require an idle
-node with no published configurations. **Move** renames the entire directory
+node with no published installations. **Move** renames the entire directory
 on the same filesystem to a new path. Switching paths preserves the old
 cache and checks for missing revisions. Use a dedicated, writable cache.
 
@@ -65,7 +65,7 @@ network access. Network mode listens on all IPv4 interfaces and requires
 a bearer key. Use a trusted network or an encrypted tunnel. Management
 uses its own token.
 
-## Models on a node
+## Model cache
 
 1. **Download model** searches Hugging Face or accepts a repository ID.
    Browse branches, tags and recent commits, or enter a revision.
@@ -78,25 +78,41 @@ uses its own token.
    downloads missing files and checks the full contents with the Hub.
    Scans run every minute. A branch download also follows that branch.
    The server checks for changes every six hours and on demand.
-3. **Download update** adds a revision alongside the old one. Review
-   changed files, copy settings from another revision, and choose
-   **Serve via API** to select a configuration across nodes. Re-enable the earlier configuration
-   to roll back. Model IDs stay stable on the gateway.
+3. **Download update** adds a revision alongside the old one. Review the
+   changed files, then edit a recipe to use the new commit. Update each
+   installation separately.
 4. **Keep offline** protects a snapshot against deletion in Models.
    For offline use, verify the snapshot, save the image and test the
    launch while connected. External tools can still remove local files.
    **Delete revision** removes its snapshot and unshared blobs. Saved
-   configurations can be reused after downloading that commit again.
+   installations can be reused after downloading that commit again.
 
-## Configurations
+## Recipes
 
-Create multiple named configurations for a downloaded revision. Select
-the engine and devices, then review the context length, memory target,
-quantization and serving policy. Context 0 uses the engine default.
-Advanced flags take one `--flag` or `--flag=value` per line. The editor
-shows the launch command before saving. Saving resolves image tags to
-registry digests and pulls missing images. Use a different tag or digest
-to change builds.
+**New recipe** opens a search across vLLM Recipes and the bundled SGLang
+Cookbook, a blank editor or a YAML import. Choose a hardware variant to
+prefill the editor. Review the model, image and flags before saving.
+Saving resolves a Hugging Face branch or tag to a commit and a Docker
+Hub tag to a digest. For other registries supply a digest or use Docker
+Buildx on the server. Gated models may require a commit from the node's
+revision browser. No node is required to save a recipe.
+
+**Export YAML** writes schema 1 with the name, model ID, revision, engine,
+image, device count and launch settings. Import opens the same editor.
+Export includes environment values. Keep secrets out of recipes. Use one
+argument per line. Recognized arguments fill typed fields. The editor
+keeps the remaining flags and accepts one NAME=value per environment line.
+
+**Install recipe** selects the node and devices. Check hardware compatibility
+against the recipe. Models verifies the device count and downloads missing
+weights and images. The node holds a snapshot of the settings. To apply
+an edit, withdraw and unload the installation, then choose **Update available**.
+Uninstall removes its generated files. The recipe and shared caches remain.
+
+Existing installations become independent recipes on first connection.
+Their container keys and public model IDs stay intact. If more than one
+container was running, the node unloads them at startup. The next request
+loads its recipe.
 
 **Maintenance → Tracking** lets you follow a branch from a cached revision, stop tracking
 or restore a dismissed update. Dismissal applies to one commit. Retry uses
@@ -105,17 +121,14 @@ hashes and replaces corrupt blobs. Keep the model unloaded and unpublished
 during repair.
 
 **Node activity → Engine images** lists saved builds and their configurations. Check a tag
-against the registry and edit or duplicate a configuration to use a new
+against the registry and edit or duplicate a recipe to use a new
 build. Tag resolution requires Docker Buildx. A digest works offline when
 already present. Removing an unused image asks Docker to remove that
 reference without forcing removal of shared layers.
 
-The editor checks vLLM Recipes for the repository and selected hardware.
-SGLang uses a bundled single-node Cookbook catalogue. **Apply** copies
-the options into the draft for review. Recommendations target model IDs
-and accelerator families. Check compatibility with the actual commit,
-driver, device count and image. Unsupported combinations can use manual
-settings. Only trusted models should use remote code or relaxed isolation.
+The catalog supports single-node launches. Check the selected hardware,
+driver, device count and image. Only trusted models should use remote
+code or relaxed isolation.
 
 To refresh the Cookbook, review the SGLang checkout and update the pinned
 revision in `recipes/export.mjs`. Run `node recipes/export.mjs /path/to/sglang`
@@ -125,18 +138,15 @@ shell commands. See `recipes/LICENSE` for the upstream license.
 
 ## Runtime
 
-**Start** starts the engine without publishing it. The first start can
-take up to an hour. The engine builds its caches during launch. **Serve via API**
-publishes the model in /v1/models. **Remove from API** removes the route.
-**Stop** stops the engine while retaining the gateway selection.
-Disable and unload before editing or clearing a configuration. **Clear
-generated files** deletes its managed compilation directories, retaining
-weights and images. Deleting a configuration also removes these directories.
+**Publish** assigns a unique API name to an installation. Published names
+appear in /v1/models while unloaded. **Withdraw** removes the route.
+**Start** and **Unload** control the engine independently of publication.
+A node runs one recipe at a time. The first request loads it and concurrent
+requests can share it. A request for another recipe queues until active
+streams finish. The gateway then unloads the previous recipe and loads the
+next one. The last recipe stays loaded. Initial compilation can take up
+to an hour. **Clear generated files** removes managed compilation caches.
 
-On demand loads a model when requested. Keep loaded reserves its devices
-while enabled. Shared allows concurrent models when the configured memory
-fractions fit. These engine settings are targets. The gateway queues
-switches and waits for active streams before stopping a container.
 Requests for a loading model share one startup. The gateway forwards chat,
 completions, embeddings, responses, messages, rerank and score requests
 when the selected engine supports them.
